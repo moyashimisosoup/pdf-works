@@ -1,2 +1,2 @@
-"""pdf-works: native PDF workbench. v5.0-alpha is read-only."""
-__version__="5.0.0a0"
+"""PDF Works native desktop editor."""
+__version__ = "5.0.1b1"

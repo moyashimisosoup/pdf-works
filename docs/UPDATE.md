@@ -1,0 +1,29 @@
+# APP-005 EXE版・アプリ内更新 v5.0.1-preview
+
+## 採用した部品と方針
+- KOMU desk release/app034-preview-0.1.13（4638c1f）の UpdateClient.cs、UpdatePackage.cs、UpdateInstall.cs、UpdateRetention.cs を参照し、GitHub Releasesの固定配布名、数値版比較、HTTPSホスト制限、配布digestとSHA256SUMS照合、別ディレクトリ試験起動、active.txt、管理版限定整理をPythonに移植。
+- 黒部分カット自動印刷 feature/app033-m8-winsparkle-20261127（5c3dbed）の update_allowed と起動排他の考え方を移植。WinSparkle自体は署名鍵・管理インストーラーが未整備であり、今回は依存追加しない。
+- PyInstallerのWindows x64 onedir版。PDFWorks.exeと_internalを一緒に扱う。利用時にPython導入不要。ソース版も引き続き起動可能。
+- バージョンは v5.0.1-preview（Python package 5.0.1b1）。次の配布版は数値を増やす。
+
+## 個人利用の初回EXEビルド
+Windowsの既存ソースフォルダでPowerShellを開き、Python 3.11+を準備して実行する。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_preview.ps1
+```
+
+出力は output/exe-dist/PDFWorks/PDFWorks.exe と同じフォルダの _internal。別のフォルダに丸ごとコピーして起動できる。ビルド用出力フォルダに答案・PDF・設定などを置かない。ビルド時に依存ライブラリ取得のネット接続が必要。成果物のZIPとSHA256SUMSは output/exe-package に作成する。
+
+## アプリ内更新
+- ステータスバーの「アップデート」→「更新を確認」。現時点は手動確認のみ。無断通信・自動ダウンロードなし。
+- 未保存編集、PDF出力、A/B比較、ギャラリーを開いているときは保留。更新処理の間はモーダル画面で他の操作を抑止。EXE版は同一Windowsセッション内で単一起動。
+- 公開リポジトリ moyashimisosoup/pdf-works の prerelease vX.Y.Z-preview だけを対象に、pdf-works-windows-x64-preview.zip と SHA256SUMS.txt を取得する。GitHub APIのSHA-256 digest必須。別途の発行元署名ではなく、同一配布元の整合性検査である。
+- 新版を専用LocalAppData/PDF Works/versions内に展開し、EXEを人工PDFを用いたoffscreen試験モードで起動。ZIPのパス・リンク・重複・サイズ・配布レイアウトを検査。既存版・PDFを上書きしない。
+- 旧版が通常終了した後、新版を起動し、GUIイベントループに入ってからactive.txtを更新。元の手動配置EXEは削除しない。初回導入版のEXEを引数なしで起動すれば、検証済みのより新しい有効版へ転送。
+- 旧版保存数はKOMU desk同様、初期値1。0/1/2/すべてを選べる。正常起動・通常終了後、管理名・マニフェスト・全ファイルハッシュが一致し、active.txtが現在版を指している場合のみ、指定数を超えた旧版を削除する。ユーザー追加/変更ファイルや未知のフォルダ、手動配置、現行/新版は残す。手動配置の元EXEは最初の入口として保持。0は手動復帰に使う管理版も減らす。
+- PDF・設定（既存QSettings）・出力は更新対象外。データを送信しない。更新通信時には通常の接続情報がGitHubに伝わる。
+- ネットワーク遮断・配布失敗は既存版に影響しない。新しい版の動作すべてを保証する試験ではない。
+
+## 配布ゲート
+docs/LICENSING.mdに従い、PyMuPDF・Qt等の同梱再配布条件とアプリのライセンスを確定するまで公開Releaseや公開バイナリアーティファクトは作らない。CIはWindows上でビルド・試験起動を行うがバイナリをアップロードしない。個人用ローカルビルドと一般配布を区別する。正式な署名、実配布版A→B更新、Windows実機受入は別途。公開Releaseがない時点では更新ボタンは確認できても更新の配信は行われない。

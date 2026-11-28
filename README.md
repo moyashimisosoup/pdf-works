@@ -97,3 +97,7 @@ git pull --ff-only origin main
 - 起動後は完全オフライン。上部「文字」で **400 / 500（標準）/ 700** を比較し、設定を保持。
 - フォントファイルはGitHubに保存せず、配布時はOFLライセンスを同梱。
 - 詳細：[文字の視認性評価](docs/TYPOGRAPHY_EVALUATION.md)。Windows Actions上ではQt自動試験を実施済みですが、利用者PCでの表示・DPI確認は未完了です。
+
+## Windows EXE評価版・更新機構
+
+Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利用向けのEXE評価版をビルドできます。アプリ内の「アップデート」機構、旧版保存数、配布条件は [更新仕様](docs/UPDATE.md) を参照してください。公開EXEの配布・更新用Releaseはライセンス確定後の別工程です。
