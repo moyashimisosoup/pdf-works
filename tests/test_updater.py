@@ -1,0 +1,83 @@
+"""Focused updater tests; no network, no real documents and no EXE execution."""
+import hashlib
+import io
+import json
+from zipfile import ZipFile
+import pytest
+from pdf_works import updater as u
+
+
+def fake_package(extra=None):
+    data = io.BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr(u.EXE, b"fake executable")
+        archive.writestr("_internal/runtime.dll", b"runtime")
+        if extra:
+            archive.writestr(extra, b"unexpected")
+    return data.getvalue()
+
+
+def managed(base, tag, suffix):
+    path = base / (tag + "-" + suffix * 32)
+    u.extract(fake_package(), path)
+    (path / u.MANIFEST).write_text(json.dumps({"tag": tag, "files": u._files(path)}))
+    return path
+
+
+def test_numeric_versions_and_digest():
+    def release(tag):
+        return {"tag_name": tag, "prerelease": True, "draft": False,
+                "assets": [{"name": u.ASSET, "digest": "sha256:" + "a" * 64, "size": 1024},
+                           {"name": "SHA256SUMS.txt"}]}
+    assert u.select_offer([release("v5.0.2-preview"), release("v5.0.10-preview")], u.CURRENT).tag == "v5.0.10-preview"
+    assert u.select_offer([release(u.CURRENT)], u.CURRENT) is None
+    bad = release("v5.0.2-preview")
+    bad["assets"][0]["digest"] = ""
+    with pytest.raises(ValueError):
+        u.select_offer([bad], u.CURRENT)
+
+
+@pytest.mark.parametrize("name", ["../outside", "_internal/../../outside",
+                                  "_internal/CON.txt", "_internal/data.pdf",
+                                  "_internal/stream:bad", "PDFWorks.EXE"])
+def test_archive_rejects_unsafe_files(tmp_path, name):
+    with pytest.raises(ValueError):
+        u.extract(fake_package(name), tmp_path / "stage")
+
+
+def test_retention_only_verified_older_packages(tmp_path):
+    active = managed(tmp_path, "v5.0.4-preview", "a")
+    recent = managed(tmp_path, "v5.0.3-preview", "b")
+    old = managed(tmp_path, "v5.0.2-preview", "c")
+    modified = managed(tmp_path, "v5.0.1-preview", "d")
+    future = managed(tmp_path, "v5.0.5-preview", "e")
+    (modified / "user.pdf").write_bytes(b"preserve")
+    manual = tmp_path / "manual"
+    manual.mkdir()
+    u.write_pointer(tmp_path, "active.txt", active)
+    assert u.clean_old(tmp_path, active, keep=1) == 1
+    assert not old.exists()
+    assert all(p.exists() for p in (active, recent, modified, future, manual))
+    assert u.clean_old(tmp_path, active, keep=0) == 1
+    assert not recent.exists()
+    assert (modified / "user.pdf").read_bytes() == b"preserve"
+
+
+def test_stage_verifies_then_probes(tmp_path, monkeypatch):
+    package = fake_package()
+    digest = hashlib.sha256(package).hexdigest()
+    monkeypatch.setattr(u, "root", lambda: tmp_path)
+    monkeypatch.setattr(u, "_get", lambda *args: (digest + "  " + u.ASSET).encode())
+    def download(url, target, size, sha):
+        assert size == len(package) and sha == digest
+        target.write_bytes(package)
+    monkeypatch.setattr(u, "_download", download)
+    class Probe:
+        returncode = 0
+    monkeypatch.setattr(u.subprocess, "run", lambda *args, **kwargs: Probe())
+    path = u.stage(u.Offer("v5.0.2-preview", len(package), digest), u.CURRENT)
+    assert u.verified(path, "v5.0.2-preview")
+    assert u.read_pointer(tmp_path, "active.txt") is None
+    assert not list(tmp_path.glob("download-*"))
+    (path / "_internal" / "runtime.dll").write_bytes(b"tampered")
+    assert not u.verified(path)
