@@ -4,9 +4,16 @@ Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
 $python = Join-Path $root '.venv-build\Scripts\python.exe'
 if (-not (Test-Path $python)) {
-    py -3.12 -m venv .venv-build
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        python -m venv .venv-build
+    } else {
+        py -3 -m venv .venv-build
+    }
     if ($LASTEXITCODE -ne 0) { throw "Python 3.12 environment creation failed" }
 }
+& $python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer is required" }
+New-Item -ItemType Directory -Force output | Out-Null
 & $python -m pip install -e '.[desktop]' 'pyinstaller>=6.12,<7'
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
 # Never package local PDF files, caches or user settings.
