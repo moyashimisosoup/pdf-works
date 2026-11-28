@@ -1,0 +1,268 @@
+"""Portable source-package updater, adapted from APP-034's release protocol.
+
+Only verified application files are managed. User PDFs, the original launcher,
+venv, settings and manually installed fonts are outside the managed tree.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import uuid
+import urllib.request
+from dataclasses import dataclass
+from zipfile import ZipFile
+
+REPO = "moyashimisosoup/pdf-works"
+ASSET = "pdf-works-python-preview.zip"
+API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
+DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
+HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
+         "objects.githubusercontent.com"}
+TAG = re.compile(r"v(\d{1,5})\.(\d{1,5})\.(\d{1,5})-preview")
+MANAGED = re.compile(r"(v\d{1,5}\.\d{1,5}\.\d{1,5}-preview)-[a-f0-9]{32}")
+HEX = re.compile(r"[a-fA-F0-9]{64}")
+MAX_ZIP = 25_000_000
+MAX_EXPANDED = 60_000_000
+MANIFEST = ".pdf-works-package.json"
+
+
+@dataclass(frozen=True)
+class Offer:
+    tag: str
+    size: int
+    sha256: str
+    notes: str = ""
+
+
+def version(tag):
+    m = TAG.fullmatch(tag)
+    return tuple(map(int, m.groups())) if m else None
+
+
+def root():
+    if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
+        raise RuntimeError("Windowsの管理起動版でのみ更新できます")
+    return Path(os.environ["LOCALAPPDATA"]) / "PDF Works" / "versions"
+
+
+def _safe_url(url):
+    from urllib.parse import urlsplit
+    p = urlsplit(url)
+    if p.scheme != "https" or p.hostname not in HOSTS or p.username or p.password or p.port not in (None, 443):
+        raise ValueError("許可されていない更新先です")
+
+
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _safe_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _get(url, limit):
+    _safe_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "PDF-Works-Update/1"})
+    with urllib.request.build_opener(_Redirect()).open(req, timeout=15) as response:
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("更新データが上限を超えています")
+    return data
+
+
+def select_offer(releases, current):
+    now = version(current)
+    if now is None:
+        raise ValueError("現在のバージョンが不正です")
+    candidates = []
+    for release in releases:
+        if release.get("draft") or not release.get("prerelease"):
+            continue
+        tag = release.get("tag_name", "")
+        v = version(tag)
+        if v is not None and v > now:
+            candidates.append((v, release))
+    if not candidates:
+        return None
+    latest = max(candidates, key=lambda x: x[0])[1]
+    assets = latest.get("assets", [])
+    zips = [a for a in assets if a.get("name") == ASSET]
+    sums = [a for a in assets if a.get("name") == "SHA256SUMS.txt"]
+    if len(zips) != 1 or len(sums) != 1:
+        raise ValueError("新版の配布ファイルが揃っていません")
+    asset = zips[0]
+    digest = asset.get("digest") or ""
+    size = asset.get("size")
+    if (not digest.startswith("sha256:") or not HEX.fullmatch(digest[7:])
+            or type(size) is not int or not 0 < size <= MAX_ZIP):
+        raise ValueError("新版の配布ハッシュまたはサイズが不正です")
+    return Offer(latest["tag_name"], size, digest[7:].lower(),
+                 str(latest.get("body") or "")[:3000])
+
+
+def check(current):
+    return select_offer(json.loads(_get(API, 4_000_000)), current)
+
+
+def _linked(path):
+    st = path.lstat()
+    return path.is_symlink() or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def _safe_ancestors(path):
+    return all(p.exists() and not _linked(p) for p in (path, *path.parents))
+
+
+def _allowed(name):
+    parts = name.split("/")
+    if len(parts) < 2 or parts[0] != "pdf_works":
+        return False
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", p) or p in (".", "..")
+           or p.endswith(".") or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", p, re.I)
+           for p in parts):
+        return False
+    return PurePosixPath(name).suffix.lower() in (".py", ".txt", ".md", ".png", ".svg", ".ico")
+
+
+def extract(data, target):
+    import io
+    target.mkdir(exist_ok=False)
+    seen = set()
+    with ZipFile(io.BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if len(entries) > 1000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
+            raise ValueError("展開サイズが上限を超えています")
+        for entry in entries:
+            name = entry.filename
+            if (entry.is_dir() or not _allowed(name) or name.casefold() in seen
+                    or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                    or entry.external_attr & 0x400):
+                raise ValueError("安全でない更新ZIPです")
+            seen.add(name.casefold())
+            path = target.joinpath(*name.split("/"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, path.open("xb") as dest:
+                shutil.copyfileobj(source, dest)
+    if not all((target / "pdf_works" / name).is_file()
+               for name in ("__init__.py", "__main__.py", "updater.py")):
+        raise ValueError("更新パッケージが不足しています")
+
+
+def _files(path):
+    result = {}
+    count = 0
+    if not _safe_ancestors(path):
+        raise ValueError("安全でない管理フォルダです")
+    for current, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs + files:
+            count += 1
+            item = Path(current) / name
+            if count > 2000 or _linked(item):
+                raise ValueError("安全でない管理ファイルです")
+        for name in files:
+            item = Path(current) / name
+            relative = item.relative_to(path).as_posix()
+            if relative == MANIFEST:
+                continue
+            if not _allowed(relative) or item.stat().st_size > MAX_EXPANDED:
+                raise ValueError("管理外のファイルがあります")
+            result[relative] = hashlib.sha256(item.read_bytes()).hexdigest()
+    return result
+
+
+def verified(path, tag=None):
+    try:
+        m = MANAGED.fullmatch(path.name)
+        if not m or (tag is not None and m[1] != tag) or not _safe_ancestors(path):
+            return False
+        manifest = path / MANIFEST
+        if _linked(manifest) or manifest.stat().st_size > 500_000:
+            return False
+        record = json.loads(manifest.read_text(encoding="utf-8"))
+        return record["tag"] == m[1] and bool(record["files"]) and record["files"] == _files(path)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def stage(offer, current):
+    if version(offer.tag) is None or version(offer.tag) <= version(current):
+        raise ValueError("旧版への更新はできません")
+    base = root()
+    base.mkdir(parents=True, exist_ok=True)
+    if not _safe_ancestors(base):
+        raise ValueError("安全でない更新先です")
+    checksum = _get(DOWNLOAD + offer.tag + "/SHA256SUMS.txt", 4096).decode("ascii")
+    match = re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+\*?" + re.escape(ASSET), checksum.strip())
+    if not match or match[1].lower() != offer.sha256:
+        raise ValueError("GitHub配布ハッシュとチェックサムが一致しません")
+    data = _get(DOWNLOAD + offer.tag + "/" + ASSET, offer.size)
+    if len(data) != offer.size or hashlib.sha256(data).hexdigest() != offer.sha256:
+        raise ValueError("更新ファイルの整合性が一致しません")
+    with tempfile.TemporaryDirectory(prefix="download-", dir=base) as work:
+        candidate = Path(work) / "app"
+        extract(data, candidate)
+        # Probe the candidate using the existing Python/Qt environment.
+        env = dict(os.environ, PYTHONPATH=str(candidate), PYTHONDONTWRITEBYTECODE="1",
+                   QT_QPA_PLATFORM="offscreen")
+        probe = subprocess.run(
+            [sys.executable, "-B", "-m", "pdf_works", "--update-smoke", offer.tag],
+            cwd=candidate, env=env, timeout=30, capture_output=True,
+        )
+        if probe.returncode:
+            raise ValueError("新版の試験起動に失敗しました")
+        record = {"tag": offer.tag, "files": _files(candidate)}
+        (candidate / MANIFEST).write_text(json.dumps(record), encoding="utf-8")
+        final = base / (offer.tag + "-" + uuid.uuid4().hex)
+        candidate.rename(final)
+    return final
+
+
+def read_pointer(base, name):
+    try:
+        p = base / name
+        if not _safe_ancestors(base) or _linked(p) or p.stat().st_size > 128:
+            return None
+        value = p.read_text(encoding="ascii").strip()
+        return base / value if MANAGED.fullmatch(value) and verified(base / value) else None
+    except (OSError, ValueError):
+        return None
+
+
+def write_pointer(base, name, target):
+    if target.parent != base or not verified(target):
+        raise ValueError("更新先の検証に失敗しました")
+    tmp = base / (".pointer-" + uuid.uuid4().hex)
+    try:
+        tmp.write_text(target.name, encoding="ascii")
+        os.replace(tmp, base / name)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def clean_old(base, active, keep=0):
+    """KOMU desk retention model: only exact, verified, older managed versions."""
+    if keep not in (0, 1, 2) or read_pointer(base, "active.txt") != active:
+        return 0
+    current = version(MANAGED.fullmatch(active.name)[1])
+    older = []
+    for path in base.iterdir():
+        match = MANAGED.fullmatch(path.name)
+        if match and version(match[1]) < current and verified(path):
+            older.append((version(match[1]), path))
+    retain = set(sorted({v for v, _ in older}, reverse=True)[:keep])
+    count = 0
+    for v, path in older:
+        if v in retain or read_pointer(base, "active.txt") != active or not verified(path):
+            continue
+        try:
+            shutil.rmtree(path)
+            count += 1
+        except OSError:
+            pass
+    return count
