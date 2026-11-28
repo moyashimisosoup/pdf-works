@@ -1,0 +1,41 @@
+name: Windows EXE preview build
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "scripts/build_windows_preview.ps1"
+      - "scripts/package_windows_preview.py"
+      - "scripts/run_desktop.py"
+      - "pyproject.toml"
+      - "tests/test_updater.py"
+      - ".github/workflows/windows-exe-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-works-exe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build and smoke-test EXE locally on runner
+        shell: pwsh
+        run: ./scripts/build_windows_preview.ps1
+      - name: Test update package and retention
+        shell: pwsh
+        run: |
+          .\.venv-build\Scripts\python.exe -m pip install pytest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m pytest tests/test_updater.py -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # No public binary artifact or Release until redistribution terms are decided.
