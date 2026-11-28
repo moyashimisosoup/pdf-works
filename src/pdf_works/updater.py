@@ -1,7 +1,7 @@
-"""Portable source-package updater, adapted from APP-034's release protocol.
+"""Portable Windows EXE-package updater, adapted from APP-034's release protocol.
 
 Only verified application files are managed. User PDFs, the original launcher,
-venv, settings and manually installed fonts are outside the managed tree.
+settings and manually installed fonts are outside the managed tree.
 """
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ from dataclasses import dataclass
 from zipfile import ZipFile
 
 REPO = "moyashimisosoup/pdf-works"
-ASSET = "pdf-works-python-preview.zip"
+ASSET = "pdf-works-windows-x64-preview.zip"
+EXE = "PDFWorks.exe"
+CURRENT = "v5.0.1-preview"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
 HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
@@ -29,8 +31,8 @@ HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
 TAG = re.compile(r"v(\d{1,5})\.(\d{1,5})\.(\d{1,5})-preview")
 MANAGED = re.compile(r"(v\d{1,5}\.\d{1,5}\.\d{1,5}-preview)-[a-f0-9]{32}")
 HEX = re.compile(r"[a-fA-F0-9]{64}")
-MAX_ZIP = 25_000_000
-MAX_EXPANDED = 60_000_000
+MAX_ZIP = 250_000_000
+MAX_EXPANDED = 800_000_000
 MANIFEST = ".pdf-works-package.json"
 
 
@@ -121,14 +123,17 @@ def _safe_ancestors(path):
 
 def _allowed(name):
     parts = name.split("/")
-    if len(parts) < 2 or parts[0] != "pdf_works":
+    if name != EXE and (len(parts) < 2 or parts[0] != "_internal"):
         return False
-    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", p) or p in (".", "..")
-           or p.endswith(".") or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", p, re.I)
+    if any(not p or p in (".", "..") or p.endswith((".", " "))
+           or re.search(r'[<>:"\\|?*\x00-\x1f]', p)
+           or re.match(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", p, re.I)
            for p in parts):
         return False
-    return PurePosixPath(name).suffix.lower() in (".py", ".txt", ".md", ".png", ".svg", ".ico")
-
+    # User documents are never distributed as updater resources.
+    return PurePosixPath(name).suffix.lower() not in (
+        ".pdf", ".docx", ".xlsx", ".xls", ".csv", ".db", ".sqlite", ".sqlite3"
+    )
 
 def extract(data, target):
     import io
@@ -136,7 +141,7 @@ def extract(data, target):
     seen = set()
     with ZipFile(io.BytesIO(data)) as archive:
         entries = archive.infolist()
-        if len(entries) > 1000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
+        if len(entries) > 8000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
             raise ValueError("展開サイズが上限を超えています")
         for entry in entries:
             name = entry.filename
@@ -149,8 +154,7 @@ def extract(data, target):
             path.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(entry) as source, path.open("xb") as dest:
                 shutil.copyfileobj(source, dest)
-    if not all((target / "pdf_works" / name).is_file()
-               for name in ("__init__.py", "__main__.py", "updater.py")):
+    if not (target / EXE).is_file() or not (target / "_internal").is_dir():
         raise ValueError("更新パッケージが不足しています")
 
 
@@ -163,7 +167,7 @@ def _files(path):
         for name in dirs + files:
             count += 1
             item = Path(current) / name
-            if count > 2000 or _linked(item):
+            if count > 10000 or _linked(item):
                 raise ValueError("安全でない管理ファイルです")
         for name in files:
             item = Path(current) / name
@@ -172,7 +176,8 @@ def _files(path):
                 continue
             if not _allowed(relative) or item.stat().st_size > MAX_EXPANDED:
                 raise ValueError("管理外のファイルがあります")
-            result[relative] = hashlib.sha256(item.read_bytes()).hexdigest()
+            with item.open("rb") as handle:
+                result[relative] = hashlib.file_digest(handle, "sha256").hexdigest()
     return result
 
 
@@ -207,12 +212,13 @@ def stage(offer, current):
     with tempfile.TemporaryDirectory(prefix="download-", dir=base) as work:
         candidate = Path(work) / "app"
         extract(data, candidate)
-        # Probe the candidate using the existing Python/Qt environment.
-        env = dict(os.environ, PYTHONPATH=str(candidate), PYTHONDONTWRITEBYTECODE="1",
+        # Probe the self-contained EXE; PyInstaller must start with its own
+        # runtime rather than inheriting the parent's frozen environment.
+        env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1",
                    QT_QPA_PLATFORM="offscreen")
         probe = subprocess.run(
-            [sys.executable, "-B", "-m", "pdf_works", "--update-smoke", offer.tag],
-            cwd=candidate, env=env, timeout=30, capture_output=True,
+            [str(candidate / EXE), "--update-smoke", offer.tag],
+            cwd=candidate, env=env, timeout=45,
         )
         if probe.returncode:
             raise ValueError("新版の試験起動に失敗しました")
@@ -245,7 +251,7 @@ def write_pointer(base, name, target):
         tmp.unlink(missing_ok=True)
 
 
-def clean_old(base, active, keep=0):
+def clean_old(base, active, keep=1):
     """KOMU desk retention model: only exact, verified, older managed versions."""
     if keep not in (0, 1, 2) or read_pointer(base, "active.txt") != active:
         return 0
@@ -266,3 +272,56 @@ def clean_old(base, active, keep=0):
         except OSError:
             pass
     return count
+
+
+def available():
+    return os.name == "nt" and bool(getattr(sys, "frozen", False)) and bool(os.environ.get("LOCALAPPDATA"))
+
+
+def launch(target, *, activate=False):
+    if not available() or target.parent != root() or not verified(target):
+        raise ValueError("更新先が不正です")
+    args = [str(target / EXE)]
+    if activate:
+        args += ["--update-activate", str(os.getpid())]
+    subprocess.Popen(args, cwd=target, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
+
+
+def wait_for_exit(pid):
+    import ctypes
+    from ctypes import wintypes
+    if pid <= 0 or pid == os.getpid():
+        raise ValueError("旧版のプロセスが不正です")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x00100000, False, pid)
+    if not handle:
+        if ctypes.get_last_error() == 87:  # process already exited
+            return
+        raise OSError("旧版の終了を確認できません")
+    try:
+        if kernel.WaitForSingleObject(handle, 30000) != 0:
+            raise TimeoutError("旧版が終了していません")
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def acquire_instance():
+    """One frozen editor per Windows session; no source-dev restriction."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    handle = kernel.CreateMutexW(None, False, "Local\\PDFWorks-APP005")
+    if not handle:
+        raise OSError("起動排他を作成できません")
+    if ctypes.get_last_error() == 183:
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle(handle)
+        return None
+    return handle  # Windows closes the handle when this process exits
