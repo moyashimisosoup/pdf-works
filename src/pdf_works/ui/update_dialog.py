@@ -1,8 +1,8 @@
 """Explicit, modal update workflow. Network and package I/O stay off the UI thread."""
 from __future__ import annotations
 
-from PySide6.QtCore import QThread, Signal
-from PySide6.QtWidgets import QDialog, QLabel, QMessageBox, QProgressBar, QVBoxLayout
+from PySide6.QtCore import QSettings, QThread, Signal
+from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QProgressBar, QVBoxLayout
 from .. import updater
 
 
@@ -100,3 +100,19 @@ def check_update(window):
     window.update_target = target
     if not window.close():
         window.update_target = None
+
+
+def configure_retention(window):
+    settings = QSettings("pdf-works", "desktop")
+    choices = ["0（旧版を残さない）", "1（推奨）", "2", "すべて"]
+    values = [0, 1, 2, -1]
+    try:
+        current = int(settings.value("update_keep_previous", 1))
+    except (TypeError, ValueError):
+        current = 1
+    selected, ok = QInputDialog.getItem(
+        window, "旧版の保存数", "正常更新後に残す旧版の数",
+        choices, values.index(current) if current in values else 1, False,
+    )
+    if ok:
+        settings.setValue("update_keep_previous", values[choices.index(selected)])
