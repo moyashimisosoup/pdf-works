@@ -4,9 +4,9 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox)
+    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu)
 from .main_window import MainWindow
-from .update_dialog import check_update
+from .update_dialog import check_update, configure_retention
 from ..updater import CURRENT
 from .roi_gallery import CropGallery
 from .alignment_dialog import AlignmentDialog
@@ -48,7 +48,10 @@ class EditWindow(MainWindow):
         self.setWindowTitle("PDF Works " + CURRENT)
         self.update_button = QPushButton("アップデート")
         self.update_button.setToolTip("現在の版を表示し、最新版を確認します")
-        self.update_button.clicked.connect(lambda: check_update(self))
+        update_menu = QMenu(self.update_button)
+        update_menu.addAction("更新を確認", lambda: check_update(self))
+        update_menu.addAction("旧版の保存数", lambda: configure_retention(self))
+        self.update_button.setMenu(update_menu)
         self.statusBar().addPermanentWidget(self.update_button)
 
     def _build_ui(self):
