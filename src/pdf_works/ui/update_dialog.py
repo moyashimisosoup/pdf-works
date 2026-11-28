@@ -1,7 +1,7 @@
 """Explicit, modal update workflow. Network and package I/O stay off the UI thread."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, QThread, Signal
+from PySide6.QtCore import QSettings, QThread, Signal, Slot
 from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QProgressBar, QVBoxLayout
 from .. import updater
 
@@ -31,6 +31,13 @@ class _Progress(QDialog):
         progress.setRange(0, 0)
         layout.addWidget(progress)
         self.done = False
+        self.reply = None
+
+    @Slot(object, str)
+    def received(self, value, error):
+        self.reply = (value, error)
+        self.done = True
+        self.accept()
 
     def reject(self):
         if self.done:
@@ -46,18 +53,11 @@ class _Progress(QDialog):
 def _run(parent, text, task):
     dialog = _Progress(parent, text)
     job = _Job(task, dialog)
-    reply = []
-
-    def received(value, error):
-        reply.append((value, error))
-        dialog.done = True
-        dialog.accept()
-
-    job.result.connect(received)
+    job.result.connect(dialog.received)
     job.start()
     dialog.exec()
     job.wait()
-    value, error = reply[0]
+    value, error = dialog.reply or (None, "更新処理を完了できませんでした")
     if error:
         QMessageBox.warning(parent, "更新できません", error)
     return value, error
