@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Force output | Out-Null
 & $python -m pip install -e '.[desktop]' 'pyinstaller>=6.12,<7'
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
 # Never package local PDF files, caches or user settings.
-& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --distpath output/exe-dist --workpath output/exe-build --specpath output --paths src --add-data 'src/pdf_works/resources/fonts/OFL.txt;pdf_works/resources/fonts' scripts/run_desktop.py
+& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
 if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
 $exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
 $tag = (& $python -c "from pdf_works.updater import CURRENT; print(CURRENT)").Trim()
