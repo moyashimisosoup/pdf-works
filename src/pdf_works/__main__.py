@@ -1,24 +1,94 @@
-"""Run alpha viewer via python -m pdf_works."""
+"""Windows desktop entry point; activate updates only after first UI event."""
 from __future__ import annotations
 import multiprocessing
 import sys
+from pathlib import Path
 
-def main()->int:
+
+def main() -> int:
     multiprocessing.freeze_support()
-    from PySide6.QtWidgets import QApplication
-    from .ui.editor_window import EditWindow as MainWindow
-    app=QApplication(sys.argv)
-    # Fusion gives Qt controls a stable platform-independent baseline.
-    # Native Windows file dialogs and the window frame remain untouched.
+    from . import updater
+    from PySide6.QtWidgets import QApplication, QMessageBox, QLabel
+    from PySide6.QtCore import QSettings, QTimer
+
+    args = sys.argv[1:]
+    app = QApplication([sys.argv[0]])
     app.setStyle("Fusion")
+    if args and args[0] == "--update-smoke":
+        if args != ["--update-smoke", updater.CURRENT]:
+            return 2
+        import fitz
+        from .ui.editor_window import EditWindow
+        with fitz.open() as document:
+            document.new_page().insert_text((30, 30), "PDF Works smoke")
+            if not document[0].get_text().strip():
+                return 3
+        probe = QLabel("PDF Works smoke")
+        probe.show()
+        QTimer.singleShot(100, app.quit)
+        return app.exec()
+
+    activated = False
+    managed = None
+    instance = None
+    if updater.available():
+        try:
+            base = updater.root()
+            here = Path(sys.executable).resolve().parent
+            if here.parent == base and updater.verified(here, updater.CURRENT):
+                managed = here
+            if args:
+                if len(args) != 2 or args[0] != "--update-activate" or managed is None:
+                    raise ValueError("更新起動条件が不正です")
+                updater.wait_for_exit(int(args[1]))
+                active = updater.read_pointer(base, "active.txt")
+                if active and updater.version(updater.MANAGED.fullmatch(active.name)[1]) >= updater.version(updater.CURRENT):
+                    raise ValueError("同じ版または新版が既に有効です")
+                activated = True
+            else:
+                active = updater.read_pointer(base, "active.txt")
+                if active and updater.version(updater.MANAGED.fullmatch(active.name)[1]) > updater.version(updater.CURRENT):
+                    updater.launch(active)
+                    return 0
+            instance = updater.acquire_instance()
+            if not instance:
+                QMessageBox.information(None, "PDF Works", "既にPDF Worksが起動しています。")
+                return 0
+        except Exception as exc:
+            QMessageBox.warning(None, "更新起動エラー", str(exc))
+            return 1
+
+    from .ui.editor_window import EditWindow
     from .ui.typography import load_local_fonts, font_for_preset
-    from PySide6.QtCore import QSettings
-    chosen = str(QSettings("pdf-works", "desktop").value("text_weight", "standard"))
+    settings = QSettings("pdf-works", "desktop")
+    chosen = str(settings.value("text_weight", "standard"))
     load_local_fonts(chosen)
     app.setFont(font_for_preset(chosen))
-    window=MainWindow()
+    window = EditWindow()
     window.show()
-    return app.exec()
+    if activated:
+        def commit():
+            try:
+                updater.write_pointer(updater.root(), "active.txt", managed)
+            except Exception as exc:
+                QMessageBox.warning(window, "更新切替エラー", str(exc))
+        QTimer.singleShot(0, commit)
+    result = app.exec()
+    target = window.update_target
+    if target is not None:
+        try:
+            updater.launch(target, activate=True)
+        except Exception as exc:
+            QMessageBox.warning(None, "新版を起動できません", str(exc))
+            return 1
+    elif result == 0 and managed is not None:
+        # No cleanup before the new version has completed a normal session.
+        try:
+            updater.clean_old(updater.root(), managed, keep=1)
+        except (OSError, ValueError):
+            pass
+    return result
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     raise SystemExit(main())
