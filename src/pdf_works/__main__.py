@@ -84,8 +84,9 @@ def main() -> int:
     elif result == 0 and managed is not None:
         # No cleanup before the new version has completed a normal session.
         try:
-            updater.clean_old(updater.root(), managed, keep=1)
-        except (OSError, ValueError):
+            keep = int(settings.value("update_keep_previous", 1))
+            updater.clean_old(updater.root(), managed, keep=keep)
+        except (OSError, ValueError, TypeError):
             pass
     return result
 
