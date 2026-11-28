@@ -78,6 +78,23 @@ def _get(url, limit):
     return data
 
 
+def _download(url, destination, size, digest):
+    _safe_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "PDF-Works-Update/1"})
+    hasher = hashlib.sha256()
+    total = 0
+    with urllib.request.build_opener(_Redirect()).open(req, timeout=20) as response:
+        with destination.open("xb") as output:
+            while chunk := response.read(1024 * 1024):
+                total += len(chunk)
+                if total > size:
+                    raise ValueError("配布サイズを超えています")
+                hasher.update(chunk)
+                output.write(chunk)
+    if total != size or hasher.hexdigest() != digest:
+        raise ValueError("更新ファイルの整合性が一致しません")
+
+
 def select_offer(releases, current):
     now = version(current)
     if now is None:
@@ -139,7 +156,7 @@ def extract(data, target):
     import io
     target.mkdir(exist_ok=False)
     seen = set()
-    with ZipFile(io.BytesIO(data)) as archive:
+    with ZipFile(io.BytesIO(data) if isinstance(data, bytes) else data) as archive:
         entries = archive.infolist()
         if len(entries) > 8000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
             raise ValueError("展開サイズが上限を超えています")
@@ -160,6 +177,7 @@ def extract(data, target):
 
 def _files(path):
     result = {}
+    directories = set()
     count = 0
     if not _safe_ancestors(path):
         raise ValueError("安全でない管理フォルダです")
@@ -169,6 +187,7 @@ def _files(path):
             item = Path(current) / name
             if count > 10000 or _linked(item):
                 raise ValueError("安全でない管理ファイルです")
+        directories.update((Path(current) / name).relative_to(path).as_posix() for name in dirs)
         for name in files:
             item = Path(current) / name
             relative = item.relative_to(path).as_posix()
@@ -178,6 +197,9 @@ def _files(path):
                 raise ValueError("管理外のファイルがあります")
             with item.open("rb") as handle:
                 result[relative] = hashlib.file_digest(handle, "sha256").hexdigest()
+    expected_dirs = {str(parent) for name in result for parent in PurePosixPath(name).parents if str(parent) != '.'}
+    if directories != expected_dirs:
+        raise ValueError("管理外のフォルダがあります")
     return result
 
 
@@ -206,12 +228,13 @@ def stage(offer, current):
     match = re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+\*?" + re.escape(ASSET), checksum.strip())
     if not match or match[1].lower() != offer.sha256:
         raise ValueError("GitHub配布ハッシュとチェックサムが一致しません")
-    data = _get(DOWNLOAD + offer.tag + "/" + ASSET, offer.size)
-    if len(data) != offer.size or hashlib.sha256(data).hexdigest() != offer.sha256:
-        raise ValueError("更新ファイルの整合性が一致しません")
+    if type(offer.size) is not int or not 0 < offer.size <= MAX_ZIP or not HEX.fullmatch(offer.sha256):
+        raise ValueError("配布データが不正です")
     with tempfile.TemporaryDirectory(prefix="download-", dir=base) as work:
+        archive = Path(work) / "package.zip"
+        _download(DOWNLOAD + offer.tag + "/" + ASSET, archive, offer.size, offer.sha256)
         candidate = Path(work) / "app"
-        extract(data, candidate)
+        extract(archive, candidate)
         # Probe the self-contained EXE; PyInstaller must start with its own
         # runtime rather than inheriting the parent's frozen environment.
         env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1",
