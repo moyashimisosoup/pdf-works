@@ -1,0 +1,8 @@
+# APP-005 | EXE updater integration | 2026-12-06 JST
+
+- [PR #7](https://github.com/moyashimisosoup/pdf-works/pull/7) merged into main at `61ca2869b1467aee36de00acebeaa4f0c496e1cb`.
+- Tested head `85c629229ed394bf002038fd23afd480df4df6bd`: [Windows EXE build](https://github.com/moyashimisosoup/pdf-works/actions/runs/46169755096), [Windows UI](https://github.com/moyashimisosoup/pdf-works/actions/runs/46169755089), [Backend](https://github.com/moyashimisosoup/pdf-works/actions/runs/46169755067) all success.
+- Windows onedir EXE build and application update menu are now in main. Update checks explicit; after consent, download/hash/isolated smoke/start and managed retention (default previous 1; configurable 0/1/2/all). Source instructions in docs/UPDATE.md.
+- Actual public EXE release not made: docs/LICENSING.md requires choosing the app license and confirming redistribution/notice/source obligations for PyMuPDF and Qt. No public binary artifact was uploaded. No real release-to-release update or user's PC acceptance verified.
+- User requests release and everyday editor UI refinements. [PR #8](https://github.com/moyashimisosoup/pdf-works/pull/8) implements single-PDF drag-drop open, context-menu single-page export/rotate/tilt/delete/undo, programmatic original line icons, consolidated export toolbar. Head `e60951f3c30782c0dca1917b340b24cf6058cbb1`; CI started, not yet certified at checkpoint.
+- Next: check PR #8 CI and merge if successful; obtain explicit license choice and prepare compliant EXE Release before enabling real update delivery. For personal local EXE build use scripts/build_windows_preview.ps1; no Python needed to run resulting EXE. Never upload school PDFs.
