@@ -73,3 +73,72 @@ def test_angle_controls_preview_undo_and_save_payload(app, tmp_path, monkeypatch
         view._session = None
         view._saving = False
         view.close()
+
+
+def test_context_single_page_export_does_not_save_document(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(EditWindow, "_start_worker", lambda self: None)
+    view = EditWindow()
+    try:
+        view._session = EditSession(3)
+        view._source_sizes = [(300.0, 420.0)] * 3
+        view._saved_snapshot = view._session.snapshot()
+        view._saved_fine = view._session.fine_snapshot()
+        view._refresh_pages(0)
+        view.page_list.selectAll()
+        view._edit_one(1, ("rotate", 90))
+        assert view._session.snapshot() == [(0, 0), (1, 90), (2, 0)]
+        view._edit_one(1, ("fine", 7))
+        assert view._session.fine_snapshot() == [0, 7, 0]
+        source = tmp_path / "source.pdf"
+        source.write_bytes(b"synthetic test only")
+        view._pdf_path = str(source)
+        destination = tmp_path / "one_page.pdf"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                            lambda *args: (str(destination), "PDF (*.pdf)"))
+        sent = []
+        monkeypatch.setattr(view._bridge, "send",
+                            lambda op, **payload: sent.append((op, payload)) or 51)
+        view._save_as(row=1)
+        assert sent[-1][1]["pages"] == [(1, 90)]
+        assert sent[-1][1]["fine_angles"] == [7]
+        view._on_worker_reply({"generation": view._generation, "id": 51,
+                               "op": "export", "status": "ok",
+                               "destination": str(destination)})
+        assert view._dirty()
+        assert not view._saving
+    finally:
+        view._session = None
+        view._saving = False
+        view.close()
+
+
+def test_drop_accepts_only_single_local_pdf(app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QMimeData, QUrl
+    monkeypatch.setattr(EditWindow, "_start_worker", lambda self: None)
+    view = EditWindow()
+    path = tmp_path / "sample.pdf"
+    path.write_bytes(b"synthetic")
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(path))])
+    class Drop:
+        accepted = False
+        def mimeData(self):
+            return mime
+        def acceptProposedAction(self):
+            self.accepted = True
+        def ignore(self):
+            self.accepted = False
+    try:
+        paths = []
+        monkeypatch.setattr(view, "open_pdf", paths.append)
+        event = Drop()
+        view.dragEnterEvent(event)
+        assert event.accepted
+        view.dropEvent(event)
+        assert paths == [str(path)]
+        mime.setUrls([QUrl.fromLocalFile(str(path)), QUrl.fromLocalFile(str(path))])
+        view.dropEvent(event)
+        assert not event.accepted
+        assert paths == [str(path)]
+    finally:
+        view.close()
