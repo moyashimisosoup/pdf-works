@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu)
+    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu, QInputDialog)
 from .main_window import MainWindow
 from .update_dialog import check_update, configure_retention
 from ..updater import CURRENT
@@ -40,6 +40,7 @@ class EditWindow(MainWindow):
         self._gallery_serial = 0
         self._list_navigation = False
         self._save_request = None
+        self._single_page_export = False
         self._saved_snapshot: list[tuple[int, int]] | None = None
         self._saved_fine: list[int] | None = None
         self._alignment_dialog = None
@@ -63,6 +64,14 @@ class EditWindow(MainWindow):
         self.page_list.currentRowChanged.disconnect(self._select_page)
         self.page_list.currentRowChanged.connect(self._on_page_current_changed)
         self.page_list.itemSelectionChanged.connect(self._on_page_selection_changed)
+        self.setAcceptDrops(True)
+        self.page_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.page_list.customContextMenuRequested.connect(self._page_menu)
+        self.viewer.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.viewer.customContextMenuRequested.connect(
+            lambda pos: self._show_page_menu(self._current_page, self.viewer.mapToGlobal(pos))
+        )
+        self.open_button.setToolTip("PDFを開く（Ctrl+O）／PDFをウィンドウにドロップ")
         self.selection_label = QLabel("選択 0 ページ")
         self.selection_label.setWordWrap(False)
         self.selection_label.setStyleSheet("color:#726A95;")
@@ -115,7 +124,7 @@ class EditWindow(MainWindow):
         self.centralWidget().layout().insertLayout(3, fine_row)
         self.save_button = QPushButton("別名保存")
         self.save_button.setObjectName("primary")
-        self.save_button.clicked.connect(self._save_as)
+        self.save_button.clicked.connect(lambda: self._save_as())
         header = self.centralWidget().layout().itemAt(0).layout()
         header.addWidget(self.save_button)
         self.align_button = QPushButton("A/B 縮尺合わせ")
@@ -130,6 +139,82 @@ class EditWindow(MainWindow):
         self._setup_optimization_tools()
         self._setup_keyboard_shortcuts()
         self._update_controls()
+
+    def _dropped_pdf(self, event):
+        mime = event.mimeData()
+        if not mime.hasUrls():
+            return None
+        urls = mime.urls()
+        if len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        path = Path(urls[0].toLocalFile())
+        return path if path.suffix.lower() == ".pdf" and path.is_file() else None
+
+    def dragEnterEvent(self, event):
+        if not self._page_output_busy() and self._dropped_pdf(event) is not None:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event):
+        path = self._dropped_pdf(event)
+        if path is None or self._page_output_busy():
+            event.ignore()
+            return
+        # Use the same unsaved-edit guard as File/Open.
+        self.open_pdf(str(path))
+        event.acceptProposedAction()
+
+    def _page_menu(self, pos):
+        item = self.page_list.itemAt(pos)
+        if item is not None:
+            self._show_page_menu(self.page_list.row(item),
+                                 self.page_list.viewport().mapToGlobal(pos))
+
+    def _focus_single_page(self, row):
+        self._select_page(row)
+
+    def _edit_one(self, row, action):
+        if self._session is None or self._page_output_busy():
+            return
+        if not 0 <= row < len(self._session.pages):
+            return
+        self._focus_single_page(row)
+        self._edit(action)
+
+    def _fine_one(self, row):
+        if self._session is None or self._page_output_busy():
+            return
+        if not 0 <= row < len(self._session.pages):
+            return
+        angle, ok = QInputDialog.getDouble(
+            self, "このページの傾き", "傾き（°）",
+            self._session.pages[row].fine_tenths / 10, -10.0, 10.0, 1,
+        )
+        if ok:
+            self._edit_one(row, ("fine", int(round(angle * 10))))
+
+    def _show_page_menu(self, row, global_pos):
+        if self._session is None or self._page_output_busy():
+            return
+        if not 0 <= row < len(self._session.pages):
+            return
+        menu = QMenu(self)
+        title = menu.addAction(f"ページ {row + 1}")
+        title.setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("このページをPDFに書き出す", lambda: self._save_as(row=row))
+        menu.addSeparator()
+        menu.addAction("左へ90°回転", lambda: self._edit_one(row, ("rotate", -90)))
+        menu.addAction("右へ90°回転", lambda: self._edit_one(row, ("rotate", 90)))
+        menu.addAction("傾き微調整…", lambda: self._fine_one(row))
+        menu.addAction("傾きを0°に戻す", lambda: self._edit_one(row, ("fine", 0)))
+        menu.addSeparator()
+        delete = menu.addAction("このページを削除", lambda: self._edit_one(row, ("delete",)))
+        delete.setEnabled(len(self._session.pages) > 1)
+        undo = menu.addAction("元に戻す", lambda: self._edit(("undo",)))
+        undo.setEnabled(self._session.can_undo)
+        menu.exec(global_pos)
 
     def _open_alignment(self):
         if self._page_output_busy():
@@ -708,9 +793,13 @@ class EditWindow(MainWindow):
                 return
             self._saving = False
             self._save_request = None
+            single = self._single_page_export
+            self._single_page_export = False
             if response.get("status") == "ok":
-                self._saved_snapshot = self._session.snapshot() if self._session else None
-                self._saved_fine = self._session.fine_snapshot() if self._session else None
+                # Exporting one page must not mark the entire session saved.
+                if not single:
+                    self._saved_snapshot = self._session.snapshot() if self._session else None
+                    self._saved_fine = self._session.fine_snapshot() if self._session else None
                 self.statusBar().showMessage("別名保存しました: " + response["destination"])
             else:
                 QMessageBox.warning(self, "保存できませんでした", response.get("message", "原因不明"))
@@ -912,13 +1001,17 @@ class EditWindow(MainWindow):
             self.roi_export.setEnabled(ready and self.viewer.roi is not None and not has_tilt)
             self.gallery_button.setEnabled(bool(self._gallery_files))
 
-    def _save_as(self):
+    def _save_as(self, *, row=None):
         if (self._session is None or self._page_output_busy()
                 or not self._pdf_path):
             return
         src = Path(self._pdf_path)
-        proposal = str(src.with_name(src.stem + "_edited.pdf"))
-        name, _ = QFileDialog.getSaveFileName(self, "別名保存", proposal, "PDF (*.pdf)")
+        if row is not None and not 0 <= row < len(self._session.pages):
+            return
+        suffix = "_edited" if row is None else f"_page_{row + 1:03d}"
+        proposal = str(src.with_name(src.stem + suffix + ".pdf"))
+        title = "別名保存" if row is None else "このページをPDFに書き出す"
+        name, _ = QFileDialog.getSaveFileName(self, title, proposal, "PDF (*.pdf)")
         if not name:
             return
         target = Path(name)
@@ -928,13 +1021,17 @@ class EditWindow(MainWindow):
             QMessageBox.warning(self, "保存先を確認", "元PDFや既存ファイルには上書きできません。別のファイル名を指定してください。")
             return
         pages = self._session.snapshot()
+        fine = self._session.fine_snapshot()
+        if row is not None:
+            pages, fine = [pages[row]], [fine[row]]
         rid = self._bridge.send("export", generation=self._generation,
             path=str(src), destination=str(target), pages=pages,
-            fine_angles=self._session.fine_snapshot())
+            fine_angles=fine)
         if rid is None:
             QMessageBox.warning(self, "保存できません", "PDF処理が混雑しています。少し待って再試行してください。")
             return
         self._saving = True
+        self._single_page_export = row is not None
         self._save_request = rid
         self._update_controls()
         self.statusBar().showMessage("別名PDFを保存しています…")
