@@ -1,0 +1,38 @@
+# Build locally, without publishing the application or uploading user files.
+$ErrorActionPreference = 'Stop'
+Set-Location (Join-Path $PSScriptRoot '..')
+$root = (Get-Location).Path
+$python = Join-Path $root '.venv-build\Scripts\python.exe'
+if (-not (Test-Path $python)) {
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        python -m venv .venv-build
+    } else {
+        py -3 -m venv .venv-build
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Python 3.12 environment creation failed" }
+}
+& $python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
+if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer is required" }
+New-Item -ItemType Directory -Force output | Out-Null
+& $python -m pip install -e '.[desktop]' 'pyinstaller>=6.12,<7'
+if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
+# Never package local PDF files, caches or user settings.
+& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
+if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
+$exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
+$tag = (& $python -c "from pdf_works.updater import CURRENT; print(CURRENT)").Trim()
+$env:QT_QPA_PLATFORM = 'offscreen'
+try {
+    $proc = Start-Process -FilePath $exe -ArgumentList '--update-smoke', $tag -PassThru
+    if (-not $proc.WaitForExit(45000)) {
+        $proc.Kill()
+        throw "EXE smoke timed out"
+    }
+    if ($proc.ExitCode -ne 0) { throw "EXE smoke failed: $($proc.ExitCode)" }
+} finally {
+    Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+}
+& $python scripts/package_windows_preview.py
+if ($LASTEXITCODE -ne 0) { throw "Package creation failed" }
+Write-Host "EXE: $exe"
+Write-Host "Keep PDFWorks.exe and _internal together. Local evaluation only."

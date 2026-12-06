@@ -4,8 +4,10 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox)
+    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu)
 from .main_window import MainWindow
+from .update_dialog import check_update, configure_retention
+from ..updater import CURRENT
 from .roi_gallery import CropGallery
 from .alignment_dialog import AlignmentDialog
 from .split_dialog import SplitGroupsDialog
@@ -41,8 +43,16 @@ class EditWindow(MainWindow):
         self._saved_snapshot: list[tuple[int, int]] | None = None
         self._saved_fine: list[int] | None = None
         self._alignment_dialog = None
+        self.update_target = None
         super().__init__()
-        self.setWindowTitle("pdf-works | Page editor beta")
+        self.setWindowTitle("PDF Works " + CURRENT)
+        self.update_button = QPushButton("アップデート")
+        self.update_button.setToolTip("現在の版を表示し、最新版を確認します")
+        update_menu = QMenu(self.update_button)
+        update_menu.addAction("更新を確認", lambda: check_update(self))
+        update_menu.addAction("旧版の保存数", lambda: configure_retention(self))
+        self.update_button.setMenu(update_menu)
+        self.statusBar().addPermanentWidget(self.update_button)
 
     def _build_ui(self):
         super()._build_ui()
@@ -245,6 +255,11 @@ class EditWindow(MainWindow):
         if not rows:
             return []
         return selected_page_specs(self._session.snapshot(), rows)
+
+    def update_idle(self):
+        return (not self._dirty() and not self._page_output_busy()
+                and not (self._alignment_dialog and self._alignment_dialog.isVisible())
+                and not (self._gallery and self._gallery.isVisible()))
 
     def _page_output_busy(self):
         return (self._saving or self._roi_exporting
