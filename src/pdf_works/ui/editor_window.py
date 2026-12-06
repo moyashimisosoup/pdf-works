@@ -1,11 +1,12 @@
 """Non-destructive page editor on top of the alpha viewer."""
 from __future__ import annotations
 from pathlib import Path
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
     QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu, QInputDialog)
 from .main_window import MainWindow
+from .workspace_icons import icon
 from .update_dialog import check_update, configure_retention
 from ..updater import CURRENT
 from .roi_gallery import CropGallery
@@ -54,6 +55,8 @@ class EditWindow(MainWindow):
         update_menu.addAction("旧版の保存数", lambda: configure_retention(self))
         self.update_button.setMenu(update_menu)
         self.statusBar().addPermanentWidget(self.update_button)
+        self.update_button.setIcon(icon('update'))
+        self.update_button.setIconSize(QSize(18, 18))
 
     def _build_ui(self):
         super()._build_ui()
@@ -138,7 +141,26 @@ class EditWindow(MainWindow):
         self._setup_page_export_tools()
         self._setup_optimization_tools()
         self._setup_keyboard_shortcuts()
+        self._apply_workspace_icons()
         self._update_controls()
+
+    def _apply_workspace_icons(self):
+        buttons = {
+            **self._edit_buttons, "open": self.open_button,
+            "save": self.save_button, "align": self.align_button,
+            "extract": self.extract_button, "split": self.split_button,
+            "crop": self.roi_toggle, "grid": self.gallery_button,
+            "compress": self.optimize_button,
+        }
+        for name, button in buttons.items():
+            button.setIcon(icon(name))
+            button.setIconSize(QSize(18, 18))
+            button.setMinimumWidth(button.sizeHint().width() + 8)
+        self.groups_button.setIcon(icon("split"))
+        self.roi_export.setIcon(icon("save"))
+        # Keep labels for accessibility; no icon-only critical commands.
+        self._edit_buttons["left"].setText("左90°")
+        self._edit_buttons["right"].setText("右90°")
 
     def _dropped_pdf(self, event):
         mime = event.mimeData()
