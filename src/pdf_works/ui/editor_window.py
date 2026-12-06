@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu, QInputDialog)
+    QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu, QInputDialog, QSizePolicy)
 from .main_window import MainWindow
 from .workspace_icons import icon
 from .update_dialog import check_update, configure_retention
@@ -75,6 +75,8 @@ class EditWindow(MainWindow):
             lambda pos: self._show_page_menu(self._current_page, self.viewer.mapToGlobal(pos))
         )
         self.open_button.setToolTip("PDFを開く（Ctrl+O）／PDFをウィンドウにドロップ")
+        self.filename.setMinimumWidth(0)
+        self.filename.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.selection_label = QLabel("選択 0 ページ")
         self.selection_label.setWordWrap(False)
         self.selection_label.setStyleSheet("color:#726A95;")
@@ -122,7 +124,7 @@ class EditWindow(MainWindow):
         fine_row.addWidget(self.fine_left)
         fine_row.addWidget(self.fine_spin)
         fine_row.addWidget(self.fine_right)
-        fine_row.addWidget(QLabel("（選択ページ・Ctrl+Zで戻す）"))
+        fine_row.addWidget(QLabel("選択ページ"))
         fine_row.addStretch(1)
         self.centralWidget().layout().insertLayout(3, fine_row)
         self.save_button = QPushButton("別名保存")
@@ -293,13 +295,12 @@ class EditWindow(MainWindow):
         self.export_info = QLabel("選択ページを別名保存")
         self.export_info.setWordWrap(False)
         self.export_info.setStyleSheet("color: #726A95;")
-        actions.addWidget(self.export_info)
+        self.export_info.hide()
+        self._export_actions = actions
         actions.addStretch(1)
         self.centralWidget().layout().insertLayout(4, actions)
 
     def _setup_optimization_tools(self):
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
         self.optimize_button = QPushButton("容量を最適化")
         self.optimize_button.setMinimumWidth(
             self.optimize_button.sizeHint().width() + 16
@@ -308,13 +309,9 @@ class EditWindow(MainWindow):
             "元PDFを品質維持で新規保存します。未保存のページ編集は対象外です。"
         )
         self.optimize_button.clicked.connect(self._optimize_source)
-        bar.addWidget(self.optimize_button)
-        info = QLabel("品質維持：文字やページを画像化しません")
-        info.setWordWrap(False)
-        info.setStyleSheet("color:#726A95;")
-        bar.addWidget(info)
-        bar.addStretch(1)
-        self.centralWidget().layout().insertLayout(5, bar)
+        self._export_actions.insertWidget(
+            self._export_actions.count() - 1, self.optimize_button
+        )
 
     def _optimize_source(self):
         if self._session is None or not self._pdf_path or self._page_output_busy():
@@ -713,6 +710,7 @@ class EditWindow(MainWindow):
             self._gallery.close()
         self._edit_epoch += 1
         super().open_pdf(path)
+        self.filename.setToolTip(str(path))
         self.roi_toggle.setChecked(False)
         self._update_controls()
 
