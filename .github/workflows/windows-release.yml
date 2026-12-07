@@ -1,0 +1,101 @@
+name: Windows release package
+on:
+  pull_request:
+    paths:
+      - "scripts/release_source_notices.py"
+      - ".github/workflows/windows-release.yml"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish reviewed preview release (main only)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Build and smoke-test Windows EXE
+        shell: pwsh
+        run: ./scripts/build_windows_preview.ps1
+      - name: Verify exact upstream sources and collect notices
+        shell: pwsh
+        run: |
+          .\.venv-build\Scripts\python.exe scripts/release_source_notices.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe scripts/package_windows_preview.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content output/exe-package/corresponding-source.json
+      - name: Test runtime and updater using actual distribution dependencies
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          .\.venv-build\Scripts\python.exe -m pip install pytest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m pytest -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify update archive by extracting it and starting the exact packaged EXE
+        shell: pwsh
+        run: |
+          .\.venv-build\Scripts\python.exe scripts/verify_release_package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload source directions for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-review
+          path: |
+            output/exe-package/corresponding-source.json
+            output/exe-package/SOURCE-AND-LICENSES.txt
+            output/exe-dist/PDFWorks/_internal/legal/
+          retention-days: 7
+      - name: Upload reviewed release package
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: output/exe-package/
+          retention-days: 1
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-package
+          path: package
+      - name: Publish immutable versioned preview with source directions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd package
+          sha256sum -c SHA256SUMS.txt
+          tag=$(python -c "import json; print(json.load(open('corresponding-source.json'))['version'])")
+          commit=$(python -c "import json; print(json.load(open('corresponding-source.json'))['application_commit'])")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]
+          test "$commit" = "$GITHUB_SHA"
+          # Never overwrite an existing release; a new version requires a new tag.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; increment version before publishing."
+            exit 1
+          fi
+          printf '%s\n' "Windows x64 EXE preview. Extract the ZIP and keep PDFWorks.exe and _internal together. AGPL-3.0-only; unsigned preview. In-app update is available when a newer verified preview exists." "" > release-notes.md
+          cat SOURCE-AND-LICENSES.txt >> release-notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
