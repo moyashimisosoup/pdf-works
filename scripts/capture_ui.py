@@ -58,9 +58,12 @@ def capture(output: Path, pdf_path: Path) -> None:
     toolbar = window._workspace.toolbar
     pressed_buttons = [toolbar.widgetForAction(window._workspace.actions[key])
                        for key in ("open", "save", "right")]
+    pressed_buttons = [button for button in pressed_buttons
+                       if button is not None and button.isVisible() and button.isEnabled()]
+    if not pressed_buttons:
+        raise RuntimeError("No visible enabled toolbar button to exercise")
     for button in pressed_buttons:
-        if button is not None:
-            button.setDown(True)
+        button.setDown(True)
     app.processEvents()
     pressed = output / "pdf-works-qt-pressed.png"
     if not window.grab().save(str(pressed)):
@@ -79,8 +82,17 @@ def capture(output: Path, pdf_path: Path) -> None:
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest
     window.roi_toggle.setChecked(True)
-    start = window.viewer.mapFromScene(QPointF(65, 80))
-    end = window.viewer.mapFromScene(QPointF(260, 245))
+    # The new inspector narrows the canvas. Choose a real visible region,
+    # not fixed coordinates that may lie outside the viewport at high DPI.
+    from PySide6.QtCore import QRectF
+    visible = window.viewer.mapToScene(window.viewer.viewport().rect()).boundingRect()
+    visible = visible.intersected(QRectF(0, 0, *sizes[0]))
+    if visible.width() < 40 or visible.height() < 40:
+        raise RuntimeError("Insufficient visible PDF area for ROI capture")
+    start = window.viewer.mapFromScene(QPointF(visible.left() + visible.width() * .2,
+                                              visible.top() + visible.height() * .2))
+    end = window.viewer.mapFromScene(QPointF(visible.left() + visible.width() * .6,
+                                            visible.top() + visible.height() * .6))
     QTest.mousePress(window.viewer.viewport(), Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseMove(window.viewer.viewport(), pos=end)
     QTest.mouseRelease(window.viewer.viewport(), Qt.MouseButton.LeftButton, pos=end)
