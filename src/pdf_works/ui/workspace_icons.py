@@ -3,6 +3,7 @@
 No external artwork, font icons, network assets or Qt SVG plugin required.
 The path definitions are reusable icon assets for native controls.
 """
+from functools import lru_cache
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
@@ -128,6 +129,7 @@ def _render(name, size, color):
     return pix
 
 
+@lru_cache(maxsize=32)
 def icon(name):
     result = QIcon()
     for size in (16, 18, 20, 24, 32, 36, 40, 48, 64, 72, 96):
