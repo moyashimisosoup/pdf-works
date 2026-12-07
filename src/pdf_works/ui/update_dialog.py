@@ -1,8 +1,11 @@
 """Explicit, modal update workflow. Network and package I/O stay off the UI thread."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, QThread, Signal, Slot
-from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QProgressBar, QVBoxLayout
+from queue import Empty, Queue
+from threading import BoundedSemaphore, Thread
+
+from PySide6.QtCore import QSettings, QThread, QTimer, Signal, Slot
+from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout
 from .. import updater
 
 
@@ -63,6 +66,77 @@ def _run(parent, text, task):
     return value, error
 
 
+# The read-only network check must never own a QThread tied to a dialog.
+# DNS/proxy/socket code can outlive its timeout; abandoned daemon tasks
+# have no Qt references and can neither install anything nor reopen a dialog.
+_CHECK_SLOTS = BoundedSemaphore(2)
+CHECK_TIMEOUT_MS = 20000
+
+
+def _run_check(parent, task, *, timeout_ms=CHECK_TIMEOUT_MS):
+    """Return (offer, error, cancelled); never wait for a network thread."""
+    if not _CHECK_SLOTS.acquire(blocking=False):
+        return None, "以前の通信が終了していません。時間をおいて再試行するか、アプリを再起動してください。", False
+    inbox = Queue(maxsize=1)
+
+    def work():
+        try:
+            inbox.put((task(), ""))
+        except Exception as exc:
+            inbox.put((None, str(exc)[:500] or type(exc).__name__))
+        finally:
+            _CHECK_SLOTS.release()
+
+    dialog = QDialog(parent)
+    dialog.setObjectName("updateCheckProgress")
+    dialog.setWindowTitle("PDF Works | アップデート")
+    dialog.setMinimumWidth(360)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("最新版を確認しています…"))
+    progress = QProgressBar(dialog)
+    progress.setRange(0, 0)
+    layout.addWidget(progress)
+    cancel = QPushButton("キャンセル", dialog)
+    cancel.clicked.connect(dialog.reject)
+    layout.addWidget(cancel)
+    result = None
+    poll = QTimer(dialog)
+    poll.setInterval(50)
+    deadline = QTimer(dialog)
+    deadline.setSingleShot(True)
+
+    def receive():
+        nonlocal result
+        try:
+            value, error = inbox.get_nowait()
+        except Empty:
+            return
+        result = (value, error, False)
+        dialog.accept()
+
+    def expired():
+        nonlocal result
+        result = (None, "更新確認が20秒以内に完了しませんでした。通信環境を確認して再試行してください。", False)
+        dialog.reject()
+
+    poll.timeout.connect(receive)
+    deadline.timeout.connect(expired)
+    try:
+        Thread(target=work, daemon=True, name="pdfworks-update-check").start()
+    except Exception:
+        _CHECK_SLOTS.release()
+        raise
+    poll.start()
+    deadline.start(timeout_ms)
+    try:
+        dialog.exec()
+        return result if result is not None else (None, "", True)
+    finally:
+        poll.stop()
+        deadline.stop()
+        dialog.deleteLater()
+
+
 def check_update(window):
     if not updater.available():
         QMessageBox.information(
@@ -74,9 +148,11 @@ def check_update(window):
         QMessageBox.information(window, "更新を保留",
                                 "未保存の編集を保存し、比較・出力・ギャラリーを閉じてから更新してください。")
         return
-    offer, error = _run(window, "最新版を確認しています…",
-                        lambda: updater.check(updater.CURRENT))
+    offer, error, cancelled = _run_check(window, lambda: updater.check(updater.CURRENT))
+    if cancelled:
+        return
     if error:
+        QMessageBox.warning(window, "更新確認できません", error)
         return
     if offer is None:
         QMessageBox.information(window, "更新確認",
