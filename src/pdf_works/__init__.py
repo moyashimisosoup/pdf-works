@@ -1,2 +1,2 @@
 """PDF Works native desktop editor."""
-__version__ = "5.0.5b1"
+__version__ = "5.0.6b1"
