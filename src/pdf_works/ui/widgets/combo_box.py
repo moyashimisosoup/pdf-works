@@ -86,13 +86,23 @@ class SoftComboBox(QComboBox):
         view.setSpacing(0)
         view.setItemDelegate(SoftItemDelegate(self))
         self.setView(view)
-        self._popup = view.window()
-        self._popup.setObjectName('softComboPopup')
-        self._popup.setStyleSheet('QWidget#softComboPopup { background:#FFFFFF; border:1px solid #D8D1DC; border-radius:10px; }')
-        self._popup.installEventFilter(self)
+        self._popup = None
+        self._configure_popup()
+
+    def _configure_popup(self):
+        popup = self.view().window()
+        # Never apply a mask to the application window if a platform
+        # delays creating the combo container.
+        if popup is self.window() or popup.windowType() != Qt.WindowType.Popup:
+            return
+        if popup is not self._popup:
+            self._popup = popup
+            popup.setObjectName("softComboPopup")
+            popup.setStyleSheet("QWidget#softComboPopup { background:#FFFFFF; border:1px solid #D8D1DC; border-radius:10px; }")
+            popup.installEventFilter(self)
 
     def _clip_popup(self):
-        if self._popup.width() > 0 and self._popup.height() > 0:
+        if self._popup is not None and self._popup.width() > 0 and self._popup.height() > 0:
             path = QPainterPath()
             path.addRoundedRect(QRectF(self._popup.rect()), 10, 10)
             self._popup.setMask(QRegion(path.toFillPolygon().toPolygon()))
@@ -107,6 +117,7 @@ class SoftComboBox(QComboBox):
         view = self.view()
         view.setMinimumWidth(max(self.width(), 130))
         super().showPopup()
+        self._configure_popup()
         self._clip_popup()
         view.setCurrentIndex(self.model().index(self.currentIndex(), self.modelColumn()))
         view.viewport().update()
