@@ -41,6 +41,7 @@
 - [UIデザイン](docs/UI_DESIGN.md)
 - [性能・フリーズ対策](docs/PERFORMANCE.md)
 - [開発計画](docs/ROADMAP.md)
+- [ワークスペース再設計](docs/WORKSPACE_REDESIGN.md)
 - [試験計画](docs/TEST_PLAN.md)
 - [設計決定と未決事項](docs/DECISIONS.md)
 - [旧v4系との関係](docs/MIGRATION_V4.md)
@@ -65,7 +66,7 @@ docs/                正本の仕様と記録
 
 ## Windows EXEで起動する
 
-[Releases](https://github.com/moyashimisosoup/pdf-works/releases) に公開版がある場合は、`pdf-works-windows-x64-preview.zip` を取得し、新しいフォルダへ展開して `PDFWorks.exe` を起動してください。`_internal` はEXEと同じフォルダに保持します。Pythonの導入は不要です。以降は「アップデート」→「更新を確認」から新版を確認します。未署名のプレビュー版のためWindowsの警告が出る場合があります。
+[Releases](https://github.com/moyashimisosoup/pdf-works/releases) に公開版がある場合は、`pdf-works-windows-x64-preview.zip` を取得し、新しいフォルダへ展開して `PDFWorks.exe` を起動してください。`_internal` はEXEと同じフォルダに保持します。Pythonの導入は不要です。以降はアプリ内から新版を確認します（v5.0.1は「アップデート」、v5.0.2以降は「ヘルプ」→「更新を確認」）。未署名のプレビュー版のためWindowsの警告が出る場合があります。
 
 ## 開発用ソース版で起動する（Python 3.11+）
 
