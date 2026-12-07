@@ -4,7 +4,7 @@ No external artwork, font icons, network assets or Qt SVG plugin required.
 The path definitions are reusable icon assets for native controls.
 """
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 
 ICON_NAMES = ("open", "save", "left", "right", "tilt", "delete", "undo",
@@ -12,13 +12,13 @@ ICON_NAMES = ("open", "save", "left", "right", "tilt", "delete", "undo",
               "compress", "update")
 
 
-def icon(name):
-    pix = QPixmap(48, 48)
-    pix.setDevicePixelRatio(2)
+def _render(name, size, color):
+    pix = QPixmap(size, size)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor("#351F39"), 1.8)
+    p.scale(size / 24.0, size / 24.0)
+    pen = QPen(QColor(color), 1.7)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
@@ -40,21 +40,32 @@ def icon(name):
         line((12, 3), (12, 14))
         line((8, 10), (12, 14), (16, 10))
         line((4, 15), (4, 20), (20, 20), (20, 15))
-    elif name == "left":
-        arc(5, 5, 14, 14, 115, -280)
-        line((4, 5), (4, 11), (10, 11))
-    elif name == "right":
-        arc(5, 5, 14, 14, 65, 280)
-        line((20, 5), (20, 11), (14, 11))
+    elif name in ("left", "right"):
+        # The arc starts exactly at the arrow tip; mirror the entire path.
+        if name == "right":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        path = QPainterPath(QPointF(5, 10))
+        path.cubicTo(6, 5, 11, 3, 15.5, 5)
+        path.cubicTo(20.5, 7, 22, 13, 18.8, 17.2)
+        path.cubicTo(15.5, 21.5, 9, 21, 5.8, 17)
+        p.drawPath(path)
+        line((5, 4.5), (5, 10), (10.5, 10))
     elif name == "undo":
+        path = QPainterPath(QPointF(4, 10))
+        path.lineTo(13, 10)
+        path.cubicTo(18, 10, 20, 13, 20, 19)
+        p.drawPath(path)
         line((9, 5), (4, 10), (9, 15))
-        p.drawLine(QPointF(4, 10), QPointF(14, 10))
-        arc(10, 10, 10, 10, 90, -180)
     elif name == "update":
-        arc(4, 4, 16, 16, 35, 145)
-        arc(4, 4, 16, 16, 215, 145)
-        line((20, 3), (20, 9), (14, 9))
-        line((4, 21), (4, 15), (10, 15))
+        path = QPainterPath(QPointF(19, 9))
+        path.cubicTo(17, 3, 7, 3, 4, 10)
+        p.drawPath(path)
+        line((19, 3.5), (19, 9), (13.5, 9))
+        path = QPainterPath(QPointF(5, 15))
+        path.cubicTo(7, 21, 17, 21, 20, 14)
+        p.drawPath(path)
+        line((5, 20.5), (5, 15), (10.5, 15))
     elif name == "tilt":
         line((4, 6), (20, 6))
         line((4, 12), (20, 12))
@@ -96,7 +107,7 @@ def icon(name):
     elif name == "compress":
         # Approved concept B: small document and four inward arrows.
         # Simplified to remain readable at the 18px toolbar size.
-        p.setPen(QPen(QColor("#351F39"), 1.25,
+        p.setPen(QPen(QColor(color), 1.25,
                       Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                       Qt.PenJoinStyle.RoundJoin))
         line((9, 6), (13, 6), (16, 9), (16, 18), (8, 18), (8, 7), (9, 6))
@@ -114,4 +125,12 @@ def icon(name):
         p.end()
         raise ValueError(f"Unknown workspace icon: {name}")
     p.end()
-    return QIcon(pix)
+    return pix
+
+
+def icon(name):
+    result = QIcon()
+    for size in (16, 18, 20, 24, 32, 36, 40, 48, 64, 72, 96):
+        result.addPixmap(_render(name, size, "#351F39"))
+        result.addPixmap(_render(name, size, "#89818E"), QIcon.Mode.Disabled)
+    return result
