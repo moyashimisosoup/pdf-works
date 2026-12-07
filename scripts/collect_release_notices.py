@@ -38,7 +38,8 @@ def main():
             relative = Path(str(entry))
             if relative.is_absolute() or ".." in relative.parts:
                 continue
-            if not re.match(r"^(licen[cs]e|copying|copyright|notice|ofl)([._-]|$)", relative.name, re.I):
+            if not (re.match(r"^(licen[cs]e|copying|copyright|notice|ofl)([._-]|$)", relative.name, re.I)
+                    or any(part.lower() in ("licenses", "license") for part in relative.parts[:-1])):
                 continue
             source = Path(dist.locate_file(entry))
             if not source.is_file() or source.stat().st_size > 20_000_000:
