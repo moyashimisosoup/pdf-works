@@ -7,6 +7,8 @@ name = "pdf-works"
 version = "5.0.1b1"
 description = "Native PDF editor and ROI workbench for Windows (beta)"
 readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []
 

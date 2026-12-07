@@ -100,4 +100,8 @@ git pull --ff-only origin main
 
 ## Windows EXE評価版・更新機構
 
-Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利用向けのEXE評価版をビルドできます。アプリ内の「アップデート」機構、旧版保存数、配布条件は [更新仕様](docs/UPDATE.md) を参照してください。公開EXEの配布・更新用Releaseはライセンス確定後の別工程です。
+Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利用向けのEXE評価版をビルドできます。アプリ内の「アップデート」機構、旧版保存数、配布条件は [更新仕様](docs/UPDATE.md) を参照してください。公開EXEの配布・更新用Releaseは同梱依存の告知と対応ソースを確認した後に実施します。
+
+## ライセンス
+
+PDF Worksのアプリ本体と本リポジトリで制作したアイコンは [GNU Affero General Public License version 3（AGPL-3.0-only）](LICENSE) で提供します。第三者ライブラリ・フォント等には各々のライセンスが適用されます。[配布方針と依存ライセンス](docs/LICENSING.md)を参照してください。

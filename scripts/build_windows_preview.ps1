@@ -32,6 +32,8 @@ try {
 } finally {
     Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
 }
+& $python scripts/collect_release_notices.py
+if ($LASTEXITCODE -ne 0) { throw "License inventory collection failed" }
 & $python scripts/package_windows_preview.py
 if ($LASTEXITCODE -ne 0) { throw "Package creation failed" }
 Write-Host "EXE: $exe"
