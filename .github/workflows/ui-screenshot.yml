@@ -40,6 +40,8 @@ jobs:
           python-version: "3.12"
       - name: Install Qt and PDF dependencies
         run: python -m pip install -e ".[desktop,dev]"
+      - name: Verify and install pinned offline fallback font
+        run: python scripts/install_fonts.py
       - name: Create synthetic 40-page PDF
         run: python scripts/generate_test_pdf.py tests/sample_40.pdf --pages 40
       - name: Test real Qt ROI viewport drag

@@ -22,6 +22,10 @@ from pdf_works.ui.main_window import rgb_to_pixmap
 def capture(output: Path, pdf_path: Path) -> None:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")  # Match pdf_works.__main__ on Windows.
+    from pdf_works.ui.typography import font_for_preset, has_ui_glyphs
+    app.setFont(font_for_preset())
+    if not has_ui_glyphs(app.font()):
+        raise RuntimeError("Missing Japanese UI glyphs; screenshot is not valid")
     # Keep the screenshot deterministic and prevent spawned render worker I/O.
     EditWindow._start_worker = lambda self: None
 
