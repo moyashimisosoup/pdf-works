@@ -1,0 +1,167 @@
+"""Prepare version-specific corresponding-source directions and upstream notices.
+
+Run only for a clean Windows release build. The archive URLs are fixed to the
+runtime versions; fetch their source ZIPs/tarballs to extract notices. Source
+archives stay outside the binary update ZIP. A maintainer must review the
+resulting source map before publishing an EXE.
+"""
+from importlib import metadata
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from zipfile import ZipFile
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "output/exe-dist/PDFWorks"
+LEGAL = DIST / "_internal/legal"
+PACKAGE = ROOT / "output/exe-package"
+QT = "6.12.1"
+PDF = "2.2"
+MUPDF = "1.28.6"
+QT_BASE = "https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/"
+PYSIDE_SOURCE = ("https://download.qt.io/official_releases/QtForPython/pyside6/"
+                 "PySide6-6.12.1-src/pyside-setup-everywhere-src-6.12.1.tar.xz")
+
+
+def fetch(url, dest):
+    req = urllib.request.Request(url, headers={"User-Agent": "PDF-Works-Release/1"})
+    digest = hashlib.sha256()
+    count = 0
+    with urllib.request.urlopen(req, timeout=90) as response, dest.open("xb") as out:
+        while chunk := response.read(1024 * 1024):
+            count += len(chunk)
+            if count > 900_000_000:
+                raise ValueError("Source archive too large")
+            digest.update(chunk)
+            out.write(chunk)
+    return digest.hexdigest()
+
+
+def pypi_source(name, ver):
+    url = f"https://pypi.org/pypi/{name}/{ver}/json"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        data = json.load(response)
+    candidates = [v for v in data["urls"] if v["packagetype"] == "sdist"]
+    if len(candidates) != 1:
+        raise ValueError(f"Exact source not found for {name} {ver}")
+    return candidates[0]["url"], candidates[0]["digests"]["sha256"]
+
+
+def is_notice(name):
+    p = PurePosixPath(name)
+    return (
+        any(part.lower() in ("licenses", "license") for part in p.parts[:-1])
+        or re.match(r"^(licen[cs]e|copying|copyright|notice|ofl|qt_attribution)([._-]|$)", p.name, re.I)
+    )
+
+
+def save_notice(root, name, data):
+    parts = PurePosixPath(name).parts
+    if not parts or any(p in ("..", ".", "/") for p in parts):
+        raise ValueError("Unexpected source notice path")
+    # Stable unique filename, not an extracted untrusted path.
+    base = re.sub(r"[^A-Za-z0-9_.-]", "_", parts[-1])[:80]
+    dst = root / (hashlib.sha256(name.encode()).hexdigest()[:16] + "-" + base)
+    dst.write_bytes(data)
+    return dst.name
+
+
+def collect_archive(label, archive):
+    root = LEGAL / "upstream" / label
+    root.mkdir(parents=True, exist_ok=True)
+    index = {}
+    if archive.name.endswith(".zip"):
+        with ZipFile(archive) as z:
+            for m in z.infolist():
+                if not m.is_dir() and m.file_size <= 2_000_000 and is_notice(m.filename):
+                    index[save_notice(root, m.filename, z.read(m))] = m.filename
+    else:
+        with tarfile.open(archive, "r:*") as t:
+            for m in t:
+                if m.isfile() and m.size <= 2_000_000 and is_notice(m.name):
+                    index[save_notice(root, m.name, t.extractfile(m).read())] = m.name
+    if not index:
+        raise ValueError(f"No upstream notices found: {label}")
+    (root / "index.json").write_text(json.dumps(index, indent=2), encoding="utf-8")
+    return len(index)
+
+
+def main():
+    import fitz
+    from PySide6.QtCore import qVersion
+    from pdf_works.updater import CURRENT
+
+    if (metadata.version("pymupdf-lite") != PDF or qVersion() != QT
+            or metadata.version("PySide6-Essentials") != QT
+            or metadata.version("shiboken6") != QT or str(fitz.VersionFitz) != MUPDF):
+        raise ValueError("Unexpected PDF/Qt runtime; update the source map first")
+    qt = DIST / "_internal/PySide6"
+    libs = sorted(p.name for p in qt.glob("Qt6*.dll"))
+    modules = {"qtbase", "qtsvg", "qtimageformats"}
+    base_libs = {"Core", "Gui", "Network", "OpenGL", "Widgets", "PrintSupport",
+                 "Concurrent", "DBus", "Sql", "Test", "Xml", "OpenGLWidgets"}
+    for lib in libs:
+        part = lib[3:-4]
+        if part in base_libs:
+            continue
+        if part in ("Svg", "SvgWidgets"):
+            modules.add("qtsvg")
+        elif part.startswith(("Qml", "Quick")):
+            modules.add("qtdeclarative")
+        else:
+            raise ValueError("Unmapped Qt module in distribution: " + lib)
+    rows = []
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    source_tag = f"https://github.com/moyashimisosoup/pdf-works/archive/{commit}.zip"
+    rows.append({"component": "PDF Works", "version": CURRENT,
+                 "source": source_tag, "license": "AGPL-3.0-only"})
+    upstream = [("pyside", QT, PYSIDE_SOURCE, None),
+                ("mupdf", MUPDF, f"https://mupdf.com/downloads/archive/mupdf-{MUPDF}-source.tar.gz", None)]
+    for module in sorted(modules):
+        upstream.append((module, QT, QT_BASE + f"{module}-everywhere-src-{QT}.tar.xz", None))
+    for name in ("pymupdf-lite", "pyinstaller", "pyinstaller-hooks-contrib"):
+        v = metadata.version(name)
+        url, checksum = pypi_source(name, v)
+        upstream.append((name, v, url, checksum))
+    pv = sys.version.split()[0]
+    upstream.append(("python", pv, f"https://www.python.org/ftp/python/{pv}/Python-{pv}.tgz", None))
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, ver, url, expected in upstream:
+            archive = Path(tmp) / url.rsplit("/", 1)[-1]
+            digest = fetch(url, archive)
+            if expected and digest != expected:
+                raise ValueError("PyPI source digest mismatch: " + name)
+            notice_count = collect_archive(name, archive)
+            rows.append({"component": name, "version": ver, "source": url,
+                         "sha256": digest, "notices": notice_count})
+            print(name, ver, "upstream notices:", notice_count, flush=True)
+            archive.unlink()
+    PACKAGE.mkdir(parents=True, exist_ok=True)
+    record = {"version": CURRENT, "application_commit": commit, "qt_libraries": libs,
+              "sources": rows,
+              "notes": "Exact upstream source archives downloaded for notice collection. "
+                       "For complete corresponding source, use the sources and build scripts. "
+                       "Installed dependency inventory is separate."}
+    for path in (LEGAL / "corresponding-source.json", PACKAGE / "corresponding-source.json"):
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    links = ["PDF Works - AGPL-3.0-only", "Release: " + CURRENT,
+             "Application build: scripts/build_windows_preview.ps1", "",
+             "Exact upstream source download addresses:"]
+    links.extend(f"{r['component']} {r['version']}: {r['source']}" for r in rows)
+    links.extend(["", "See corresponding-source.json for source SHA-256 and upstream notices.",
+                  "Qt/PySide6 and other third-party components retain their own terms.",
+                  "Qt/PySide6 source and build instructions are in the upstream archives.",
+                  "No restrictions on replacing or modifying the program's libraries are imposed.",
+                  "The update verifier covers downloaded packages, not the user's right to modify them."])
+    (LEGAL / "SOURCE-AND-LICENSES.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
+    (PACKAGE / "SOURCE-AND-LICENSES.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
