@@ -48,6 +48,8 @@ def capture(output: Path, pdf_path: Path) -> None:
     window.statusBar().showMessage("40ページの人工PDFを表示中 · Qt / Windows CIプレビュー")
     window.show()
     app.processEvents()
+    assert not window.font_combo.isVisible()
+    assert window.viewer.isVisible()
 
     output.mkdir(parents=True, exist_ok=True)
     regular = output / "pdf-works-qt-normal.png"
@@ -126,7 +128,7 @@ def capture(output: Path, pdf_path: Path) -> None:
     # The combobox popup is a separate top-level Qt window. Grab that window,
     # otherwise the main-window capture would not include the expanded choices.
     dropdown_path = output / "pdf-works-qt-dropdown-open.png"
-    combo = window.font_combo
+    combo = window.zoom_combo
     start_selection = combo.currentIndex()
     combo.showPopup()
     app.processEvents()
@@ -189,6 +191,16 @@ def capture(output: Path, pdf_path: Path) -> None:
               dropdown_path, gallery_capture):
         print(f"  {f} ({f.stat().st_size} bytes)")
     window.close()
+    app.processEvents()
+    empty = EditWindow()
+    empty.resize(1180, 790)
+    empty.show()
+    app.processEvents()
+    assert empty._workspace.welcome.isVisible()
+    assert not empty.viewer.isVisible()
+    if not empty.grab().save(str(output / "pdf-works-qt-welcome.png")):
+        raise RuntimeError("Failed to capture empty state")
+    empty.close()
 
 
 if __name__ == "__main__":
