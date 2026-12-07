@@ -119,3 +119,54 @@ def test_ctrl_shift_a_deselects_everything(editor):
     assert editor._selected_rows() == []
     assert not editor.extract_button.isEnabled()
     assert not editor.split_button.isEnabled()
+
+
+def test_workspace_menu_and_toolbar_reuse_edit_guards(editor):
+    shell = editor._workspace
+    assert [a.text() for a in editor.menuBar().actions()] == [
+        "ファイル", "編集", "表示", "ページ", "加工", "出力", "ヘルプ"]
+    assert shell.actions["right"] in shell.toolbar.actions()
+    editor._select_page(1)
+    shell.actions["right"].trigger()
+    assert editor._session.pages[1].rotation_delta == 90
+    shell.actions["undo"].trigger()
+    assert editor._session.pages[1].rotation_delta == 0
+    editor.page_list.selectAll()
+    assert not shell.actions["delete"].isEnabled()
+    assert shell.actions["delete"].isEnabled() == editor._edit_buttons["delete"].isEnabled()
+    editor._saving = True
+    editor._update_controls()
+    assert not shell.actions["right"].isEnabled()
+    assert not shell.actions["save"].isEnabled()
+    editor._saving = False
+    editor._update_controls()
+
+
+def test_overview_reuses_page_selection_and_visible_thumbnail_queue(editor, monkeypatch):
+    from PySide6.QtWidgets import QListView
+    editor._select_page(2)
+    editor.page_list.item(4).setSelected(True)
+    selected = editor._selected_rows()
+    shell = editor._workspace
+    shell.actions["overview"].trigger()
+    QApplication.processEvents()
+    assert shell.overview
+    assert editor.page_list.viewMode() == QListView.ViewMode.IconMode
+    assert editor._selected_rows() == selected
+    assert not editor.viewer.parentWidget().isVisible()
+    shell.actions["size_large"].trigger()
+    assert editor.page_list.iconSize().width() == 146
+    monkeypatch.setattr(editor, "_send_next_thumbnail", lambda: None)
+    editor._queue_visible_thumbnails()
+    assert editor._thumb_queue
+    assert all(0 <= row < editor.page_list.count() for row in editor._thumb_queue)
+    shell.actions["overview"].trigger()
+    QApplication.processEvents()
+    assert not shell.overview
+    assert editor._selected_rows() == selected
+    assert editor._current_page == 2
+    assert editor.viewer.parentWidget().isVisible()
+    shell.actions["inspector"].trigger()
+    assert not shell.inspector.isVisible()
+    shell.actions["inspector"].trigger()
+    assert shell.inspector.isVisible()

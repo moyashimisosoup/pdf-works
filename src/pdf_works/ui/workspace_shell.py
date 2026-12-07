@@ -1,0 +1,310 @@
+"""R1A workspace shell: menu actions, compact toolbar and shared overview.
+
+The existing buttons remain command endpoints until the multi-source session
+migration. All menu and toolbar actions reuse those endpoints and their guards.
+No PDF parsing, page copies or new edit model is introduced here.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtWidgets import (
+    QAbstractItemView, QFrame, QGridLayout, QLabel, QListView, QMenu,
+    QScrollArea, QToolBar, QToolButton, QVBoxLayout, QWidget,
+)
+from .workspace_icons import icon
+from .update_dialog import check_update, configure_retention
+
+
+class WorkspaceShell(QObject):
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.actions = {}
+        self._bindings = {}
+        self.overview = False
+        self.inspector_wanted = True
+        self.grid_size = "medium"
+        self._split_sizes = None
+        self._restore_maximized = False
+        self._build_menus()
+        self._build_toolbar()
+        self._build_inspector()
+        self.window.page_list.viewport().installEventFilter(self)
+        self.window.installEventFilter(self)
+        self.sync()
+
+    def _action(self, key, label, callback, *, glyph=None, shortcut=None, checkable=False):
+        action = QAction(icon(glyph), label, self.window) if glyph else QAction(label, self.window)
+        action.setObjectName("workspace_" + key)
+        action.setCheckable(checkable)
+        action.triggered.connect(callback)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        self.actions[key] = action
+        return action
+
+    def _bind(self, key, label, button, glyph=None, shortcut=None):
+        def invoke(checked=False):
+            if not button.isEnabled():
+                return
+            if key == "crop" and self.overview:
+                self.set_overview(False)
+            button.click()
+        action = self._action(key, label, invoke,
+                              glyph=glyph, shortcut=shortcut,
+                              checkable=button.isCheckable())
+        self._bindings[key] = button
+        if button.isCheckable():
+            button.toggled.connect(action.setChecked)
+        return action
+
+    def _build_menus(self):
+        w = self.window
+        menu = w.menuBar()
+        file = menu.addMenu("ファイル")
+        file.addAction(self._bind("open", "開く…", w.open_button, "open", "Ctrl+O"))
+        file.addAction(self._bind("save", "別名保存…", w.save_button, "save", "Ctrl+Shift+S"))
+        self.actions["save"].setShortcuts([QKeySequence("Ctrl+S"), QKeySequence("Ctrl+Shift+S")])
+        edit = menu.addMenu("編集")
+        edit.addAction(self._bind("undo", "元に戻す", w._edit_buttons["undo"], "undo", "Ctrl+Z"))
+        edit.addSeparator()
+        edit.addAction(self._action("select_all", "全ページ選択", lambda *_: w.page_list.selectAll()))
+        edit.addAction(self._action("clear_selection", "選択解除", lambda *_: w.page_list.clearSelection()))
+        view = menu.addMenu("表示")
+        view.addAction(self._action("overview", "ページ一覧", self.set_overview, glyph="grid", checkable=True))
+        sizes = view.addMenu("一覧の大きさ")
+        self._size_group = QActionGroup(w)
+        self._size_group.setExclusive(True)
+        for key, title in (("small", "小"), ("medium", "中"), ("large", "大")):
+            action = self._action("size_" + key, title, lambda checked, k=key: self.set_grid_size(k),
+                                  checkable=True)
+            self._size_group.addAction(action)
+            sizes.addAction(action)
+            action.setChecked(key == "medium")
+        view.addAction(self._action("inspector", "調整パネル", self.set_inspector, checkable=True))
+        view.addAction(self._action("fullscreen", "全画面", lambda *_: self.toggle_fullscreen(),
+                                    shortcut="F11", checkable=True))
+        page = menu.addMenu("ページ")
+        for key, label in (("left", "左へ90°回転"), ("right", "右へ90°回転"),
+                           ("up", "上へ移動"), ("down", "下へ移動"), ("delete", "選択ページを削除")):
+            page.addAction(self._bind(key, label, w._edit_buttons[key], key))
+        process = menu.addMenu("加工")
+        process.addAction(self._action("tilt", "傾き微調整", lambda *_: self.focus_tilt(), glyph="tilt"))
+        process.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
+        process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
+        process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "undo"))
+        out = menu.addMenu("出力")
+        for key, label, button, glyph in (
+            ("extract", "選択ページを抽出…", w.extract_button, "extract"),
+            ("split", "1ページずつ分割…", w.split_button, "split"),
+            ("groups", "条件で分割…", w.groups_button, "split"),
+            ("png", "共通範囲をPNG出力…", w.roi_export, "save"),
+            ("gallery", "切り出し画像の一覧", w.gallery_button, "grid"),
+            ("compress", "容量を最適化…", w.optimize_button, "compress"),
+        ):
+            out.addAction(self._bind(key, label, button, glyph))
+        help_menu = menu.addMenu("ヘルプ")
+        help_menu.addAction(self._action("update", "更新を確認…", lambda *_: check_update(w), glyph="update"))
+        help_menu.addAction(self._action("retention", "旧版の保存数…", lambda *_: configure_retention(w)))
+
+    def _build_toolbar(self):
+        w = self.window
+        bar = QToolBar("基本操作", w)
+        bar.setObjectName("workspaceToolbar")
+        bar.setMovable(False)
+        bar.setFloatable(False)
+        bar.setIconSize(QSize(18, 18))
+        bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        bar.setStyleSheet("""
+            QToolBar { spacing:4px; padding:4px; border:0; background:#FCFBF7; }
+            QToolButton { padding:6px; border:1px solid transparent; border-radius:7px; }
+            QToolButton:hover { background:#F0EEF4; }
+            QToolButton:checked { background:#E7E3EF; border-color:#726A95; }
+        """)
+        w.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+        self.toolbar = bar
+        for key in ("open", "save", "undo"):
+            bar.addAction(self.actions[key])
+        bar.addSeparator()
+        for key in ("left", "right", "overview", "align"):
+            bar.addAction(self.actions[key])
+        output = QToolButton(bar)
+        output.setText("出力")
+        output.setIcon(icon("extract"))
+        output.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        output.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        popup = QMenu(output)
+        for key in ("extract", "split", "groups", "png", "gallery", "compress"):
+            popup.addAction(self.actions[key])
+        output.setMenu(popup)
+        bar.addWidget(output)
+        bar.addAction(self.actions["inspector"])
+
+    def _build_inspector(self):
+        w = self.window
+        # Extract the old rows; move the real widgets instead of duplicating
+        # their callbacks or maintaining a second set of edit controls.
+        root = w.centralWidget().layout()
+        for row in (w._edit_row, w._fine_row, w._roi_row, w._export_actions):
+            while row.count():
+                item = row.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.hide()
+            root.removeItem(row)
+        for button in (w.open_button, w.save_button, w.align_button):
+            button.hide()
+        w.title_label.hide()
+
+        area = QScrollArea(w.splitter)
+        area.setObjectName("workspaceInspector")
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setMinimumWidth(235)
+        area.setMaximumWidth(380)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(8)
+        heading = QLabel("ページ調整")
+        heading.setStyleSheet("font-weight:600;")
+        layout.addWidget(heading)
+        layout.addWidget(QLabel("回転・並べ替え"))
+        moves = QGridLayout()
+        for i, key in enumerate(("left", "right", "up", "down", "delete", "undo")):
+            button = w._edit_buttons[key]
+            button.setMinimumWidth(0)
+            moves.addWidget(button, i // 2, i % 2)
+            button.show()
+        layout.addLayout(moves)
+        layout.addWidget(QLabel("傾き微調整（選択ページ）"))
+        layout.addWidget(w.fine_spin)
+        w.fine_spin.show()
+        tilt = QGridLayout()
+        for i, button in enumerate((w.fine_left, w.fine_right)):
+            tilt.addWidget(button, 0, i)
+            button.show()
+        layout.addLayout(tilt)
+        layout.addWidget(QLabel("共通範囲切り出し"))
+        for widget in (w.roi_toggle, w.roi_clear, w.roi_info, w.roi_export, w.gallery_button):
+            if hasattr(widget, "setMinimumWidth"):
+                widget.setMinimumWidth(0)
+            layout.addWidget(widget)
+            widget.show()
+        layout.addStretch(1)
+        area.setWidget(content)
+        self.inspector = area
+        w.splitter.addWidget(area)
+        w.splitter.setStretchFactor(0, 0)
+        w.splitter.setStretchFactor(1, 1)
+        w.splitter.setStretchFactor(2, 0)
+        w.splitter.setSizes([180, 700, 270])
+        w.centralWidget().layout().setSpacing(8)
+        self.actions["inspector"].setChecked(True)
+        w.page_list.itemDoubleClicked.connect(lambda *_: self.set_overview(False))
+
+    def sync(self):
+        w = self.window
+        for key, button in self._bindings.items():
+            action = self.actions[key]
+            action.setEnabled(button.isEnabled())
+            action.setToolTip(button.toolTip() or action.text())
+            if button.isCheckable():
+                action.setChecked(button.isChecked())
+        self.actions["tilt"].setEnabled(w.fine_spin.isEnabled())
+        for key in ("select_all", "clear_selection"):
+            self.actions[key].setEnabled(bool(w._session) and not w._page_output_busy())
+        self.actions["overview"].setEnabled((self.overview or bool(w._session)) and not w._page_output_busy())
+        self.actions["inspector"].setEnabled(not self.overview)
+        for key in ("small", "medium", "large"):
+            self.actions["size_" + key].setEnabled(self.overview)
+        self.actions["update"].setEnabled(not w._page_output_busy())
+        self.actions["retention"].setEnabled(not w._page_output_busy())
+
+    def focus_tilt(self):
+        self.set_overview(False)
+        self.set_inspector(True)
+        self.window.fine_spin.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.window.fine_spin.selectAll()
+
+    def set_inspector(self, visible):
+        self.inspector_wanted = bool(visible)
+        self.inspector.setVisible(self.inspector_wanted and not self.overview)
+        self.actions["inspector"].setChecked(self.inspector_wanted)
+
+    def set_overview(self, visible):
+        w = self.window
+        visible = bool(visible)
+        if visible and (w._session is None or w._page_output_busy()):
+            self.actions["overview"].setChecked(self.overview)
+            return
+        if visible == self.overview:
+            return
+        self.overview = visible
+        pages = w.page_list
+        if visible:
+            self._split_sizes = w.splitter.sizes()
+            w.viewer.parentWidget().hide()
+            self.inspector.hide()
+            pages.setViewMode(QListView.ViewMode.IconMode)
+            pages.setMovement(QListView.Movement.Static)
+            pages.setResizeMode(QListView.ResizeMode.Adjust)
+            pages.setWrapping(True)
+            pages.setSpacing(8)
+            self._apply_grid_size()
+        else:
+            pages.setViewMode(QListView.ViewMode.ListMode)
+            pages.setMovement(QListView.Movement.Static)
+            pages.setWrapping(False)
+            pages.setGridSize(QSize())
+            pages.setIconSize(QSize(86, 105))
+            pages.setSpacing(2)
+            for i in range(pages.count()):
+                pages.item(i).setSizeHint(QSize(120, 119))
+            w.viewer.parentWidget().show()
+            self.inspector.setVisible(self.inspector_wanted)
+            if self._split_sizes:
+                w.splitter.setSizes(self._split_sizes)
+        self.actions["overview"].setChecked(visible)
+        self.actions["inspector"].setEnabled(not visible)
+        if pages.currentItem() is not None:
+            pages.scrollToItem(pages.currentItem())
+        w._thumb_queue.clear()
+        w._schedule_thumbnails()
+        self.sync()
+
+    def set_grid_size(self, key):
+        self.grid_size = key
+        if self.overview:
+            self._apply_grid_size()
+            self.window._thumb_queue.clear()
+            self.window._schedule_thumbnails()
+
+    def _apply_grid_size(self):
+        pages = self.window.page_list
+        width, height = {"small": (76, 100), "medium": (104, 138), "large": (146, 190)}[self.grid_size]
+        pages.setIconSize(QSize(width, height))
+        pages.setGridSize(QSize(width + 34, height + 42))
+        for i in range(pages.count()):
+            pages.item(i).setSizeHint(pages.gridSize())
+
+    def toggle_fullscreen(self):
+        w = self.window
+        if w.isFullScreen():
+            if self._restore_maximized:
+                w.showMaximized()
+            else:
+                w.showNormal()
+        else:
+            self._restore_maximized = w.isMaximized()
+            w.showFullScreen()
+        self.actions["fullscreen"].setChecked(w.isFullScreen())
+
+    def eventFilter(self, obj, event):
+        if obj is self.window.page_list.viewport() and event.type() == QEvent.Type.Resize and self.overview:
+            self.window._schedule_thumbnails()
+        if obj is self.window and event.type() == QEvent.Type.WindowStateChange:
+            self.actions["fullscreen"].setChecked(self.window.isFullScreen())
+        return super().eventFilter(obj, event)

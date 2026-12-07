@@ -55,9 +55,12 @@ def capture(output: Path, pdf_path: Path) -> None:
         raise RuntimeError("Failed to save normal-state Qt screenshot")
 
     # Depressed state without clicking or triggering actual file dialogs.
-    window.open_button.setDown(True)
-    window.save_button.setDown(True)
-    window._edit_buttons["right"].setDown(True)
+    toolbar = window._workspace.toolbar
+    pressed_buttons = [toolbar.widgetForAction(window._workspace.actions[key])
+                       for key in ("open", "save", "right")]
+    for button in pressed_buttons:
+        if button is not None:
+            button.setDown(True)
     app.processEvents()
     pressed = output / "pdf-works-qt-pressed.png"
     if not window.grab().save(str(pressed)):
@@ -66,9 +69,9 @@ def capture(output: Path, pdf_path: Path) -> None:
     if regular.read_bytes() == pressed.read_bytes():
         raise RuntimeError("Qt pressed state produced no visible screenshot change")
 
-    window.open_button.setDown(False)
-    window.save_button.setDown(False)
-    window._edit_buttons["right"].setDown(False)
+    for button in pressed_buttons:
+        if button is not None:
+            button.setDown(False)
     app.processEvents()
 
     # Draw the normalized rectangle using an actual Qt viewport mouse drag.
