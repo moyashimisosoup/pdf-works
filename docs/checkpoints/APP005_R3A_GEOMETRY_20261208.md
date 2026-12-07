@@ -7,3 +7,6 @@
 
 ## 統合・公開準備
 - f2a5dd1の3CI全成功を照合。PR #15 main統合41b8eaf99eed23ec78629862c3d2fd580a4d425b。v5.0.6-preview版番号と公開ゲートa9a6ab7c364f54cdd9fb7dc75b92b891c848e024をmainへ保存。[公開CI #47946987042](https://github.com/moyashimisosoup/pdf-works/actions/runs/47946987042)開始確認。旧版保全、新版公開と実機受入は未確認。
+
+## R3A公開完了（2026-12-08 08:45:42 JST）
+- [v5.0.6-preview](https://github.com/moyashimisosoup/pdf-works/releases/tag/v5.0.6-preview) draft=false、タグ a9a6ab7c364f54cdd9fb7dc75b92b891c848e024。公開CI #47946987042 prepare/publish成功、173試験合格・警告1件、ZIP 67,669,854 bytes・SHA256 fde99428ac121669a27da27700f7106617b4bbc153125de33f4127b5dcb2b768 が公開asset digest一致、4配布物確認。利用者PC受入未確認。R3Bへ進む。
