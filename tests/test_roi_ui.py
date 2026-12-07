@@ -89,3 +89,33 @@ def test_tiny_drag_keeps_previous_roi(app):
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=near)
     assert view.roi == (.1, .1, .5, .5)
     view.close()
+
+
+def test_viewer_ctrl_wheel_and_arrow_pan(app):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QWheelEvent
+    view = PdfViewer()
+    view.resize(420, 330)
+    view.show()
+    view.set_page(595, 842)
+    view.set_roi((0.1, 0.2, 0.5, 0.6))
+    app.processEvents()
+    try:
+        view.set_zoom(2.0)
+        view.centerOn(300, 420)
+        app.processEvents()
+        pos = view.viewport().rect().center() + QPoint(20, 10)
+        before = view.mapToScene(pos)
+        event = QWheelEvent(QPointF(pos), QPointF(view.viewport().mapToGlobal(pos)),
+                            QPoint(), QPoint(0, 30), Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.ControlModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(view.viewport(), event)
+        assert view.zoom == pytest.approx(2.0 * 1.1 ** 0.25)
+        assert (view.mapToScene(pos) - before).manhattanLength() < 3
+        y = view.verticalScrollBar().value()
+        QTest.keyClick(view, Qt.Key.Key_Down)
+        assert view.verticalScrollBar().value() > y
+        assert view.roi == (0.1, 0.2, 0.5, 0.6)
+    finally:
+        view.close()
