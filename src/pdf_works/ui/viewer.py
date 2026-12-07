@@ -8,16 +8,19 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPen, QPixmap, QTransform
+from .zooming import apply_view_scale, wheel_factor
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView
 
 
 class PdfViewer(QGraphicsView):
     region_requested = Signal(tuple, float)
     roi_changed = Signal(tuple)
+    zoom_changed = Signal(float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setScene(QGraphicsScene(self))
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
@@ -96,12 +99,35 @@ class PdfViewer(QGraphicsView):
         self._drag_start = None
         self.roi_changed.emit(())
 
-    def set_zoom(self, value: float):
+    def set_zoom(self, value: float, anchor=None):
         if not 0.5 <= value <= 3.0:
             return
         self._zoom = value
-        self.setTransform(QTransform.fromScale(value, value))
+        apply_view_scale(self, value, anchor)
+        self.zoom_changed.emit(value)
         self._schedule()
+
+    def wheelEvent(self, event):
+        if self._dimensions and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            value = max(0.5, min(3.0, self._zoom * wheel_factor(event)))
+            self.set_zoom(value, anchor=event.position().toPoint())
+            event.accept()
+            return
+        super().wheelEvent(event)
+
+    def keyPressEvent(self, event):
+        # Arrow keys on the paper move the view, not the document.
+        directions = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+                      Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+        if self._dimensions and event.key() in directions:
+            dx, dy = directions[event.key()]
+            step = 10 if event.modifiers() & Qt.KeyboardModifier.ControlModifier else 40
+            for scrollbar, delta in ((self.horizontalScrollBar(), dx),
+                                      (self.verticalScrollBar(), dy)):
+                scrollbar.setValue(scrollbar.value() + delta * step)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def set_fine_rotation(self, degrees: float):
         """Preview deskew around page center, preserving the source pixels."""
@@ -194,6 +220,7 @@ class PdfViewer(QGraphicsView):
         return QPointF(min(w, max(0, pos.x())), min(h, max(0, pos.y())))
 
     def mousePressEvent(self, event):
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         if (self._roi_selecting and self._dimensions
                 and event.button() == Qt.MouseButton.LeftButton):
             p = self.mapToScene(event.position().toPoint())
