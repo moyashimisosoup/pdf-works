@@ -17,3 +17,8 @@
 ## 追記：再キャプチャの受入不合格・ネイティブ描画検証へ
 - 85df0026の4CIは全てcompleted/success。ただし再取得したartifact 16105751191（SHA256照合済み）の通常画面は依然として文字が四角形。shaping probeのみでは受入不可。
 - [最新HEAD fed4c320](https://github.com/moyashimisosoup/pdf-works/commit/fed4c32029fd98344de01ea374824e896c6b1a7a) をPR #12へ保存・HEAD読戻し確認。画面キャプチャをWindows native QPAに変更、実QLabelの異なる日英字の描画画像を比較して欠落を検出、フォント候補は明示的なQFontから生成。利用者PCでの文字欠落は未確認、最新CIはまだ未取得。main統合・公開保留。次は最新CI結果と新画像の目視確認。
+
+## 追記：R1Bネイティブ描画受入・main統合・公開開始（2026-12-08 JST）
+- HEAD fed4c32029fd98344de01ea374824e896c6b1a7a のBackend #47921849590、UI #47921849577、EXE #47921849635、Release prepare #47921849670 は全てcompleted/success。prepare実測159 passed、1 warning、展開起動・ハッシュ検証成功。
+- UI artifact 16105661362 のZIP SHA256 5cd20b1a5ed771e1b6f4cd6dbd068c3e5591239d1353d5ff6fcad1e3929f9331 を照合し、通常・プルダウン・空状態・切り出し一覧の文字表示を目視確認。欠落四角形はネイティブQtキャプチャで解消。利用者PC・DPI別・ネイティブタイトルバーは未確認。
+- ユーザーの完遂指示に基づき [PR #12](https://github.com/moyashimisosoup/pdf-works/pull/12) をmainに統合（bf61b8255e8f58760bd5e20207b932ebb053c7f8）。旧公開2版は保持。公開ゲートをv5.0.3-preview専用に更新し、承認マーカーと同時にmainへ反映（4512ae27078bb83379e30503b7e82de549ff2be6）。[公開CI #47922800004](https://github.com/moyashimisosoup/pdf-works/actions/runs/47922800004) 開始確認。新版Releaseの存在・配布物はまだ未照合。カード折畳み・倍率スライダー・専用アイコンは後続、R2以降未着手。work_id未照合。
