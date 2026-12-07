@@ -48,15 +48,17 @@ def font_for_preset(preset="standard"):
     candidates = ["Segoe UI", "Yu Gothic UI", "Meiryo"] if sys.platform == "win32" else []
     for name in candidates:
         if name in installed:
-            candidate = QFont(font)
-            candidate.setFamily(name)
+            candidate = QFont(name, 10)
+            candidate.setWeight(WEIGHTS.get(preset, QFont.Weight.Normal))
+            candidate.setStyleHint(QFont.StyleHint.SansSerif)
             if has_ui_glyphs(candidate):
                 return candidate
     if has_ui_glyphs(font):
         return font
     if load_local_fonts():
-        fallback = QFont(font)
-        fallback.setFamily(_fallback_family)
+        fallback = QFont(_fallback_family, 10)
+        fallback.setWeight(WEIGHTS.get(preset, QFont.Weight.Normal))
+        fallback.setStyleHint(QFont.StyleHint.SansSerif)
         if has_ui_glyphs(fallback):
             return fallback
     return font

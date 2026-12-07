@@ -95,7 +95,7 @@ jobs:
         run: call start-pdf-works.cmd --check
       - name: Capture Windows Qt widget pixels
         env:
-          QT_QPA_PLATFORM: offscreen
+          QT_QPA_PLATFORM: windows
         run: python scripts/capture_ui.py output/ui-screenshots tests/sample_40.pdf
       - name: Upload Windows Qt screenshot previews
         if: success()

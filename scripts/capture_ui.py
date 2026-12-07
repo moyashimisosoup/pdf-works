@@ -9,14 +9,35 @@ import os
 from pathlib import Path
 import sys
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
 
 import fitz
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from pdf_works.core.page_edit import EditSession
 from pdf_works.ui.editor_window import EditWindow
 from pdf_works.ui.main_window import rgb_to_pixmap
+
+
+def assert_visible_glyphs(font) -> None:
+    """Detect visibly identical missing-glyph boxes in actual Qt widget pixels."""
+    from PySide6.QtCore import Qt
+    label = QLabel()
+    label.setFont(font)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setStyleSheet("background:#FFFFFF; color:#000000; border:0;")
+    label.resize(80, 64)
+    images = []
+    for char in ("開", "保", "回", "A", "B", "2"):
+        label.setText(char)
+        image = label.grab().toImage()
+        if image.isNull() or all(image.pixelColor(x, y) == QColor("#FFFFFF")
+                                for x in range(image.width()) for y in range(image.height())):
+            raise RuntimeError(f"Blank widget glyph: {ord(char):04X}")
+        if any(image == previous for previous in images):
+            raise RuntimeError(f"Identical widget glyph rendering: {ord(char):04X}")
+        images.append(image)
+    label.close()
 
 
 def capture(output: Path, pdf_path: Path) -> None:
@@ -54,6 +75,8 @@ def capture(output: Path, pdf_path: Path) -> None:
     app.processEvents()
     assert not window.font_combo.isVisible()
     assert window.viewer.isVisible()
+    assert_visible_glyphs(window.font())
+    print("Qt platform:", app.platformName(), "UI font:", window.font().family(), flush=True)
 
     output.mkdir(parents=True, exist_ok=True)
     regular = output / "pdf-works-qt-normal.png"

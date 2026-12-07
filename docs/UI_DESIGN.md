@@ -101,3 +101,5 @@
 
 ### R1B visual acceptance correction (2026-12-08)
 Windows CI artifact 16100078003 showed missing UI glyphs despite passing interaction tests. Keep OS standard regular as primary; only if Qt glyph shaping cannot render the Japanese UI probe, register the existing checksum-pinned Zen Maru Gothic Regular OFL fallback. Bundle only Regular and its OFL notice, no runtime downloads. Screenshot capture must fail on missing probe glyphs. This supersedes the no-bundled-font assumption only for the offline fallback. Native window chrome and user PC acceptance remain separate.
+
+- Follow-up: artifact 16105751191 on 85df0026 still displayed missing-glyph boxes despite a successful shaping probe. Do not accept that screenshot. Use the native Windows Qt platform for visual capture, retain offscreen tests for interaction, and compare actual QLabel glyph pixels (distinct Japanese and ASCII characters). Native capture and user-machine acceptance must still be verified.
