@@ -3,7 +3,7 @@
 **Lightweight PDF workbench for Windows**  
 軽量・高速・シンプルなPDF編集と、全ページ共通領域の切り出し・一覧化を目指すWindowsデスクトップアプリ。
 
-> **状態（2026-11-04）**：Windows用Qt PDF編集beta。回転・削除・並べ替え・Undo・別名保存、範囲の全ページ切り出し、PNG一覧、PDF抽出・分割、品質維持最適化を利用できます。Windows GitHub Actionsで40ページ人工PDFのQt実ワーカーE2Eと各種回帰試験が成功しています。ただし、**利用者PCでの全機能手動受入は未完了**です。EXEの配布はしていません。
+> **状態（2026-12-07）**：Windows用Qt PDF編集beta。ページ編集、傾き微調整、A/B縮尺合わせ、範囲切り出し、抽出・分割、容量最適化、アプリ内更新に対応。初回Windows EXEプレビューの配布状況は[Releases](https://github.com/moyashimisosoup/pdf-works/releases)を参照。利用者PCでの全機能受入・実配布版間の更新確認は未完了。
 
 ## 開発の原則
 
@@ -28,11 +28,11 @@
 ## 技術構成（採用済みと今後の計画）
 
 - UI：**PySide6 / Qt Widgets**（pywebview・ブラウザ内蔵を使わない）
-- PDF：**PyMuPDF**（商用/AGPLライセンス条件の確認が必要）
+- PDF：**PyMuPDF**（AGPL-3.0、配布版はPyMuPDF Lite）
 - 描画処理：GUIとは分離したワーカープロセス。PDF文書オブジェクトはプロセス間で共有しない。
 - 画像表示：表示中のページと画面内のタイルだけ描画し、キャッシュ容量を制限。
 - OCR：標準アプリから切り離したオプション機能（未実装）。
-- 配布：将来的にPythonの事前インストール不要なWindows用EXE（onedir形式から検証）。
+- 配布：Pythonの事前インストール不要なWindows x64 EXE（onedir形式）。
 
 ## ドキュメント
 
@@ -44,7 +44,7 @@
 - [試験計画](docs/TEST_PLAN.md)
 - [設計決定と未決事項](docs/DECISIONS.md)
 - [旧v4系との関係](docs/MIGRATION_V4.md)
-- [ライセンス方針（未決）](docs/LICENSING.md)
+- [ライセンス・配布方針](docs/LICENSING.md)
 
 ## ディレクトリ
 
@@ -63,7 +63,11 @@ docs/                正本の仕様と記録
 
 実際の学校資料、個人情報を含むPDF、手書き数字の生サンプル、個人の出力ファイルはこの公開リポジトリにコミットしないでください。評価データは別の非公開保存先で管理し、公開テストには人工データを使用します。
 
-## Windowsで起動する（Python 3.11+）
+## Windows EXEで起動する
+
+[Releases](https://github.com/moyashimisosoup/pdf-works/releases) に公開版がある場合は、`pdf-works-windows-x64-preview.zip` を取得し、新しいフォルダへ展開して `PDFWorks.exe` を起動してください。`_internal` はEXEと同じフォルダに保持します。Pythonの導入は不要です。以降は「アップデート」→「更新を確認」から新版を確認します。未署名のプレビュー版のためWindowsの警告が出る場合があります。
+
+## 開発用ソース版で起動する（Python 3.11+）
 
 最も簡単な方法は、リポジトリの `main` ブランチを[ZIPで取得](https://github.com/moyashimisosoup/pdf-works/archive/refs/heads/main.zip)して展開し、**`start-pdf-works.cmd`をダブルクリック**することです。最初の起動時のみ、PCのPythonから専用の`.venv`を作り、PySide6とPyMuPDFをインストールします。最初のセットアップにはインターネットが必要です。WindowsへPythonが未インストールなら、先にPython 3.11以上をインストールしてください。
 
@@ -94,7 +98,7 @@ git pull --ff-only origin main
 
 - **Zen Maru Gothic** をQtが直接読み込み、Windowsへのフォントインストール不要。
 - フォントを使う場合は初回だけ `.\.venv\Scripts\python.exe scripts/install_fonts.py` を実行（起動に必須ではなく、未導入時はWindows標準の代替フォント）。公式OFL配布元から3ウェイトをチェックサム検証付きで取得。
-- 起動後は完全オフライン。上部「文字」で **400 / 500（標準）/ 700** を比較し、設定を保持。
+- PDF編集はオフライン。アップデートの確認・取得時のみインターネット接続が必要。上部「文字」で **400 / 500（標準）/ 700** を比較し、設定を保持。
 - フォントファイルはGitHubに保存せず、配布時はOFLライセンスを同梱。
 - 詳細：[文字の視認性評価](docs/TYPOGRAPHY_EVALUATION.md)。Windows Actions上ではQt自動試験を実施済みですが、利用者PCでの表示・DPI確認は未完了です。
 
