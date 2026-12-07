@@ -7,7 +7,7 @@ No PDF file is ever opened from the GUI thread.
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QImage, QPixmap, QTransform
 from .zooming import apply_view_scale, wheel_factor
 from PySide6.QtWidgets import (
     QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
@@ -76,6 +76,17 @@ class AlignmentCanvas(QGraphicsView):
         )
         self.setSceneRect(QRectF(0, 0, reference.width(), reference.height()))
         self._fit_zoom(reset_center=True)
+
+    def replace_images(self, source, reference):
+        """Refresh bitmap resolution, retaining the paper coordinate system."""
+        if self._b_item is None or self._a_item is None:
+            return
+        scene = self.sceneRect()
+        self._b_item.setPixmap(QPixmap.fromImage(reference))
+        self._b_item.setTransform(QTransform.fromScale(
+            scene.width() / reference.width(), scene.height() / reference.height()))
+        self._a_item.setPixmap(QPixmap.fromImage(source))
+        # The dialog re-applies the same placement synchronously.
 
     def clear_pages(self):
         self.scene().clear()
