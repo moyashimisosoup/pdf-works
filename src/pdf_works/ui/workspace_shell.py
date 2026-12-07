@@ -30,7 +30,8 @@ class WorkspaceShell(QObject):
         self._build_menus()
         self._build_toolbar()
         self._build_inspector()
-        self.window.page_list.viewport().installEventFilter(self)
+        self._page_viewport = self.window.page_list.viewport()
+        self._page_viewport.installEventFilter(self)
         self.window.installEventFilter(self)
         self.sync()
 
@@ -122,6 +123,7 @@ class WorkspaceShell(QObject):
             QToolButton { padding:6px; border:1px solid transparent; border-radius:7px; }
             QToolButton:hover { background:#F0EEF4; }
             QToolButton:checked { background:#E7E3EF; border-color:#726A95; }
+            QToolButton:pressed { background:#D5CDDF; border-color:#726A95; padding-top:8px; padding-bottom:4px; }
         """)
         w.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
         self.toolbar = bar
@@ -303,7 +305,7 @@ class WorkspaceShell(QObject):
         self.actions["fullscreen"].setChecked(w.isFullScreen())
 
     def eventFilter(self, obj, event):
-        if obj is self.window.page_list.viewport() and event.type() == QEvent.Type.Resize and self.overview:
+        if event.type() == QEvent.Type.Resize and obj is self._page_viewport and self.overview:
             self.window._schedule_thumbnails()
         if obj is self.window and event.type() == QEvent.Type.WindowStateChange:
             self.actions["fullscreen"].setChecked(self.window.isFullScreen())
