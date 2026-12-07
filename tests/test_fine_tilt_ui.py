@@ -142,3 +142,18 @@ def test_drop_accepts_only_single_local_pdf(app, tmp_path, monkeypatch):
         assert paths == [str(path)]
     finally:
         view.close()
+
+
+def test_all_workspace_icons_are_nonempty_and_distinct(app):
+    from pdf_works.ui.workspace_icons import ICON_NAMES, icon
+
+    assert len(ICON_NAMES) == 16
+    images = []
+    for name in ICON_NAMES:
+        image = icon(name).pixmap(24, 24).toImage()
+        assert not image.isNull()
+        pixels = tuple(image.pixel(x, y) for y in range(image.height())
+                       for x in range(image.width()))
+        assert any(pixel >> 24 for pixel in pixels), name
+        images.append(pixels)
+    assert len(set(images)) == 16
