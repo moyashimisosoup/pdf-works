@@ -73,10 +73,21 @@ def icon(name):
             for y in (4, 13):
                 rect(x, y, 7, 7)
     elif name == "compress":
-        rect(5, 4, 14, 16)
-        line((12, 6), (12, 11), (9, 8))
-        line((12, 11), (15, 8))
-        line((12, 18), (12, 13), (9, 16))
-        line((12, 13), (15, 16))
+        # Approved concept B: small document and four inward arrows.
+        # Simplified to remain readable at the 18px toolbar size.
+        p.setPen(QPen(QColor("#351F39"), 1.25,
+                      Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        line((9, 6), (13, 6), (16, 9), (16, 18), (8, 18), (8, 7), (9, 6))
+        line((13, 6), (13, 9), (16, 9))
+        line((10, 12), (14, 12))
+        line((10, 15), (14, 15))
+        for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            x = 3 if sx == 1 else 21
+            y = 3 if sy == 1 else 21
+            line((x, y + 3 * sy), (x, y), (x + 3 * sx, y))
+            tx, ty = x + 3 * sx, y + 3 * sy
+            line((x + 1.5 * sx, y + 1.5 * sy), (tx, ty))
+            line((tx - 1.6 * sx, ty), (tx, ty), (tx, ty - 1.6 * sy))
     p.end()
     return QIcon(pix)
