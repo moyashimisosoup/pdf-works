@@ -13,8 +13,8 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
-desktop = ["PySide6>=6.7", "PyMuPDF>=1.24.2"]
-dev = ["pytest>=8", "ruff>=0.6", "PyMuPDF>=1.24.2"]
+desktop = ["PySide6-Essentials==6.12.1", "pymupdf-lite==2.2"]
+dev = ["pytest>=8", "ruff>=0.6", "pymupdf-lite==2.2"]
 
 [project.scripts]
 pdf-works = "pdf_works.__main__:main"

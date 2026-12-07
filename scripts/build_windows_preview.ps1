@@ -9,12 +9,12 @@ if (-not (Test-Path $python)) {
     } else {
         py -3 -m venv .venv-build
     }
-    if ($LASTEXITCODE -ne 0) { throw "Python 3.12 environment creation failed" }
+    if ($LASTEXITCODE -ne 0) { throw "Python environment creation failed" }
 }
 & $python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
 if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer is required" }
 New-Item -ItemType Directory -Force output | Out-Null
-& $python -m pip install -e '.[desktop]' 'pyinstaller>=6.12,<7'
+& $python -m pip install -e '.[desktop]' 'pyinstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10'
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
 # Never package local PDF files, caches or user settings.
 & $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
@@ -37,4 +37,4 @@ if ($LASTEXITCODE -ne 0) { throw "License inventory collection failed" }
 & $python scripts/package_windows_preview.py
 if ($LASTEXITCODE -ne 0) { throw "Package creation failed" }
 Write-Host "EXE: $exe"
-Write-Host "Keep PDFWorks.exe and _internal together. Local evaluation only."
+Write-Host "Keep PDFWorks.exe and _internal together."

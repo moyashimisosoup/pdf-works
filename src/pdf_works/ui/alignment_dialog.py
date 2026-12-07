@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..core.alignment import placement
 from .alignment_canvas import AlignmentCanvas
+from .workspace_icons import icon
 from ..workers.bridge import PdfBridge
 
 
@@ -77,7 +78,7 @@ class AlignmentDialog(QDialog):
         )
         name.setToolTip("元ファイルは変更しません")
         line.addWidget(name, 1)
-        select = QPushButton(button_title)
+        select = QPushButton(icon("open"), button_title)
         select.setMinimumWidth(118)
         line.addWidget(select)
         outer.addLayout(line)
@@ -222,7 +223,7 @@ class AlignmentDialog(QDialog):
             control.setMinimumWidth(100)
             settings_row.addWidget(control)
             control.valueChanged.connect(self._schedule_redraw)
-        self.reset_button = QPushButton("調整を戻す")
+        self.reset_button = QPushButton(icon("undo"), "調整を戻す")
         self.reset_button.clicked.connect(self._reset)
         settings_row.addWidget(self.reset_button)
         settings_row.addStretch(1)
@@ -250,7 +251,7 @@ class AlignmentDialog(QDialog):
         self.message = QLabel("AとBを選択してください。元ファイルは変更しません。")
         self.message.setStyleSheet("color:#726A95;")
         footer.addWidget(self.message, 1)
-        self.save_button = QPushButton("調整済みAを別名保存")
+        self.save_button = QPushButton(icon("save"), "調整済みAを別名保存")
         self.save_button.setObjectName("primary")
         self.save_button.setMinimumWidth(195)
         self.save_button.clicked.connect(self._save)
