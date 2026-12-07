@@ -1,0 +1,39 @@
+"""Check the exact release ZIP, extraction, manifest and frozen EXE.
+
+This is a Windows CI smoke test of the packaged payload, not a real network
+update or end-user acceptance test.
+"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import hashlib
+import json
+import os
+import subprocess
+
+from pdf_works import updater as u
+
+root = Path(__file__).resolve().parents[1]
+package = root / "output" / "exe-package"
+archive = package / u.ASSET
+if not 0 < archive.stat().st_size <= u.MAX_ZIP:
+    raise SystemExit("ZIP exceeds updater size limit")
+with archive.open("rb") as f:
+    sha = hashlib.file_digest(f, "sha256").hexdigest()
+if (package / "SHA256SUMS.txt").read_text(encoding="ascii").strip() != f"{sha}  {u.ASSET}":
+    raise SystemExit("Checksum mismatch")
+with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
+    target = Path(tmp) / (u.CURRENT + "-" + "a" * 32)
+    u.extract(archive, target)
+    record = {"tag": u.CURRENT, "files": u._files(target)}
+    (target / u.MANIFEST).write_text(json.dumps(record), encoding="utf-8")
+    if not u.verified(target, u.CURRENT):
+        raise SystemExit("Managed package validation failed")
+    proc = subprocess.run(
+        [str(target / u.EXE), "--update-smoke", u.CURRENT],
+        cwd=target,
+        env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1", QT_QPA_PLATFORM="offscreen"),
+        timeout=45,
+    )
+    if proc.returncode:
+        raise SystemExit("Extracted EXE smoke failed")
+print(f"Release package verified: {archive.stat().st_size:,} bytes; SHA-256 {sha}")
