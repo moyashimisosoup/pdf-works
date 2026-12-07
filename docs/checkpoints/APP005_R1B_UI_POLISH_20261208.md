@@ -8,3 +8,8 @@
 ## 追記：3CI成功（2026-12-08 05:39 JST照合）
 - PR #12 HEAD b063edde437dae16dcabf5f762adabb5c60bd7f6 のBackend #47912251803、Windows Qt UI #47912251895、Windows EXE #47912252181 はすべて completed/success。PRはopen/mergeable、main未統合。照合時main ada8d916338f37829620caf5d453b13dcba46c64。公開版 v5.0.2-preview を維持。
 - 次工程はCIスクリーンショット/実機の視覚確認と残項目の必要性判断、候補版の版番号・公開ゲート整備、統合・配布CI・Release照合。カード折畳み/倍率スライダー/専用アプリアイコン等は未完。R2以降未着手。work_id未照合。
+
+## 追記：CI画像の文字欠落・公開前修正（2026-12-08）
+- 旧HEAD b063eddeのWindows CI画像artifact 16100078003（SHA256照合済み）7枚を取得し、通常画面・プルダウンを目視。日本語等の文字が四角形となる重大な描画問題を確認。CI成功と画像受入を区別。利用者PCでの発生は未確認。
+- [修正HEAD 85df0026](https://github.com/moyashimisosoup/pdf-works/commit/85df00263b9080db47f4d1faa0506fa50f4a2c5c) をPR #12に反映・読戻し済。OS標準優先、Qt glyph probe、必要時のみ既存のピン留めOFL Regularを登録・使用、ビルド時取得/同梱・告知・キャプチャの欠落検出、5.0.3b1/v5.0.3-preview版番号更新。PDF処理コア不変。新しい画像や実EXEでの修正効果は未確認。
+- 新HEADの [UI #47921168383](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168383)、[Release prepare #47921168415](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168415)、[Backend #47921168465](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168465)、[EXE #47921168348](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168348) は開始/待機確認のみ。main未統合・v5.0.2-preview保全。公開ゲートは旧版固定のまま、新版の公開は未実施。次は最新CIと新画像確認、修正効果確認後に公開手順へ進む。work_id未照合。
