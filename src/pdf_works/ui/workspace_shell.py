@@ -7,7 +7,7 @@ No PDF parsing, page copies or new edit model is introduced here.
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QLabel, QListView, QMenu,
     QScrollArea, QToolBar, QToolButton, QVBoxLayout, QWidget,
@@ -40,7 +40,7 @@ class WorkspaceShell(QObject):
         action.setCheckable(checkable)
         action.triggered.connect(callback)
         if shortcut:
-            action.setShortcut(shortcut)
+            action.setShortcut(QKeySequence(shortcut))
             action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
         self.actions[key] = action
         return action
@@ -66,6 +66,7 @@ class WorkspaceShell(QObject):
         file = menu.addMenu("ファイル")
         file.addAction(self._bind("open", "開く…", w.open_button, "open", "Ctrl+O"))
         file.addAction(self._bind("save", "別名保存…", w.save_button, "save", "Ctrl+Shift+S"))
+        self.actions["save"].setShortcuts([QKeySequence("Ctrl+S"), QKeySequence("Ctrl+Shift+S")])
         edit = menu.addMenu("編集")
         edit.addAction(self._bind("undo", "元に戻す", w._edit_buttons["undo"], "undo", "Ctrl+Z"))
         edit.addSeparator()
