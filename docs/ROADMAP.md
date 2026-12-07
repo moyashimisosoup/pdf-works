@@ -172,3 +172,6 @@
 - [x] [Backend CI #39413724878](https://github.com/moyashimisosoup/pdf-works/actions/runs/39413724878)と[Windows Qt CI #39413725210](https://github.com/moyashimisosoup/pdf-works/actions/runs/39413725210)成功（2026-10-20、人工PDF・Qtオフスクリーン）
 - [ ] 利用者Windows PCで40ページの実文書、文字検索、見た目、注釈の実機確認
 - [ ] 画質低下を伴う標準/容量優先モードは、まず保護対象・実測効果・比較UIを設計する
+
+## 2026-12-08 次期ワークスペース再設計
+初回EXE v5.0.1-preview を保全し、[WORKSPACE_REDESIGN.md](WORKSPACE_REDESIGN.md) に全体設計・P0精密操作・R0〜R5の段階計画を記録。従来のv5.1〜v5.3の機能名と版番号は計画再編時に整理する。先行P0の入力操作、次にR1共通UI、R2複数原本のページ編集基盤、R3ページ加工、R4入出力、R5画質/OCR。実装と公開/実機確認を別管理。
