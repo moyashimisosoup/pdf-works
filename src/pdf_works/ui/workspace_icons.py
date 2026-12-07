@@ -7,6 +7,11 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 
 
+ICON_NAMES = ("open", "save", "left", "right", "tilt", "delete", "undo",
+              "up", "down", "align", "extract", "split", "crop", "grid",
+              "compress", "update")
+
+
 def icon(name):
     pix = QPixmap(48, 48)
     pix.setDevicePixelRatio(2)
@@ -35,13 +40,29 @@ def icon(name):
         line((12, 3), (12, 14))
         line((8, 10), (12, 14), (16, 10))
         line((4, 15), (4, 20), (20, 20), (20, 15))
-    elif name in ("left", "right", "undo", "update"):
-        if name in ("left", "undo"):
-            arc(5, 5, 14, 14, 40, -270)
-            line((3, 5), (3, 11), (9, 11))
-        else:
-            arc(5, 5, 14, 14, 140, 270)
-            line((21, 5), (21, 11), (15, 11))
+    elif name == "left":
+        arc(5, 5, 14, 14, 115, -280)
+        line((4, 5), (4, 11), (10, 11))
+    elif name == "right":
+        arc(5, 5, 14, 14, 65, 280)
+        line((20, 5), (20, 11), (14, 11))
+    elif name == "undo":
+        line((9, 5), (4, 10), (9, 15))
+        p.drawLine(QPointF(4, 10), QPointF(14, 10))
+        arc(10, 10, 10, 10, 90, -180)
+    elif name == "update":
+        arc(4, 4, 16, 16, 35, 145)
+        arc(4, 4, 16, 16, 215, 145)
+        line((20, 3), (20, 9), (14, 9))
+        line((4, 21), (4, 15), (10, 15))
+    elif name == "tilt":
+        line((4, 6), (20, 6))
+        line((4, 12), (20, 12))
+        line((4, 18), (20, 18))
+        p.setBrush(QColor("#FFFFFF"))
+        for x, y in ((9, 6), (15, 12), (8, 18)):
+            p.drawEllipse(QPointF(x, y), 2.2, 2.2)
+        p.setBrush(Qt.BrushStyle.NoBrush)
     elif name == "delete":
         line((4, 6), (20, 6))
         line((9, 6), (9, 3), (15, 3), (15, 6))
@@ -89,5 +110,8 @@ def icon(name):
             tx, ty = x + 3 * sx, y + 3 * sy
             line((x + 1.5 * sx, y + 1.5 * sy), (tx, ty))
             line((tx - 1.6 * sx, ty), (tx, ty), (tx, ty - 1.6 * sy))
+    else:
+        p.end()
+        raise ValueError(f"Unknown workspace icon: {name}")
     p.end()
     return QIcon(pix)
