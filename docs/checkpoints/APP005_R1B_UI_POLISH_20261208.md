@@ -13,3 +13,7 @@
 - 旧HEAD b063eddeのWindows CI画像artifact 16100078003（SHA256照合済み）7枚を取得し、通常画面・プルダウンを目視。日本語等の文字が四角形となる重大な描画問題を確認。CI成功と画像受入を区別。利用者PCでの発生は未確認。
 - [修正HEAD 85df0026](https://github.com/moyashimisosoup/pdf-works/commit/85df00263b9080db47f4d1faa0506fa50f4a2c5c) をPR #12に反映・読戻し済。OS標準優先、Qt glyph probe、必要時のみ既存のピン留めOFL Regularを登録・使用、ビルド時取得/同梱・告知・キャプチャの欠落検出、5.0.3b1/v5.0.3-preview版番号更新。PDF処理コア不変。新しい画像や実EXEでの修正効果は未確認。
 - 新HEADの [UI #47921168383](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168383)、[Release prepare #47921168415](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168415)、[Backend #47921168465](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168465)、[EXE #47921168348](https://github.com/moyashimisosoup/pdf-works/actions/runs/47921168348) は開始/待機確認のみ。main未統合・v5.0.2-preview保全。公開ゲートは旧版固定のまま、新版の公開は未実施。次は最新CIと新画像確認、修正効果確認後に公開手順へ進む。work_id未照合。
+
+## 追記：再キャプチャの受入不合格・ネイティブ描画検証へ
+- 85df0026の4CIは全てcompleted/success。ただし再取得したartifact 16105751191（SHA256照合済み）の通常画面は依然として文字が四角形。shaping probeのみでは受入不可。
+- [最新HEAD fed4c320](https://github.com/moyashimisosoup/pdf-works/commit/fed4c32029fd98344de01ea374824e896c6b1a7a) をPR #12へ保存・HEAD読戻し確認。画面キャプチャをWindows native QPAに変更、実QLabelの異なる日英字の描画画像を比較して欠落を検出、フォント候補は明示的なQFontから生成。利用者PCでの文字欠落は未確認、最新CIはまだ未取得。main統合・公開保留。次は最新CI結果と新画像の目視確認。
