@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QMessageBox, QPushButton, QSlider,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..core.alignment import placement
 from .alignment_canvas import AlignmentCanvas
+from .zooming import sync_zoom_combo
 from .workspace_icons import icon
 from ..workers.bridge import PdfBridge
 
@@ -27,6 +28,7 @@ class AlignmentDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("重ね合わせ・縮尺合わせ | PDF Works")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1050, 770)
         self.setMinimumSize(740, 590)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -37,6 +39,7 @@ class AlignmentDialog(QDialog):
         self._preview_request: int | None = None
         self._export_request: int | None = None
         self._exporting = False
+        self._drag_origin = (0.0, 0.0)
         self._bridge = PdfBridge(self)
         self._bridge.result_ready.connect(self._receive)
         self._bridge.worker_failed.connect(self._worker_failed)
@@ -45,6 +48,8 @@ class AlignmentDialog(QDialog):
         self._redraw_timer.setInterval(45)
         self._redraw_timer.timeout.connect(self._redraw)
         self._build()
+        self._fullscreen_shortcut = QShortcut(QKeySequence('F11'), self)
+        self._fullscreen_shortcut.activated.connect(self._toggle_fullscreen)
         self._bridge.start()
 
     @staticmethod
@@ -145,9 +150,9 @@ class AlignmentDialog(QDialog):
             self.zoom_combo.addItem(f"{percent}%", percent)
         self.zoom_combo.setCurrentIndex(2)
         self.zoom_combo.setToolTip(
-            "重ね表示だけを拡大。PDFの実際の縮尺は変更しません"
+            "表示のみ変更。Ctrl+ホイールで連続拡大、100%で全体表示"
         )
-        self.zoom_combo.setMinimumWidth(76)
+        self.zoom_combo.setMinimumWidth(90)
         self.zoom_combo.currentIndexChanged.connect(self._change_zoom)
         display_row.addWidget(self.zoom_combo)
         self.maximize_button = QPushButton("画面を最大化")
@@ -161,7 +166,7 @@ class AlignmentDialog(QDialog):
         self.page_info.setStyleSheet("color:#726A95;")
         info_row.addWidget(self.page_info)
         info_row.addStretch(1)
-        self.drag_hint = QLabel("重ね表示中：Aをドラッグして移動／拡大時はスクロールで移動")
+        self.drag_hint = QLabel("Ctrl+ホイール：表示拡大 ／ F11：全画面")
         self.drag_hint.setStyleSheet("color:#726A95;")
         info_row.addWidget(self.drag_hint)
         root.addLayout(info_row)
@@ -186,9 +191,14 @@ class AlignmentDialog(QDialog):
         overlay = QWidget()
         overlay_layout = QVBoxLayout(overlay)
         overlay_layout.setContentsMargins(0, 0, 0, 0)
-        overlay_layout.addWidget(QLabel("重ね合わせ｜Bは固定、Aの上をドラッグして位置を調整"))
+        help_label = QLabel("A移動：左ドラッグ・矢印 0.1mm ｜ Shift 1mm・Ctrl 0.01mm ｜ 表示移動：中ボタン／Space+ドラッグ")
+        help_label.setWordWrap(True)
+        overlay_layout.addWidget(help_label)
         self.overlay_preview = AlignmentCanvas()
         self.overlay_preview.moved_mm.connect(self._drag_a)
+        self.overlay_preview.drag_started.connect(self._start_drag)
+        self.overlay_preview.dragged_mm.connect(self._drag_from_origin)
+        self.overlay_preview.zoom_changed.connect(self._sync_zoom)
         overlay_layout.addWidget(self.overlay_preview, 1)
         self.display.addWidget(overlay)
         root.addWidget(self.display, 1)
@@ -374,7 +384,7 @@ class AlignmentDialog(QDialog):
                 self._details["reference_size"],
             )
             self.overlay_preview.set_zoom_percent(
-                int(self.zoom_combo.currentData())
+                float(self.zoom_combo.currentData())
             )
             self.page_info.setText(
                 f"A全{self._details['source_pages']}ページを出力 / "
@@ -437,6 +447,8 @@ class AlignmentDialog(QDialog):
         self.display.setCurrentIndex(self.mode.currentIndex())
         self._controls()
         self._schedule_redraw()
+        if self.mode.currentIndex() == 1 and self.overlay_preview.isEnabled():
+            self.overlay_preview.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _opacity_changed(self, value: int):
         self.opacity_value.setText(f"{value}%")
@@ -444,23 +456,64 @@ class AlignmentDialog(QDialog):
         self._schedule_redraw()
 
     def _change_zoom(self, *_):
-        self.overlay_preview.set_zoom_percent(int(self.zoom_combo.currentData()))
+        value = self.zoom_combo.currentData()
+        if value is not None:
+            self.overlay_preview.set_zoom_percent(float(value))
+
+    def _sync_zoom(self, percent):
+        sync_zoom_combo(self.zoom_combo, percent)
 
     def _toggle_maximize(self):
-        if self.isMaximized():
+        if self.isFullScreen() or self.isMaximized():
             self.showNormal()
-            self.maximize_button.setText("画面を最大化")
         else:
             self.showMaximized()
-            self.maximize_button.setText("通常サイズ")
+        self._update_maximize_label()
+
+    def _toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+        self._update_maximize_label()
+
+    def _update_maximize_label(self):
+        self.maximize_button.setText(
+            "通常サイズ" if self.isMaximized() or self.isFullScreen() else "画面を最大化"
+        )
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if hasattr(self, "maximize_button"):
+            self._update_maximize_label()
+
+    def reject(self):
+        if self.isFullScreen():
+            self.showNormal()
+            self._update_maximize_label()
+            return
+        if self._exporting:
+            return
+        self._bridge.close()
+        super().reject()
+
+    def _start_drag(self):
+        self._drag_origin = (self.x_offset.value(), self.y_offset.value())
+
+    def _drag_from_origin(self, dx_mm, dy_mm):
+        self._apply_offsets(self._drag_origin[0] + dx_mm,
+                            self._drag_origin[1] + dy_mm)
 
     def _drag_a(self, dx_mm: float, dy_mm: float):
-        """Drag the A layer, not B; mirror actual mm offsets in number fields."""
+        self._apply_offsets(self.x_offset.value() + dx_mm,
+                            self.y_offset.value() + dy_mm)
+
+    def _apply_offsets(self, x, y):
         if not self._details or self._exporting or self.mode.currentIndex() != 1:
             return
-        self.x_offset.setValue(self.x_offset.value() + dx_mm)
-        self.y_offset.setValue(self.y_offset.value() + dy_mm)
-        # QGraphicsView moves only the A item, without re-rendering either PDF.
+        self.x_offset.setValue(x)
+        self.y_offset.setValue(y)
+        self._redraw_timer.stop()
         self._redraw()
 
     def _schedule_redraw(self, *_):
