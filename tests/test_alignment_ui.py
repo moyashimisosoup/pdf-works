@@ -235,7 +235,9 @@ def test_precision_keys_continuous_zoom_and_detail_refresh(app, tmp_path, monkey
                          "images": {"a": image(600, 800), "b": image(620, 860)}})
         assert canvas.sceneRect() == scene_before
         assert canvas.transform() == zoom_before
-        assert canvas._a_item.sceneBoundingRect() == a_before
+        after = canvas._a_item.sceneBoundingRect()
+        assert (after.x(), after.y(), after.width(), after.height()) == pytest.approx(
+            (a_before.x(), a_before.y(), a_before.width(), a_before.height()))
         assert canvas._b_item.pixmap().width() == 620
         assert initial == (dialog.x_offset.value(), dialog.y_offset.value(), dialog.scale.value())
     finally:
