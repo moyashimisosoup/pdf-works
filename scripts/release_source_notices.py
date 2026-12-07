@@ -93,7 +93,7 @@ def collect_archive(label, archive):
 
 
 def main():
-    import fitz
+    import pymupdf as fitz
     from PySide6.QtCore import qVersion
     from pdf_works.updater import CURRENT
 
@@ -101,6 +101,8 @@ def main():
             or metadata.version("PySide6-Essentials") != QT
             or metadata.version("shiboken6") != QT or str(fitz.VersionFitz) != MUPDF):
         raise ValueError("Unexpected PDF/Qt runtime; update the source map first")
+    if metadata.version("PySide6-Essentials") != QT:
+        raise ValueError("Unexpected Qt bindings")
     qt = DIST / "_internal/PySide6"
     libs = sorted(p.name for p in qt.glob("Qt6*.dll"))
     modules = {"qtbase", "qtsvg", "qtimageformats"}
@@ -116,6 +118,8 @@ def main():
             modules.add("qtdeclarative")
         else:
             raise ValueError("Unmapped Qt module in distribution: " + lib)
+    if not libs:
+        raise ValueError("Qt DLL inventory missing")
     rows = []
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     source_tag = f"https://github.com/moyashimisosoup/pdf-works/archive/{commit}.zip"
