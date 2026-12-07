@@ -170,3 +170,25 @@ def test_overview_reuses_page_selection_and_visible_thumbnail_queue(editor, monk
     assert not shell.inspector.isVisible()
     shell.actions["inspector"].trigger()
     assert shell.inspector.isVisible()
+
+
+def test_compact_inspector_and_navigation(editor):
+    shell = editor._workspace
+    assert not editor.font_combo.isVisible()
+    assert editor.font().weight() == editor.font().Weight.Normal
+    for key in ("left", "right", "up", "down", "undo", "delete"):
+        button = editor._edit_buttons[key]
+        assert button.width() <= 40
+        assert button.accessibleName()
+        assert button.toolTip()
+    assert editor.statusBar().isAncestorOf(editor.zoom_combo)
+    assert editor.viewer.isVisible()
+    assert not shell.welcome.isVisible()
+    shell.actions["pages"].trigger()
+    assert not editor.page_list.parentWidget().isVisible()
+    shell.actions["overview"].trigger()
+    assert editor.page_list.parentWidget().isVisible()
+    shell.actions["overview"].trigger()
+    assert not editor.page_list.parentWidget().isVisible()
+    shell.actions["pages"].trigger()
+    assert editor.page_list.parentWidget().isVisible()
