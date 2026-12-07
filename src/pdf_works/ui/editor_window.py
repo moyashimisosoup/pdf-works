@@ -58,6 +58,8 @@ class EditWindow(MainWindow):
         self.statusBar().addPermanentWidget(self.update_button)
         self.update_button.setIcon(icon('update'))
         self.update_button.setIconSize(QSize(18, 18))
+        # Updates remain accessible in Help; keep the status bar for document state.
+        self.update_button.hide()
 
     def _build_ui(self):
         super()._build_ui()
@@ -878,6 +880,13 @@ class EditWindow(MainWindow):
             if view.visualItemRect(view.item(slot)).intersects(rect):
                 self._thumb_queue.append(slot)
         self._send_next_thumbnail()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self._workspace.toggle_fullscreen()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _send_next_thumbnail(self):
         if self._session is None or self._pending_thumbs or not self._thumb_queue:
