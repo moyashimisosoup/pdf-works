@@ -6,6 +6,8 @@ on:
       - "src/**"
       - "scripts/build_windows_preview.ps1"
       - "scripts/package_windows_preview.py"
+      - "scripts/collect_release_notices.py"
+      - "LICENSE"
       - "scripts/run_desktop.py"
       - "pyproject.toml"
       - "tests/test_updater.py"
@@ -38,4 +40,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv-build\Scripts\python.exe -m pytest tests/test_updater.py -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # No public binary artifact or Release until redistribution terms are decided.
+      # AGPL approved; no public binary until exact bundled notices/source are checked.
+      - name: Show bundled file and dependency inventory for review
+        shell: pwsh
+        run: |
+          Get-Content output/exe-dist/PDFWorks/_internal/legal/dependency-inventory.json
+          Get-Content output/exe-dist/PDFWorks/_internal/legal/bundle-files.txt
