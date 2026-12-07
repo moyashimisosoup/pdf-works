@@ -109,6 +109,7 @@ class WorkspaceShell(QObject):
         page.addAction(self._action("blank", "同じ用紙サイズの白紙を追加", lambda *_: w._add_blank()))
         page.addAction(self._action("reverse", "全ページを逆順にする", lambda *_: w._edit(("reverse",))))
         process = menu.addMenu("加工")
+        process.addAction(self._action("geometry", "トリミング・用紙・配置…", lambda *_: w._open_geometry()))
         process.addAction(self._action("tilt", "傾き微調整", lambda *_: self.focus_tilt(), glyph="tilt"))
         process.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
@@ -355,6 +356,7 @@ class WorkspaceShell(QObject):
         ready = bool(w._session) and not w._page_output_busy()
         selected = len(w._selected_rows()) if ready else 0
         self.actions["add"].setEnabled(ready)
+        self.actions["geometry"].setEnabled(ready and bool(w._pdf_path))
         self.actions["replace"].setEnabled(ready)
         self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)
         self.actions["reverse"].setEnabled(ready and len(w._session.pages) > 1)
