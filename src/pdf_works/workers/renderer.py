@@ -69,11 +69,12 @@ def run_worker(requests: Any, results: Any) -> None:
         response={"id":req.get("id"),"op":op,"generation":req.get("generation"),
                   "slot":req.get("slot"),"epoch":req.get("epoch")}
         try:
-            if op=="align_preview":
+            if op in ("align_preview", "align_detail"):
                 from ..core.alignment import render_pair
                 response.update(
                     status="ok",
-                    **render_pair(req["source"], req["reference"]),
+                    **render_pair(req["source"], req["reference"],
+                                  width=2400 if op=="align_detail" else 1050),
                 )
             elif op=="align_export":
                 from ..core.alignment import export_aligned

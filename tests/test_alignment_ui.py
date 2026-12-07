@@ -8,7 +8,8 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
@@ -165,5 +166,80 @@ def test_form_preview_requires_explicit_visual_only_consent(app, monkeypatch, tm
         assert not dialog.visual_consent.isVisible()
     finally:
         dialog._exporting = False
+        dialog.close()
+        app.processEvents()
+
+
+def test_precision_keys_continuous_zoom_and_detail_refresh(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(PdfBridge, "start", lambda self: None)
+    dialog = AlignmentDialog()
+    dialog.show()
+    app.processEvents()
+    try:
+        dialog._source = tmp_path / "a.pdf"
+        dialog._reference = tmp_path / "b.pdf"
+        dialog._preview_request = 9
+        def image(w, h):
+            return {"width": w, "height": h, "stride": w * 3,
+                    "samples": bytes([140, 140, 140]) * (w * h)}
+        response = {
+            "op": "align_preview", "id": 9, "status": "ok",
+            "source_pages": 1, "reference_pages": 1,
+            "source_size": (300, 400), "reference_size": (310, 430),
+            "images": {"a": image(300, 400), "b": image(310, 430)},
+        }
+        dialog._receive(response)
+        dialog.mode.setCurrentIndex(1)
+        app.processEvents()
+        canvas = dialog.overlay_preview
+        canvas.setFocus()
+        original_b = canvas._b_item.pos()
+        QTest.keyClick(canvas, Qt.Key.Key_Right)
+        QTest.keyClick(canvas, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClick(canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
+        assert dialog.x_offset.value() == pytest.approx(0.09)
+        assert dialog.y_offset.value() == pytest.approx(1.0)
+        assert canvas._b_item.pos() == original_b
+        initial = (dialog.x_offset.value(), dialog.y_offset.value(), dialog.scale.value())
+        # A fractional wheel notch must change only the view. Send actual Qt
+        # wheel event directly to the viewport, as the OS would.
+        pos = canvas.viewport().rect().center()
+        event = QWheelEvent(QPointF(pos), QPointF(canvas.viewport().mapToGlobal(pos)),
+                            QPoint(), QPoint(0, 30), Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.ControlModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(canvas.viewport(), event)
+        assert canvas.zoom_percent == pytest.approx(100 * 1.1 ** 0.25)
+        assert dialog.zoom_combo.currentData() == pytest.approx(canvas.zoom_percent)
+        assert initial == (dialog.x_offset.value(), dialog.y_offset.value(), dialog.scale.value())
+        canvas.set_zoom_percent(300)
+        app.processEvents()
+        start = canvas.viewport().rect().center()
+        QTest.mousePress(canvas.viewport(), Qt.MouseButton.MiddleButton, pos=start)
+        QTest.mouseMove(canvas.viewport(), pos=start + QPoint(30, 20))
+        QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.MiddleButton, pos=start + QPoint(30, 20))
+        assert initial == (dialog.x_offset.value(), dialog.y_offset.value(), dialog.scale.value())
+
+        # The detail refresh changes pixels only, not the scene, placement,
+        # user-adjusted offsets or confirmation state.
+        sent = []
+        monkeypatch.setattr(dialog._bridge, "send",
+                            lambda op, **kw: sent.append((op, kw)) or 40)
+        dialog._detail_timer.stop()
+        dialog._request_detail()
+        assert sent[-1][0] == "align_detail"
+        scene_before = canvas.sceneRect()
+        zoom_before = canvas.transform()
+        a_before = canvas._a_item.sceneBoundingRect()
+        dialog._receive({**response, "op": "align_detail", "id": 40,
+                         "images": {"a": image(600, 800), "b": image(620, 860)}})
+        assert canvas.sceneRect() == scene_before
+        assert canvas.transform() == zoom_before
+        after = canvas._a_item.sceneBoundingRect()
+        assert (after.x(), after.y(), after.width(), after.height()) == pytest.approx(
+            (a_before.x(), a_before.y(), a_before.width(), a_before.height()))
+        assert canvas._b_item.pixmap().width() == 620
+        assert initial == (dialog.x_offset.value(), dialog.y_offset.value(), dialog.scale.value())
+    finally:
         dialog.close()
         app.processEvents()

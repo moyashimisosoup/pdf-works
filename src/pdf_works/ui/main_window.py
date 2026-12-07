@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView,QApplication,QComboBox,QFileDia
     QFrame,QHBoxLayout,QLabel,QListWidget,QListWidgetItem,QMainWindow,
     QMessageBox,QPushButton,QSplitter,QVBoxLayout,QWidget)
 from .viewer import PdfViewer
+from .zooming import sync_zoom_combo
 from .button_theme import BUTTON_STYLE
 from .theme import COMBO_STYLE
 from .widgets.combo_box import SoftComboBox
@@ -95,6 +96,7 @@ class MainWindow(QMainWindow):
         self.zoom_combo=SoftComboBox()
         for z in (50,75,100,125,150,200,250,300):
             self.zoom_combo.addItem(f"{z}%",z/100)
+        self.zoom_combo.setToolTip('Ctrl+ホイールで連続拡大・縮小')
         self.zoom_combo.setCurrentIndex(2)
         self.zoom_combo.currentIndexChanged.connect(self._on_zoom_change)
         for w in (self.prev_button,self.page_label,self.next_button): bar.addWidget(w)
@@ -136,6 +138,7 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(6,6,6,6)
         self.viewer=PdfViewer()
         self.viewer.region_requested.connect(self._request_visible_region)
+        self.viewer.zoom_changed.connect(lambda value: sync_zoom_combo(self.zoom_combo, value, 100.0))
         v.addWidget(self.viewer)
         self.splitter.addWidget(right)
         self.splitter.setSizes([190,920])
@@ -269,7 +272,9 @@ class MainWindow(QMainWindow):
         self.next_button.setEnabled(bool(self._sizes) and self._current_page+1<len(self._sizes))
 
     def _on_zoom_change(self,index:int):
-        self.viewer.set_zoom(float(self.zoom_combo.itemData(index)))
+        value = self.zoom_combo.itemData(index)
+        if value is not None:
+            self.viewer.set_zoom(float(value))
 
     def _request_visible_region(self,region:tuple,scale:float):
         if not self._sizes: return

@@ -111,17 +111,20 @@ def inspect_pair(a_path: str | Path, b_path: str | Path) -> dict:
 
 
 def render_pair(a_path: str | Path, b_path: str | Path, width: int = 1050) -> dict:
-    """Bounded low-resolution first-page previews for both documents."""
+    """Bounded first-page previews, with optional higher-resolution detail tier."""
     import fitz
 
-    if type(width) is not int or not 100 <= width <= 1200:
+    if type(width) is not int or not 100 <= width <= 2400:
         raise ValueError("Invalid preview width")
     details = inspect_pair(a_path, b_path)
     images = {}
     for key, filename in (("a", a_path), ("b", b_path)):
         with fitz.open(filename) as document:
             page = document[0]
-            factor = min(width / max(page.rect.width, 1.0), 1600 / max(page.rect.height, 1.0))
+            w, h = max(page.rect.width, 1.0), max(page.rect.height, 1.0)
+            height_cap = 1600 if width <= 1200 else 3200
+            # Bound the two returned RGB bitmaps even for unusually shaped pages.
+            factor = min(width / w, height_cap / h, (3_900_000 / (w * h)) ** .5)
             pix = page.get_pixmap(
                 matrix=fitz.Matrix(factor, factor),
                 colorspace=fitz.csRGB,
