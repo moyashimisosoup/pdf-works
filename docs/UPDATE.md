@@ -1,10 +1,10 @@
-# APP-005 EXE版・アプリ内更新 v5.0.1-preview
+# APP-005 EXE版・アプリ内更新
 
 ## 採用した部品と方針
 - KOMU desk release/app034-preview-0.1.13（4638c1f）の UpdateClient.cs、UpdatePackage.cs、UpdateInstall.cs、UpdateRetention.cs を参照し、GitHub Releasesの固定配布名、数値版比較、HTTPSホスト制限、配布digestとSHA256SUMS照合、別ディレクトリ試験起動、active.txt、管理版限定整理をPythonに移植。
 - 黒部分カット自動印刷 feature/app033-m8-winsparkle-20261127（5c3dbed）の update_allowed と起動排他の考え方を移植。WinSparkle自体は署名鍵・管理インストーラーが未整備であり、今回は依存追加しない。
 - PyInstallerのWindows x64 onedir版。PDFWorks.exeと_internalを一緒に扱う。利用時にPython導入不要。ソース版も引き続き起動可能。
-- バージョンは v5.0.1-preview（Python package 5.0.1b1）。次の配布版は数値を増やす。
+- 初回公開版は v5.0.1-preview（5.0.1b1）。次期候補 v5.0.2-preview（5.0.2b1）はmain統合済み。実際の公開状況はReleasesを確認する。
 
 ## 個人利用の初回EXEビルド
 Windowsの既存ソースフォルダでPowerShellを開き、Python 3.11+を準備して実行する。
@@ -16,7 +16,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_prev
 出力は output/exe-dist/PDFWorks/PDFWorks.exe と同じフォルダの _internal。別のフォルダに丸ごとコピーして起動できる。ビルド用出力フォルダに答案・PDF・設定などを置かない。ビルド時に依存ライブラリ取得のネット接続が必要。成果物のZIPとSHA256SUMSは output/exe-package に作成する。
 
 ## アプリ内更新
-- ステータスバーの「アップデート」→「更新を確認」。現時点は手動確認のみ。無断通信・自動ダウンロードなし。
+- v5.0.1-previewではステータスバーの「アップデート」→「更新を確認」。v5.0.2-preview以降はメニューバー「ヘルプ」→「更新を確認」。現時点は手動確認のみ。無断通信・自動ダウンロードなし。
 - 未保存編集、PDF出力、A/B比較、ギャラリーを開いているときは保留。更新処理の間はモーダル画面で他の操作を抑止。EXE版は同一Windowsセッション内で単一起動。
 - 公開リポジトリ moyashimisosoup/pdf-works の prerelease vX.Y.Z-preview だけを対象に、pdf-works-windows-x64-preview.zip と SHA256SUMS.txt を取得する。GitHub APIのSHA-256 digest必須。別途の発行元署名ではなく、同一配布元の整合性検査である。
 - 新版を専用LocalAppData/PDF Works/versions内に展開し、EXEを人工PDFを用いたoffscreen試験モードで起動。ZIPのパス・リンク・重複・サイズ・配布レイアウトを検査。既存版・PDFを上書きしない。
@@ -35,4 +35,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_prev
 - 初回版は v5.0.1-preview。初回導入にはZIPを展開しPDFWorks.exeと_internalを一緒に保持する。以後はアプリ内の「アップデート」から確認。署名なしのプレビュー配布で、WindowsのSmartScreenが警告する場合がある。
 - 公開版の実際のダウンロード・旧版から新版への切替・利用者PCでの受入は、CIのZIP検証とは区別する。
 
-初回 v5.0.1-preview は公開承認済みのため、main に専用ファイル release/approved-v5.0.1-preview.txt を追加したpushのみでも配布CIを起動できる。内容と実行版が v5.0.1-preview に一致し、同一mainコミットのビルド、ソース一覧、全試験、ZIP検証、4配布ファイルの配置を確認した場合のみ公開する。以後の版は従来の明示的な workflow_dispatch（publish=true）を使う。通常のmain更新は公開を起動しない。
+初回 v5.0.1-preview は公開承認済みのため、main に専用ファイル release/approved-v5.0.1-preview.txt を追加したpushのみでも配布CIを起動できる。内容と実行版が v5.0.1-preview に一致し、同一mainコミットのビルド、ソース一覧、全試験、ZIP検証、4配布ファイルの配置を確認した場合のみ公開する。v5.0.2-preview は同版専用の release/approved-v5.0.2-preview.txt で同じ公開ゲートを起動する。以後の版は明示的な workflow_dispatch（publish=true）または版を限定した承認マーカーを採用する。通常のmain更新は公開を起動しない。
