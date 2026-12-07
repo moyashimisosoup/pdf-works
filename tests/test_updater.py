@@ -29,12 +29,12 @@ def test_numeric_versions_and_digest():
         return {"tag_name": tag, "prerelease": True, "draft": False,
                 "assets": [{"name": u.ASSET, "digest": "sha256:" + "a" * 64, "size": 1024},
                            {"name": "SHA256SUMS.txt"}]}
-    assert u.select_offer([release("v5.0.2-preview"), release("v5.0.10-preview")], u.CURRENT).tag == "v5.0.10-preview"
+    assert u.select_offer([release("v5.0.2-preview"), release("v5.0.10-preview")], "v5.0.1-preview").tag == "v5.0.10-preview"
     assert u.select_offer([release(u.CURRENT)], u.CURRENT) is None
     bad = release("v5.0.2-preview")
     bad["assets"][0]["digest"] = ""
     with pytest.raises(ValueError):
-        u.select_offer([bad], u.CURRENT)
+        u.select_offer([bad], "v5.0.1-preview")
 
 
 @pytest.mark.parametrize("name", ["../outside", "_internal/../../outside",
@@ -75,7 +75,7 @@ def test_stage_verifies_then_probes(tmp_path, monkeypatch):
     class Probe:
         returncode = 0
     monkeypatch.setattr(u.subprocess, "run", lambda *args, **kwargs: Probe())
-    path = u.stage(u.Offer("v5.0.2-preview", len(package), digest), u.CURRENT)
+    path = u.stage(u.Offer("v5.0.2-preview", len(package), digest), "v5.0.1-preview")
     assert u.verified(path, "v5.0.2-preview")
     assert u.read_pointer(tmp_path, "active.txt") is None
     assert not list(tmp_path.glob("download-*"))
