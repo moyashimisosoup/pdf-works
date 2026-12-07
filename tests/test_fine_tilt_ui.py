@@ -157,3 +157,17 @@ def test_all_workspace_icons_are_nonempty_and_distinct(app):
         assert any(pixel >> 24 for pixel in pixels), name
         images.append(pixels)
     assert len(set(images)) == 16
+
+
+def test_rotation_icons_mirror_geometry(app):
+    from pdf_works.ui.workspace_icons import icon
+    for size in (16, 18, 20, 24, 36):
+        left = icon("left").pixmap(size, size).toImage()
+        right = icon("right").pixmap(size, size).toImage()
+        assert left.width() == right.width()
+        assert left.height() == right.height()
+        # Antialiasing can differ at subpixels; compare alpha coverage.
+        error = sum(abs((left.pixel(x, y) >> 24) -
+                        (right.pixel(left.width() - 1 - x, y) >> 24))
+                    for x in range(left.width()) for y in range(left.height()))
+        assert error / (255 * left.width() * left.height()) < 0.025
