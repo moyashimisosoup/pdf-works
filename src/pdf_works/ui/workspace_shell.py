@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QLabel, QListView, QMenu,
-    QScrollArea, QToolBar, QToolButton, QVBoxLayout, QWidget,
+    QScrollArea, QToolBar, QToolButton, QVBoxLayout, QHBoxLayout, QSizePolicy, QPushButton, QWidget,
 )
 from .workspace_icons import icon
 from .update_dialog import check_update, configure_retention
@@ -24,6 +24,7 @@ class WorkspaceShell(QObject):
         self._bindings = {}
         self.overview = False
         self.inspector_wanted = True
+        self.pages_wanted = True
         self.grid_size = "medium"
         self._split_sizes = None
         self._restore_maximized = False
@@ -84,6 +85,7 @@ class WorkspaceShell(QObject):
             self._size_group.addAction(action)
             sizes.addAction(action)
             action.setChecked(key == "medium")
+        view.addAction(self._action("pages", "ページ欄", self.set_pages_visible, checkable=True))
         view.addAction(self._action("inspector", "調整パネル", self.set_inspector, checkable=True))
         view.addAction(self._action("fullscreen", "全画面", lambda *_: self.toggle_fullscreen(),
                                     shortcut="F11", checkable=True))
@@ -120,10 +122,10 @@ class WorkspaceShell(QObject):
         bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         bar.setStyleSheet("""
             QToolBar { spacing:4px; padding:4px; border:0; background:#FCFBF7; }
-            QToolButton { padding:6px; border:1px solid transparent; border-radius:7px; }
+            QToolButton { padding:5px; border:1px solid transparent; border-radius:7px; }
             QToolButton:hover { background:#F0EEF4; }
             QToolButton:checked { background:#E7E3EF; border-color:#726A95; }
-            QToolButton:pressed { background:#D5CDDF; border-color:#726A95; padding-top:8px; padding-bottom:4px; }
+            QToolButton:pressed { background:#E7E1EF; border-color:#A89ABB; }
         """)
         w.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
         self.toolbar = bar
@@ -143,6 +145,13 @@ class WorkspaceShell(QObject):
         output.setMenu(popup)
         bar.addWidget(output)
         bar.addAction(self.actions["inspector"])
+        for key in ("undo", "left", "right", "overview"):
+            button = bar.widgetForAction(self.actions[key])
+            if isinstance(button, QToolButton):
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+                button.setFixedSize(34, 34)
+                button.setAccessibleName(self.actions[key].text())
+                button.setToolTip(self.actions[key].text())
 
     def _build_inspector(self):
         w = self.window
@@ -164,37 +173,88 @@ class WorkspaceShell(QObject):
         area.setObjectName("workspaceInspector")
         area.setWidgetResizable(True)
         area.setFrameShape(QFrame.Shape.NoFrame)
-        area.setMinimumWidth(235)
-        area.setMaximumWidth(380)
+        area.setMinimumWidth(240)
+        area.setMaximumWidth(360)
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(6, 6, 6, 6)
         layout.setSpacing(8)
         heading = QLabel("ページ調整")
         heading.setStyleSheet("font-weight:600;")
         layout.addWidget(heading)
-        layout.addWidget(QLabel("回転・並べ替え"))
-        moves = QGridLayout()
-        for i, key in enumerate(("left", "right", "up", "down", "delete", "undo")):
-            button = w._edit_buttons[key]
-            button.setMinimumWidth(0)
-            moves.addWidget(button, i // 2, i % 2)
+
+        def card(title):
+            frame = QFrame()
+            frame.setObjectName("adjustCard")
+            frame.setStyleSheet("QFrame#adjustCard { background:#FFFFFF; border:1px solid #E4DFE5; border-radius:10px; } QLabel { background:transparent; }")
+            inner = QVBoxLayout(frame)
+            inner.setContentsMargins(8, 8, 8, 8)
+            inner.setSpacing(6)
+            label = QLabel(title)
+            label.setStyleSheet("font-weight:600;")
+            inner.addWidget(label)
+            return frame, inner
+
+        def compact(button, label, size=36, text=None):
+            button.setProperty("compact", True)
+            button.setText(text or "")
+            button.setToolTip(label)
+            button.setAccessibleName(label)
+            button.setFixedSize(size, 34)
+            button.setIconSize(QSize(18, 18))
+            button.style().unpolish(button)
+            button.style().polish(button)
             button.show()
-        layout.addLayout(moves)
-        layout.addWidget(QLabel("傾き微調整（選択ページ）"))
-        layout.addWidget(w.fine_spin)
+            return button
+
+        pairs = QGridLayout()
+        pairs.setSpacing(6)
+        for column, (title, keys) in enumerate((
+            ("回転", ("left", "right")), ("順序", ("up", "down"))
+        )):
+            frame, inner = card(title)
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            for key in keys:
+                button = w._edit_buttons[key]
+                row.addWidget(compact(button, self.actions[key].text()))
+            row.addStretch()
+            inner.addLayout(row)
+            pairs.addWidget(frame, 0, column)
+        layout.addLayout(pairs)
+
+        frame, inner = card("傾き微調整")
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addWidget(compact(w.fine_left, "反時計回りへ0.1°", text="−"))
+        w.fine_spin.setMinimumWidth(64)
+        w.fine_spin.setFixedHeight(34)
+        w.fine_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        w.fine_spin.setButtonSymbols(w.fine_spin.ButtonSymbols.NoButtons)
+        row.addWidget(w.fine_spin, 1)
         w.fine_spin.show()
-        tilt = QGridLayout()
-        for i, button in enumerate((w.fine_left, w.fine_right)):
-            tilt.addWidget(button, 0, i)
-            button.show()
-        layout.addLayout(tilt)
-        layout.addWidget(QLabel("共通範囲切り出し"))
-        for widget in (w.roi_toggle, w.roi_clear, w.roi_info, w.roi_export, w.gallery_button):
-            if hasattr(widget, "setMinimumWidth"):
-                widget.setMinimumWidth(0)
-            layout.addWidget(widget)
-            widget.show()
+        row.addWidget(compact(w.fine_right, "時計回りへ0.1°", text="+"))
+        inner.addLayout(row)
+        layout.addWidget(frame)
+
+        frame, inner = card("共通範囲切り出し")
+        w.roi_info.setWordWrap(True)
+        inner.addWidget(w.roi_info)
+        w.roi_info.show()
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        for key, button in (("crop", w.roi_toggle), ("crop_clear", w.roi_clear),
+                            ("png", w.roi_export), ("gallery", w.gallery_button)):
+            row.addWidget(compact(button, self.actions[key].text()))
+        row.addStretch()
+        inner.addLayout(row)
+        layout.addWidget(frame)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addStretch()
+        for key in ("undo", "delete"):
+            row.addWidget(compact(w._edit_buttons[key], self.actions[key].text()))
+        layout.addLayout(row)
         layout.addStretch(1)
         area.setWidget(content)
         self.inspector = area
@@ -205,7 +265,30 @@ class WorkspaceShell(QObject):
         w.splitter.setSizes([180, 700, 270])
         w.centralWidget().layout().setSpacing(8)
         self.actions["inspector"].setChecked(True)
+        self.actions["pages"].setChecked(True)
+        self._move_navigation()
         w.page_list.itemDoubleClicked.connect(lambda *_: self.set_overview(False))
+
+    def _move_navigation(self):
+        w = self.window
+        # Reparent the existing row, keeping all callbacks and zoom data.
+        root = w.centralWidget().layout()
+        nav = w._navigation_row
+        root.removeItem(nav)
+        host = QWidget(w)
+        host.setLayout(nav)
+        w.statusBar().addPermanentWidget(host, 1)
+        for button, label in ((w.prev_button, "前のページ"), (w.next_button, "次のページ")):
+            button.setText("‹" if button is w.prev_button else "›")
+            button.setFixedSize(30, 32)
+            button.setAccessibleName(label)
+            button.setToolTip(label)
+        w.zoom_combo.setMaximumWidth(135)
+
+    def set_pages_visible(self, visible):
+        self.pages_wanted = bool(visible)
+        self.window.page_list.parentWidget().setVisible(self.pages_wanted or self.overview)
+        self.actions["pages"].setChecked(self.pages_wanted)
 
     def sync(self):
         w = self.window
@@ -220,6 +303,7 @@ class WorkspaceShell(QObject):
             self.actions[key].setEnabled(bool(w._session) and not w._page_output_busy())
         self.actions["overview"].setEnabled((self.overview or bool(w._session)) and not w._page_output_busy())
         self.actions["inspector"].setEnabled(not self.overview)
+        self.actions["pages"].setEnabled(not self.overview)
         for key in ("small", "medium", "large"):
             self.actions["size_" + key].setEnabled(self.overview)
         self.actions["update"].setEnabled(not w._page_output_busy())
@@ -249,6 +333,7 @@ class WorkspaceShell(QObject):
         if visible:
             self._split_sizes = w.splitter.sizes()
             w.viewer.parentWidget().hide()
+            w.page_list.parentWidget().show()
             self.inspector.hide()
             pages.setViewMode(QListView.ViewMode.IconMode)
             pages.setMovement(QListView.Movement.Static)
@@ -266,6 +351,7 @@ class WorkspaceShell(QObject):
             for i in range(pages.count()):
                 pages.item(i).setSizeHint(QSize(120, 119))
             w.viewer.parentWidget().show()
+            w.page_list.parentWidget().setVisible(self.pages_wanted)
             self.inspector.setVisible(self.inspector_wanted)
             if self._split_sizes:
                 w.splitter.setSizes(self._split_sizes)
