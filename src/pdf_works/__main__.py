@@ -61,7 +61,7 @@ def main() -> int:
     from .ui.editor_window import EditWindow
     from .ui.typography import load_local_fonts, font_for_preset
     settings = QSettings("pdf-works", "desktop")
-    chosen = str(settings.value("text_weight", "standard"))
+    chosen = "standard"
     load_local_fonts(chosen)
     app.setFont(font_for_preset(chosen))
     window = EditWindow()
