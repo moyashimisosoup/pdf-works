@@ -26,10 +26,12 @@ class WorkspaceShell(QObject):
         self.inspector_wanted = True
         self.grid_size = "medium"
         self._split_sizes = None
+        self._restore_maximized = False
         self._build_menus()
         self._build_toolbar()
         self._build_inspector()
         self.window.page_list.viewport().installEventFilter(self)
+        self.window.installEventFilter(self)
         self.sync()
 
     def _action(self, key, label, callback, *, glyph=None, shortcut=None, checkable=False):
@@ -44,7 +46,13 @@ class WorkspaceShell(QObject):
         return action
 
     def _bind(self, key, label, button, glyph=None, shortcut=None):
-        action = self._action(key, label, lambda checked=False: button.click(),
+        def invoke(checked=False):
+            if not button.isEnabled():
+                return
+            if key == "crop" and self.overview:
+                self.set_overview(False)
+            button.click()
+        action = self._action(key, label, invoke,
                               glyph=glyph, shortcut=shortcut,
                               checkable=button.isCheckable())
         self._bindings[key] = button
@@ -207,8 +215,10 @@ class WorkspaceShell(QObject):
         self.actions["tilt"].setEnabled(w.fine_spin.isEnabled())
         for key in ("select_all", "clear_selection"):
             self.actions[key].setEnabled(bool(w._session) and not w._page_output_busy())
-        self.actions["overview"].setEnabled(bool(w._session) and not w._page_output_busy())
+        self.actions["overview"].setEnabled((self.overview or bool(w._session)) and not w._page_output_busy())
         self.actions["inspector"].setEnabled(not self.overview)
+        for key in ("small", "medium", "large"):
+            self.actions["size_" + key].setEnabled(self.overview)
         self.actions["update"].setEnabled(not w._page_output_busy())
         self.actions["retention"].setEnabled(not w._page_output_busy())
 
@@ -282,12 +292,18 @@ class WorkspaceShell(QObject):
     def toggle_fullscreen(self):
         w = self.window
         if w.isFullScreen():
-            w.showNormal()
+            if self._restore_maximized:
+                w.showMaximized()
+            else:
+                w.showNormal()
         else:
+            self._restore_maximized = w.isMaximized()
             w.showFullScreen()
         self.actions["fullscreen"].setChecked(w.isFullScreen())
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Resize and self.overview:
+        if obj is self.window.page_list.viewport() and event.type() == QEvent.Type.Resize and self.overview:
             self.window._schedule_thumbnails()
+        if obj is self.window and event.type() == QEvent.Type.WindowStateChange:
+            self.actions["fullscreen"].setChecked(self.window.isFullScreen())
         return super().eventFilter(obj, event)
