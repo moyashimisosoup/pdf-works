@@ -15,11 +15,11 @@ def test_button_states_defined():
         assert selector in BUTTON_STYLE
 
 
-def test_tactile_depth_and_no_expensive_effects():
-    assert "border-bottom: 3px solid" in BUTTON_STYLE
-    assert "border-bottom: 1px solid" in BUTTON_STYLE
-    assert "border-top: 3px solid" in BUTTON_STYLE
-    assert "padding-top: 9px" in BUTTON_STYLE
-    assert "padding-bottom: 5px" in BUTTON_STYLE
+def test_stable_button_geometry_and_no_expensive_effects():
+    assert "border: 1px solid" in BUTTON_STYLE
+    assert "border-bottom: 3px" not in BUTTON_STYLE
+    assert "border-top: 3px" not in BUTTON_STYLE
+    assert "padding-top:" not in BUTTON_STYLE
+    assert "padding-bottom:" not in BUTTON_STYLE
     assert "linear-gradient" not in BUTTON_STYLE
     assert "animation" not in BUTTON_STYLE
