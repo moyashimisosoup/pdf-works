@@ -44,6 +44,8 @@ def run_worker(requests: Any, results: Any) -> None:
     document=None
     generation=-1
     original_rotations=[]
+    from ..core.source_registry import SourceRegistry
+    registry = SourceRegistry()
     deferred=deque()
     while True:
         try:
@@ -87,11 +89,22 @@ def run_worker(requests: Any, results: Any) -> None:
                 response.update(
                     status="ok", destination=req["destination"], **details,
                 )
+            elif op == "add_blank":
+                if document is None or req.get("generation") != generation:
+                    raise RuntimeError("PDF document is not open")
+                sizes, labels = registry.add_blank(req["width"], req["height"], req["remaining"])
+                response.update(status="ok", sizes=sizes, labels=labels)
+            elif op == "add_sources":
+                if document is None or req.get("generation") != generation:
+                    raise RuntimeError("PDF document is not open")
+                sizes, labels = registry.add(req["paths"], req["remaining"])
+                response.update(status="ok", sizes=sizes, labels=labels)
             elif op=="open":
                 if document is not None:
                     document.close()
                     document=None
                 generation=req["generation"]
+                registry = SourceRegistry()
                 document=fitz.open(req["path"])
                 if document.needs_pass:
                     document.close()
@@ -99,6 +112,7 @@ def run_worker(requests: Any, results: Any) -> None:
                     raise ValueError("パスワード保護されたPDFはalpha版では未対応です")
                 if not document.is_pdf:
                     raise ValueError("PDFを選択してください")
+                registry.register_initial(req["path"], document)
                 original_rotations=[p.rotation for p in document]
                 import os
                 response.update(status="ok",sizes=page_metadata(document),
@@ -111,16 +125,30 @@ def run_worker(requests: Any, results: Any) -> None:
                 delta=req.get("rotation",0)
                 if delta not in (0,90,180,270):
                     raise ValueError("Invalid page rotation")
-                document[page_no].set_rotation((original_rotations[page_no]+delta)%360)
-                image=(render_region(document,page_no,tuple(req["clip"]),float(req["scale"]))
-                       if op=="render" else render_thumbnail(document,page_no))
+                source, local = registry.locate(page_no)
+                source.verify()
+                if source.path is None:
+                    opened = fitz.open()
+                    width, height = source.sizes[local]
+                    opened.new_page(width=width, height=height)
+                else:
+                    opened = document if source.number == 0 else fitz.open(source.path)
+                try:
+                    opened[local].set_rotation((source.rotations[local]+delta)%360)
+                    image=(render_region(opened,local,tuple(req["clip"]),float(req["scale"]))
+                           if op=="render" else render_thumbnail(opened,local))
+                finally:
+                    if opened is not document:
+                        opened.close()
                 response.update(status="ok",page=page_no,image=image)
             elif op=="export":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.export import save_edited_pdf
-                count=save_edited_pdf(req["path"],req["destination"],req["pages"],
-                                      fine_angles=req.get("fine_angles"))
+                registry.protect_target(req["destination"])
+                with registry.export_source(req["pages"]) as (path, pages):
+                    count=save_edited_pdf(path,req["destination"],pages,
+                                          fine_angles=req.get("fine_angles"))
                 response.update(status="ok",count=count,destination=req["destination"])
             elif op=="optimize_lossless":
                 if document is None or req.get("generation") != generation:
@@ -135,30 +163,26 @@ def run_worker(requests: Any, results: Any) -> None:
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.export import save_edited_pdf
-                count = save_edited_pdf(
-                    document.name, req["destination"], req["pages"],
-                )
+                registry.protect_target(req["destination"])
+                with registry.export_source(req["pages"]) as (path, pages):
+                    count = save_edited_pdf(path, req["destination"], pages)
                 response.update(status="ok", count=count,
                                 destination=req["destination"])
             elif op=="split_selected":
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.page_extract import split_selected_pdf
-                files = split_selected_pdf(
-                    document.name, req["destination_dir"],
-                    req["pages"], req["prefix"],
-                )
+                with registry.export_source(req["pages"]) as (path, pages):
+                    files = split_selected_pdf(path, req["destination_dir"], pages, req["prefix"])
                 response.update(status="ok", count=len(files),
                                 files=[str(p) for p in files])
             elif op=="split_groups":
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.page_partition import export_partitioned_pdf
-                parts = export_partitioned_pdf(
-                    document.name, req["destination_dir"],
-                    req["pages"], req["prefix"], req["mode"],
-                    size=req.get("size"), boundaries=req.get("boundaries"),
-                )
+                with registry.export_source(req["pages"]) as (path, pages):
+                    parts = export_partitioned_pdf(path, req["destination_dir"], pages, req["prefix"], req["mode"],
+                                                   size=req.get("size"), boundaries=req.get("boundaries"))
                 response.update(status="ok",count=len(parts),
                                 files=[str(p) for p in parts])
             elif op=="roi_export":

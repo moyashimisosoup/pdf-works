@@ -23,6 +23,11 @@ class EditWindow(MainWindow):
         self._session: EditSession | None = None
         self._source_sizes: list[tuple[float, float]] = []
         self._edit_epoch = 0
+        self._add_request = None
+        self._add_at = 0
+        self._add_replace = False
+        self._source_labels = []
+        self._clipboard = ()
         self._saving = False
         self._roi_exporting = False
         self._sheet_exporting = False
@@ -180,10 +185,12 @@ class EditWindow(MainWindow):
         if not mime.hasUrls():
             return None
         urls = mime.urls()
-        if len(urls) != 1 or not urls[0].isLocalFile():
+        if not urls or len(urls) > 32 or (self._session is None and len(urls) != 1):
             return None
-        path = Path(urls[0].toLocalFile())
-        return path if path.suffix.lower() == ".pdf" and path.is_file() else None
+        if any(not u.isLocalFile() for u in urls):
+            return None
+        paths = [Path(u.toLocalFile()) for u in urls]
+        return paths if all(p.suffix.lower() == ".pdf" and p.is_file() for p in paths) else None
 
     def dragEnterEvent(self, event):
         if not self._page_output_busy() and self._dropped_pdf(event) is not None:
@@ -196,8 +203,10 @@ class EditWindow(MainWindow):
         if path is None or self._page_output_busy():
             event.ignore()
             return
-        # Use the same unsaved-edit guard as File/Open.
-        self.open_pdf(str(path))
+        if self._session is not None:
+            self._add_pdfs([str(p) for p in path])
+        else:
+            self.open_pdf(str(path[0]))
         event.acceptProposedAction()
 
     def _page_menu(self, pos):
@@ -245,6 +254,7 @@ class EditWindow(MainWindow):
         menu.addAction(icon("tilt"), "傾き微調整…", lambda: self._fine_one(row))
         menu.addAction(icon("undo"), "傾きを0°に戻す", lambda: self._edit_one(row, ("fine", 0)))
         menu.addSeparator()
+        menu.addAction("このページを複製", lambda: self._edit_one(row, ("duplicate",)))
         delete = menu.addAction(icon("delete"), "このページを削除", lambda: self._edit_one(row, ("delete",)))
         delete.setEnabled(len(self._session.pages) > 1)
         undo = menu.addAction(icon("undo"), "元に戻す", lambda: self._edit(("undo",)))
@@ -376,10 +386,72 @@ class EditWindow(MainWindow):
                 and not (self._alignment_dialog and self._alignment_dialog.isVisible())
                 and not (self._gallery and self._gallery.isVisible()))
 
+    def _on_worker_failed(self, message):
+        self._add_request = None
+        self._saving = self._roi_exporting = self._sheet_exporting = False
+        self._page_exporting = self._optimizing = False
+        self._update_controls()
+        super()._on_worker_failed(message)
+
     def _page_output_busy(self):
-        return (self._saving or self._roi_exporting
+        return (self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
+
+    def _add_pdfs(self, paths=None, *, replace_current=False):
+        if self._session is None or self._page_output_busy():
+            return
+        if paths is None:
+            paths, _ = QFileDialog.getOpenFileNames(self, "追加するPDFを選択", "", "PDF (*.pdf)")
+        if not paths:
+            return
+        paths = list(paths)
+        order = "\n".join(Path(p).name for p in paths)
+        if QMessageBox.question(self, "PDFを差し替え" if replace_current else "PDFを追加",
+                ("現在のページ1枚を次のPDFで差し替えます。\n" if replace_current else "現在のページの直後に次の順で挿入します。\n") + order,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+        self._add_at = self._current_page + (0 if replace_current else 1)
+        self._add_replace = replace_current
+        rid = self._bridge.send("add_sources", generation=self._generation,
+                                paths=paths, remaining=10000-len(self._session.pages)+int(replace_current))
+        if rid is None:
+            QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
+            return
+        self._add_request = rid
+        self._update_controls()
+        self.statusBar().showMessage("追加するPDFを読み込み中…")
+
+    def _add_blank(self):
+        if self._session is None or self._page_output_busy():
+            return
+        width, height = self._sizes[self._current_page]
+        self._add_at = self._current_page + 1
+        self._add_replace = False
+        rid = self._bridge.send("add_blank", generation=self._generation,
+                                width=width, height=height,
+                                remaining=10000-len(self._session.pages))
+        if rid is None:
+            QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
+            return
+        self._add_request = rid
+        self._update_controls()
+
+    def _complex_pages(self):
+        if self._session is None:
+            return False
+        indices = [p.source_index for p in self._session.pages]
+        return len(indices) != len(set(indices)) or any(
+            self._source_labels[i][0] != 0 for i in indices if i < len(self._source_labels))
+
+    def _page_title(self, page):
+        i = page.source_index
+        if i < len(self._source_labels):
+            source, number, name = self._source_labels[i]
+            if source:
+                return f"{name} · {number + 1}"
+        return f"元{i+1}"
 
     def _extract_selected(self):
         if self._session is None or not self._pdf_path or self._page_output_busy():
@@ -454,7 +526,7 @@ class EditWindow(MainWindow):
                 self._page_output_busy() or len(self._session.pages) < 2):
             return
         snapshot = self._session.snapshot()
-        dialog = SplitGroupsDialog(snapshot, self)
+        dialog = SplitGroupsDialog([(i, 0) for i in range(len(snapshot))], self)
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         config = dialog.configuration
@@ -579,6 +651,8 @@ class EditWindow(MainWindow):
                 or self._saving or self._roi_exporting or self._sheet_exporting
                 or self._page_exporting):
             return
+        if self._complex_pages():
+            return  # source-index gallery navigation is ambiguous after duplication
         roi = self.viewer.roi
         if roi is None:
             QMessageBox.information(self, "切り出し", "先にPDF上で範囲を指定してください。")
@@ -707,6 +781,8 @@ class EditWindow(MainWindow):
         ) != QMessageBox.StandardButton.Yes:
             return
         self._session = None
+        self._source_labels = []
+        self._clipboard = ()
         self._source_sizes = []
         self._saved_snapshot = None
         self._saved_fine = None
@@ -726,6 +802,23 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
+        if op in ("add_sources", "add_blank"):
+            if response.get("id") != self._add_request:
+                return
+            self._add_request = None
+            if response.get("status") == "ok":
+                start = len(self._source_sizes)
+                sizes = response["sizes"]
+                self._source_sizes.extend(tuple(x) for x in sizes)
+                self._source_labels.extend(tuple(x) for x in response["labels"])
+                insert = self._session.replace_source if self._add_replace else self._session.insert_sources
+                ids = insert(self._add_at, range(start, start + len(sizes)))
+                self._refresh_pages(self._add_at, ids)
+                self.statusBar().showMessage(f"{len(sizes)}ページを追加しました")
+            else:
+                QMessageBox.warning(self, "PDFを追加できません", response.get("message", "原因不明"))
+            self._update_controls()
+            return
         if op == "optimize_lossless":
             if response.get("id") != self._optimize_request:
                 return
@@ -835,6 +928,7 @@ class EditWindow(MainWindow):
             return
         if op == "open" and response.get("status") == "ok":
             self._source_sizes = [tuple(x) for x in response["sizes"]]
+            self._source_labels = [(0, i, "") for i in range(len(self._source_sizes))]
             self._session = EditSession(len(self._source_sizes))
             self._saved_snapshot = self._session.snapshot()
             self._saved_fine = self._session.fine_snapshot()
@@ -919,7 +1013,7 @@ class EditWindow(MainWindow):
             mark = f" ↻{p.rotation_delta}°" if p.rotation_delta else ""
             if p.fine_tenths:
                 mark += f" ∠{p.fine_tenths / 10.0:+.1f}°"
-            self.page_list.addItem(QListWidgetItem(f"元{p.source_index+1}{mark}"))
+            self.page_list.addItem(QListWidgetItem(f"{self._page_title(p)}{mark}"))
         selected = max(0, min(selected, len(self._sizes) - 1))
         self.page_list.setCurrentRow(
             selected, QItemSelectionModel.SelectionFlag.NoUpdate
@@ -927,7 +1021,7 @@ class EditWindow(MainWindow):
         retained = 0
         if source_set:
             for index, page in enumerate(self._session.pages):
-                if page.source_index in source_set:
+                if page.instance_id in source_set:
                     self.page_list.item(index).setSelected(True)
                     retained += 1
         if not retained:
@@ -949,7 +1043,7 @@ class EditWindow(MainWindow):
         rows = self._selected_rows()
         idx = self._current_page
         before = self._session.pages
-        selected_sources = {before[row].source_index for row in rows
+        selected_sources = {before[row].instance_id for row in rows
                             if 0 <= row < len(before)}
         try:
             if operation == "rotate":
@@ -972,7 +1066,7 @@ class EditWindow(MainWindow):
                     if page.fine_tenths:
                         mark += f" ∠{page.fine_tenths / 10.0:+.1f}°"
                     self.page_list.item(row).setText(
-                        f"元{page.source_index + 1}{mark}"
+                        f"{self._page_title(page)}{mark}"
                     )
                     self.page_list.item(row).setIcon(QIcon())
                     self._thumb_ready.discard(row)
@@ -1005,6 +1099,36 @@ class EditWindow(MainWindow):
                     return
                 idx = rows[0] + action[1]
                 self._session.move(rows[0], idx)
+            elif operation in ("copy", "cut"):
+                if not rows:
+                    return
+                if operation == "cut" and len(rows) == len(before):
+                    QMessageBox.information(self, "切り取りできません", "1ページ以上残してください。")
+                    return
+                self._clipboard = tuple(before[r] for r in rows)
+                if operation == "copy":
+                    self._update_controls()
+                    return
+                self._session.delete_many(rows)
+                idx = min(rows[0], len(self._session.pages) - 1)
+                selected_sources.clear()
+            elif operation == "paste":
+                if not self._clipboard:
+                    return
+                idx = self._current_page + 1
+                selected_sources = set(self._session.insert_specs(idx, self._clipboard))
+            elif operation == "duplicate":
+                if not rows:
+                    return
+                selected_sources = set(self._session.duplicate_many(rows))
+                idx = rows[-1] + 1
+            elif operation == "reverse":
+                self._session.reverse()
+                idx = len(before) - idx - 1
+            elif operation == "redo":
+                if not self._session.redo():
+                    return
+                selected_sources.clear()
             elif operation == "undo":
                 if not self._session.undo():
                     return
@@ -1049,17 +1173,18 @@ class EditWindow(MainWindow):
         self.split_button.setEnabled(ready and bool(rows) and not has_tilt)
         self.groups_button.setEnabled(ready and total > 1 and not has_tilt)
         self.optimize_button.setEnabled(
-            ready and bool(self._pdf_path) and not self._dirty() and not has_tilt
+            ready and bool(self._pdf_path) and not self._dirty() and not has_tilt and not self._complex_pages()
         )
         self.optimize_button.setToolTip(
             "傾き微調整したPDFは別名保存し、そのファイルを開き直してから最適化してください"
             if has_tilt else "元PDFを品質維持で最適化"
         )
-        self.open_button.setEnabled(ready or self._session is None)
+        self.open_button.setEnabled(not self._page_output_busy())
         if hasattr(self, "roi_toggle"):
-            self.roi_toggle.setEnabled(ready and not has_tilt)
+            self.roi_toggle.setEnabled(ready and not has_tilt and not self._complex_pages())
+            self.roi_toggle.setToolTip("複数原本・複製を含む場合は保存して開き直してください" if self._complex_pages() else "PDF上で範囲を指定")
             self.roi_clear.setEnabled(ready and self.viewer.roi is not None)
-            self.roi_export.setEnabled(ready and self.viewer.roi is not None and not has_tilt)
+            self.roi_export.setEnabled(ready and self.viewer.roi is not None and not has_tilt and not self._complex_pages())
             self.gallery_button.setEnabled(bool(self._gallery_files))
         if hasattr(self, "_workspace"):
             self._workspace.sync()
