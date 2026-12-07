@@ -1,0 +1,134 @@
+"""Worker-only, stable source slots and conservative assembled PDF export."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def fingerprint(path):
+    st = Path(path).stat()
+    return st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino
+
+
+def validate_plain(doc):
+    if (not doc.is_pdf or doc.needs_pass or doc.is_encrypted or doc.is_form_pdf
+            or doc.get_sigflags() > 0 or doc.embfile_count() or doc.get_toc()):
+        raise ValueError("暗号化・署名・フォーム・添付・しおり付きPDFは結合・複製出力に未対応です")
+    if any(p.get_links() or list(p.annots() or ()) or list(p.widgets() or ()) for p in doc):
+        raise ValueError("リンク・注釈・フォーム付きPDFは結合・複製出力に未対応です")
+
+
+@dataclass(frozen=True)
+class Source:
+    number: int
+    path: str
+    sizes: tuple
+    rotations: tuple
+    stamp: tuple
+
+    def verify(self):
+        if fingerprint(self.path) != self.stamp:
+            raise ValueError("元PDFが変更されました。開き直してください: " + Path(self.path).name)
+
+
+class SourceRegistry:
+    def __init__(self):
+        self.sources = []
+        self.slots = []
+
+    def _read(self, path, doc, number, stamp):
+        if not doc.is_pdf or doc.needs_pass or len(doc) == 0:
+            raise ValueError("有効なPDFを指定してください")
+        sizes = tuple((float(p.rect.width), float(p.rect.height)) for p in doc)
+        rotations = tuple(p.rotation for p in doc)
+        if stamp != fingerprint(path):
+            raise ValueError("読込中に元PDFが変更されました")
+        return Source(number, str(path), sizes, rotations, stamp)
+
+    def _append(self, source):
+        self.sources.append(source)
+        self.slots.extend((source, i) for i in range(len(source.sizes)))
+
+    def register_initial(self, path, doc):
+        path = Path(path).resolve(strict=True)
+        self._append(self._read(path, doc, 0, fingerprint(path)))
+
+    def locate(self, index):
+        if type(index) is not int or not 0 <= index < len(self.slots):
+            raise ValueError("Invalid source page")
+        return self.slots[index]
+
+    def add(self, paths, remaining):
+        import fitz
+        if not paths or len(self.sources) + len(paths) > 32:
+            raise ValueError("PDF原本は32件までです")
+        pending = []
+        count = 0
+        for name in paths:
+            path = Path(name).resolve(strict=True)
+            if not path.is_file() or path.suffix.lower() != ".pdf":
+                raise ValueError("PDFを指定してください")
+            stamp = fingerprint(path)
+            with fitz.open(path) as doc:
+                validate_plain(doc)
+                src = self._read(path, doc, len(self.sources) + len(pending), stamp)
+            count += len(src.sizes)
+            if count > remaining or count + len(self.slots) > 10000:
+                raise ValueError("ページ数の上限（10000）を超えます")
+            pending.append(src)
+        for source in self.sources:
+            source.verify()
+        for source in pending:
+            source.verify()
+        sizes, labels = [], []
+        for source in pending:
+            self._append(source)
+            sizes.extend(source.sizes)
+            labels.extend((source.number, i, Path(source.path).name) for i in range(len(source.sizes)))
+        return sizes, labels
+
+    def protect_target(self, destination):
+        target = Path(destination).resolve()
+        if any(target == Path(src.path) for src in self.sources):
+            raise ValueError("元PDFには上書きできません")
+
+    @contextmanager
+    def export_source(self, pages):
+        """Use legacy export unchanged for unique primary pages, stage other sets."""
+        import fitz
+        if not pages:
+            raise ValueError("少なくとも1ページ必要です")
+        entries = [(self.locate(i), delta) for i, delta in pages]
+        used = {src for (src, _), _ in entries}
+        for src in used:
+            src.verify()
+        if all(src.number == 0 for (src, _), _ in entries) and len(set(i for i, _ in pages)) == len(pages):
+            yield self.sources[0].path, pages
+            return
+        with TemporaryDirectory(prefix="pdfworks-assemble-") as folder:
+            path = Path(folder) / "assembled.pdf"
+            with fitz.open() as output:
+                current = None
+                opened = None
+                validated = set()
+                try:
+                    for (source, local), delta in entries:
+                        if source != current:
+                            if opened is not None:
+                                opened.close()
+                            opened = None
+                            source.verify()
+                            opened = fitz.open(source.path)
+                            current = source
+                            if source not in validated:
+                                validate_plain(opened)
+                                validated.add(source)
+                        output.insert_pdf(opened, from_page=local, to_page=local,
+                                          links=False, annots=False)
+                    output.save(str(path), garbage=1)
+                finally:
+                    if opened is not None:
+                        opened.close()
+            for src in used:
+                src.verify()
+            yield str(path), [(i, delta) for i, (_, delta) in enumerate(entries)]

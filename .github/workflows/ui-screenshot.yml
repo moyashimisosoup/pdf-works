@@ -44,6 +44,8 @@ jobs:
         run: python scripts/install_fonts.py
       - name: Create synthetic 40-page PDF
         run: python scripts/generate_test_pdf.py tests/sample_40.pdf --pages 40
+      - name: Test multiple PDF source registry
+        run: python -m pytest tests/test_source_registry.py -q
       - name: Test cancellable update check
         env:
           QT_QPA_PLATFORM: offscreen

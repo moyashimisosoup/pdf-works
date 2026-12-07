@@ -69,9 +69,19 @@ class WorkspaceShell(QObject):
         file = menu.addMenu("ファイル")
         file.addAction(self._bind("open", "開く…", w.open_button, "open", "Ctrl+O"))
         file.addAction(self._bind("save", "別名保存…", w.save_button, "save", "Ctrl+Shift+S"))
+        file.addAction(self._action("add", "PDFを追加（結合）…", lambda *_: w._add_pdfs()))
         self.actions["save"].setShortcuts([QKeySequence("Ctrl+S"), QKeySequence("Ctrl+Shift+S")])
         edit = menu.addMenu("編集")
         edit.addAction(self._bind("undo", "元に戻す", w._edit_buttons["undo"], "undo", "Ctrl+Z"))
+        edit.addAction(self._action("redo", "やり直す", lambda *_: w._edit(("redo",)), shortcut="Ctrl+Y"))
+        self.actions["redo"].setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        for key, label, shortcut in (("duplicate", "選択ページを複製", "Ctrl+D"), ("copy", "ページをコピー", "Ctrl+C"), ("cut", "ページを切り取る", "Ctrl+X"), ("paste", "ページを貼り付ける", "Ctrl+V")):
+            action = self._action(key, label, lambda checked=False, k=key: w._edit((k,)))
+            edit.addAction(action)
+            from PySide6.QtGui import QShortcut
+            binding = QShortcut(QKeySequence(shortcut), w.page_list)
+            binding.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            binding.activated.connect(action.trigger)
         edit.addSeparator()
         edit.addAction(self._action("select_all", "全ページ選択", lambda *_: w.page_list.selectAll()))
         edit.addAction(self._action("clear_selection", "選択解除", lambda *_: w.page_list.clearSelection()))
@@ -130,7 +140,7 @@ class WorkspaceShell(QObject):
         """)
         w.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
         self.toolbar = bar
-        for key in ("open", "save", "undo"):
+        for key in ("open", "add", "save", "undo", "redo"):
             bar.addAction(self.actions[key])
         bar.addSeparator()
         for key in ("left", "right", "overview", "align"):
@@ -338,6 +348,14 @@ class WorkspaceShell(QObject):
             action.setToolTip(button.toolTip() or action.text())
             if button.isCheckable():
                 action.setChecked(button.isChecked())
+        ready = bool(w._session) and not w._page_output_busy()
+        selected = len(w._selected_rows()) if ready else 0
+        self.actions["add"].setEnabled(ready)
+        self.actions["redo"].setEnabled(ready and w._session.can_redo)
+        self.actions["duplicate"].setEnabled(bool(selected))
+        self.actions["copy"].setEnabled(bool(selected))
+        self.actions["cut"].setEnabled(bool(selected) and selected < len(w._session.pages))
+        self.actions["paste"].setEnabled(ready and bool(w._clipboard))
         self.actions["tilt"].setEnabled(w.fine_spin.isEnabled())
         if hasattr(self, "welcome"):
             has_document = bool(w._session)

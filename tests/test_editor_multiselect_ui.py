@@ -192,3 +192,29 @@ def test_compact_inspector_and_navigation(editor):
     assert not editor.page_list.parentWidget().isVisible()
     shell.actions["pages"].trigger()
     assert editor.page_list.parentWidget().isVisible()
+
+
+def test_r2_duplicate_redo_clipboard(editor):
+    editor._select_page(1)
+    shell = editor._workspace
+    shell.actions["duplicate"].trigger()
+    assert editor._selected_rows() == [2]
+    assert editor._session.pages[1].source_index == editor._session.pages[2].source_index
+    assert editor._session.pages[1].instance_id != editor._session.pages[2].instance_id
+    shell.actions["right"].trigger()
+    assert editor._session.pages[1].rotation_delta == 0
+    assert editor._session.pages[2].rotation_delta == 90
+    shell.actions["undo"].trigger()
+    shell.actions["undo"].trigger()
+    assert len(editor._session.pages) == 8
+    shell.actions["redo"].trigger()
+    assert len(editor._session.pages) == 9
+    shell.actions["undo"].trigger()
+    assert not editor._dirty()
+    editor._select_page(0)
+    shell.actions["copy"].trigger()
+    editor._select_page(3)
+    shell.actions["paste"].trigger()
+    assert editor._session.pages[4].source_index == 0
+    shell.actions["undo"].trigger()
+    assert not editor._dirty()
