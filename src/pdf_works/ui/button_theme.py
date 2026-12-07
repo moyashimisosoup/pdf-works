@@ -1,89 +1,39 @@
-"""Soft Outline tactile buttons, deliberately without animated shadows.
-
-A 3px bottom edge makes the button visibly elevated. While pressed, the
-bottom edge becomes 1px, the top edge becomes 3px, and the label moves
-down 2px through padding. The outer geometry remains stable in Qt layouts.
-"""
+"""Soft Outline 2: flat, stable geometry and quiet interaction states."""
 
 BUTTON_STYLE = """
 QPushButton {
     color: #351F39;
-    background-color: #FCFBF7;
-    border: 1px solid #CDC4CF;
-    border-bottom: 3px solid #A99DAD;
-    border-radius: 12px;
-    min-height: 24px;
-    padding: 7px 12px;
+    background-color: #F9F7FA;
+    border: 1px solid #D8D1DC;
+    border-radius: 8px;
+    min-height: 22px;
+    padding: 5px 9px;
 }
-QPushButton:hover {
-    background-color: #FFFFFF;
-    border-color: #A79AAB;
-    border-bottom-color: #877989;
+QPushButton:hover { background-color: #F0EDF5; border-color: #C4B9D0; }
+QPushButton:pressed { background-color: #E7E1EF; border-color: #A89ABB; }
+QPushButton:checked { background-color: #E7E1EF; border-color: #726A95; }
+QPushButton:focus { border-color: #726A95; }
+QPushButton:disabled { color: #89818E; background-color: #F2F0F2; border-color: #E1DDE2; }
+QPushButton#primary { background-color: #E9F1F3; border-color: #9BB9C3; }
+QPushButton#primary:hover { background-color: #DDECF0; border-color: #709FB0; }
+QPushButton#primary:pressed { background-color: #CDDFE5; border-color: #527F91; }
+QPushButton#primary:disabled { color: #89818E; background-color: #F1F4F4; border-color: #E2E7E8; }
+QPushButton#danger { color: #AB535B; background-color: #FCF4F1; border-color: #E0C9C6; }
+QPushButton#danger:hover { background-color: #F8E9E7; }
+QPushButton#danger:pressed { background-color: #F0DAD7; border-color: #C5A49C; }
+QPushButton#danger:disabled { color: #89818E; background-color: #F2F0F2; border-color: #E1DDE2; }
+QPushButton[compact="true"] { min-height: 0; padding: 0; }
+QAbstractSpinBox, QLineEdit {
+    color: #351F39; background: #FFFFFF; border: 1px solid #D8D1DC;
+    border-radius: 7px; padding: 4px 7px; min-height: 22px;
 }
-QPushButton:pressed {
-    background-color: #EFEAF0;
-    border: 1px solid #9D92A2;
-    border-top: 3px solid #9D92A2;
-    border-bottom: 1px solid #9D92A2;
-    padding-top: 9px;
-    padding-bottom: 5px;
-}
-QPushButton:focus {
-    border-color: #726A95;
-    border-bottom-color: #726A95;
-}
-QPushButton:disabled {
-    color: #9B949C;
-    background-color: #F6F3F3;
-    border: 1px solid #E2DBE0;
-    border-bottom: 2px solid #D8D0D4;
-}
-QPushButton#primary {
-    background-color: #E9F1F3;
-    border: 1px solid #9BB9C3;
-    border-bottom: 3px solid #709FB0;
-}
-QPushButton#primary:hover {
-    background-color: #F1F7F8;
-    border-color: #80A9B8;
-    border-bottom-color: #527F91;
-}
-QPushButton#primary:pressed {
-    background-color: #D9E9ED;
-    border: 1px solid #729CAA;
-    border-top: 3px solid #729CAA;
-    border-bottom: 1px solid #729CAA;
-    padding-top: 9px;
-    padding-bottom: 5px;
-}
-QPushButton#primary:disabled {
-    color: #9B949C;
-    background-color: #F1F4F4;
-    border: 1px solid #E2E7E8;
-    border-bottom: 2px solid #D8DFE1;
-}
-QPushButton#danger {
-    background-color: #FCF4F1;
-    border: 1px solid #D9BFB9;
-    border-bottom: 3px solid #CDA69D;
-}
-QPushButton#danger:hover {
-    background-color: #FFF8F5;
-    border-color: #C9A9A0;
-    border-bottom-color: #B88E85;
-}
-QPushButton#danger:pressed {
-    background-color: #F5E9E5;
-    border: 1px solid #C5A49C;
-    border-top: 3px solid #C5A49C;
-    border-bottom: 1px solid #C5A49C;
-    padding-top: 9px;
-    padding-bottom: 5px;
-}
-QPushButton#danger:disabled {
-    color: #9B949C;
-    background-color: #F6F3F3;
-    border: 1px solid #E2DBE0;
-    border-bottom: 2px solid #D8D0D4;
-}
+QAbstractSpinBox:focus, QLineEdit:focus { border-color: #726A95; }
+QAbstractSpinBox:disabled, QLineEdit:disabled { color: #89818E; background: #F2F0F2; }
+QMenu { background: #FFFFFF; border: 1px solid #D8D1DC; padding: 4px; }
+QMenu::item { padding: 6px 24px 6px 12px; border-radius: 5px; }
+QMenu::item:selected { background: #EEEAF4; color: #351F39; }
+QMenu::item:disabled { color: #89818E; }
+QMenu::separator { height: 1px; background: #E8E3E8; margin: 4px 8px; }
+QMenuBar::item { padding: 4px 8px; }
+QMenuBar::item:selected { background: #EEEAF4; }
 """

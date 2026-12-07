@@ -19,6 +19,10 @@ from ..core.alignment import placement
 from .alignment_canvas import AlignmentCanvas
 from .zooming import sync_zoom_combo
 from .workspace_icons import icon
+from .button_theme import BUTTON_STYLE
+from .theme import COMBO_STYLE
+from .widgets.combo_box import SoftComboBox
+from .window_chrome import apply_native_chrome
 from ..workers.bridge import PdfBridge
 
 
@@ -28,6 +32,7 @@ class AlignmentDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("重ね合わせ・縮尺合わせ | PDF Works")
+        self.setStyleSheet(BUTTON_STYLE + COMBO_STYLE)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1050, 770)
         self.setMinimumSize(740, 590)
@@ -59,6 +64,10 @@ class AlignmentDialog(QDialog):
         self._fullscreen_shortcut = QShortcut(QKeySequence('F11'), self)
         self._fullscreen_shortcut.activated.connect(self._toggle_fullscreen)
         self._bridge.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_native_chrome(self)
 
     @staticmethod
     def _preview_label(message: str) -> QLabel:
@@ -132,7 +141,7 @@ class AlignmentDialog(QDialog):
         display_row = QHBoxLayout()
         display_row.setSpacing(7)
         display_row.addWidget(QLabel("見比べ方"))
-        self.mode = QComboBox()
+        self.mode = SoftComboBox()
         self.mode.addItems(("左右に並べる", "半透明で重ねる"))
         self.mode.setMinimumWidth(135)
         self.mode.currentIndexChanged.connect(self._change_mode)

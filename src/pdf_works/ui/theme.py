@@ -16,9 +16,9 @@ QComboBox#softCombo {
     color: #351F39;
     background-color: #FFFFFF;
     border: 1px solid #C9BFCE;
-    border-radius: 12px;
-    padding: 7px 34px 7px 13px;
-    min-height: 26px;
+    border-radius: 8px;
+    padding: 4px 28px 4px 9px;
+    min-height: 24px;
 }
 QComboBox#softCombo:hover {
     border: 1px solid #A99AB2;
@@ -29,9 +29,7 @@ QComboBox#softCombo:on {
     background-color: #F9F7FB;
 }
 QComboBox#softCombo:focus {
-    border: 2px solid #726A95;
-    padding-left: 12px;
-    padding-right: 33px;
+    border: 1px solid #726A95;
 }
 QComboBox#softCombo:disabled {
     color: #9B949C;
@@ -41,7 +39,7 @@ QComboBox#softCombo:disabled {
 QComboBox#softCombo::drop-down {
     border: none;
     background: transparent;
-    width: 32px;
+    width: 28px;
 }
 QComboBox#softCombo::down-arrow {
     image: none;
@@ -60,7 +58,7 @@ QComboBox#softCombo QAbstractItemView {
 }
 QComboBox#softCombo QAbstractItemView::item {
     border: none;
-    min-height: 40px;
+    min-height: 32px;
     padding: 0px;
 }
 """

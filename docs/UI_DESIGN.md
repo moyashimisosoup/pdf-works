@@ -88,3 +88,18 @@
 
 ## 2026-12-08 Workspace Redesign
 [WORKSPACE_REDESIGN.md](WORKSPACE_REDESIGN.md) を次期全体設計案とする。精密表示・位置合わせをP0として先行。既存の16種アイコン、Soft Outline、AGPL、Qtネイティブを継承。寸法・新規アイコン・主要4画面の完成見本はR0の受入で決定。
+
+## R1B Soft Outline 2.0（2026-12-08、v5.0.2実画面レビュー反映）
+本節は旧書体・立体ボタン・大きな角丸の規則に優先する。ChatGPTに近い自然なOS標準サンセリフを目指す（実際のChatGPTの書体完全一致は保証しない）。WindowsではSegoe UI、Yu Gothic UI、Meiryoの利用可能な順、通常400、見出し600、本文10pt（96dpiで約13.3px）。既存の500/700設定で起動時に上書きしない。旧フォントインストーラーは履歴互換用、UIのためのダウンロード・同梱は不要。書体比較欄は通常画面から外す。
+- 面: 従来のIvory/Malbec/Jacarandaを継承。パネル角10px、カード10px、ボタン8px、線1px。3px段差・押下時の文字移動なし。通常#F9F7FA、hover#F0EDF5、pressed#E7E1EF、disabled#F2F0F2、文字#89818E。入力・メニューも共通外観。影は今回追加しない。
+- アイコン: 24px原型、表示18/20、約1.7px丸線。回転の弧と矢印頂点を一致させ、左右は反転。Undo/更新も再描画。16種を保全、圧縮B案は維持。複数解像度描画・キャッシュ。外部画像なし。
+- Bento: 回転/順序の2列カード、傾きの−/数値/＋、切り出しの4アイコン、Undo/削除。34px高さの小型操作、ツールチップ/アクセシブル名を付与。主要操作は短い文字ラベルを残す。上部のUndo/回転/一覧は34px角。既存ボタン・ガード・信号を再利用。
+- ページ送りと表示倍率をステータス欄へ移し、表示メニューから左パネルを開閉。グリッド表示時は左パネルを一時表示し、復帰時に元の設定を戻す。未読込時は中央にファイル選択とドロップ案内を表示。最近のファイル情報は表示しない。
+- SoftComboBoxは32px以上の行、角7pxの選択、実ポップアップ容器を角10pxのマスクでクリップ。独自の濃い影は描かない。OSの枠/影とDPIでの見え方はWindows実機確認が必要。QMenuは矩形の明るい枠と角丸選択行を優先し、外枠の丸角処理は後続。
+- Windowsタイトルバー: ネイティブDWM属性を利用して対応環境のみ明色と角丸を指定し、非対応環境はOS標準。自前のframeless化は行わない。A/Bにも共通入力・ボタン・コンボ・タイトルバーの設定を適用。実機での角とタイトルバー、倍率・スナップ動作を確認する。
+- 今回はR1Bの第1候補。主要4画面の実画面確認、狭幅/DPI、ポップアップ端、カード折畳み、倍率スライダー、専用アプリアイコン、全ダイアログの外観統一は残作業。既存のPDF処理、P0、更新、原本非上書きは変更しない。CI/実機/公開を区別する。
+
+### R1B visual acceptance correction (2026-12-08)
+Windows CI artifact 16100078003 showed missing UI glyphs despite passing interaction tests. Keep OS standard regular as primary; only if Qt glyph shaping cannot render the Japanese UI probe, register the existing checksum-pinned Zen Maru Gothic Regular OFL fallback. Bundle only Regular and its OFL notice, no runtime downloads. Screenshot capture must fail on missing probe glyphs. This supersedes the no-bundled-font assumption only for the offline fallback. Native window chrome and user PC acceptance remain separate.
+
+- Follow-up: artifact 16105751191 on 85df0026 still displayed missing-glyph boxes despite a successful shaping probe. Do not accept that screenshot. Use the native Windows Qt platform for visual capture, retain offscreen tests for interaction, and compare actual QLabel glyph pixels (distinct Japanese and ASCII characters). Native capture and user-machine acceptance must still be verified.

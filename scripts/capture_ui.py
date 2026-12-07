@@ -9,19 +9,44 @@ import os
 from pathlib import Path
 import sys
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
 
 import fitz
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from pdf_works.core.page_edit import EditSession
 from pdf_works.ui.editor_window import EditWindow
 from pdf_works.ui.main_window import rgb_to_pixmap
 
 
+def assert_visible_glyphs(font) -> None:
+    """Detect visibly identical missing-glyph boxes in actual Qt widget pixels."""
+    from PySide6.QtCore import Qt
+    label = QLabel()
+    label.setFont(font)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setStyleSheet("background:#FFFFFF; color:#000000; border:0;")
+    label.resize(80, 64)
+    images = []
+    for char in ("開", "保", "回", "A", "B", "2"):
+        label.setText(char)
+        image = label.grab().toImage()
+        if image.isNull() or all(image.pixelColor(x, y) == QColor("#FFFFFF")
+                                for x in range(image.width()) for y in range(image.height())):
+            raise RuntimeError(f"Blank widget glyph: {ord(char):04X}")
+        if any(image == previous for previous in images):
+            raise RuntimeError(f"Identical widget glyph rendering: {ord(char):04X}")
+        images.append(image)
+    label.close()
+
+
 def capture(output: Path, pdf_path: Path) -> None:
     app = QApplication.instance() or QApplication(sys.argv)
     app.setStyle("Fusion")  # Match pdf_works.__main__ on Windows.
+    from pdf_works.ui.typography import font_for_preset, has_ui_glyphs
+    app.setFont(font_for_preset())
+    if not has_ui_glyphs(app.font()):
+        raise RuntimeError("Missing Japanese UI glyphs; screenshot is not valid")
     # Keep the screenshot deterministic and prevent spawned render worker I/O.
     EditWindow._start_worker = lambda self: None
 
@@ -48,6 +73,10 @@ def capture(output: Path, pdf_path: Path) -> None:
     window.statusBar().showMessage("40ページの人工PDFを表示中 · Qt / Windows CIプレビュー")
     window.show()
     app.processEvents()
+    assert not window.font_combo.isVisible()
+    assert window.viewer.isVisible()
+    assert_visible_glyphs(window.font())
+    print("Qt platform:", app.platformName(), "UI font:", window.font().family(), flush=True)
 
     output.mkdir(parents=True, exist_ok=True)
     regular = output / "pdf-works-qt-normal.png"
@@ -126,7 +155,7 @@ def capture(output: Path, pdf_path: Path) -> None:
     # The combobox popup is a separate top-level Qt window. Grab that window,
     # otherwise the main-window capture would not include the expanded choices.
     dropdown_path = output / "pdf-works-qt-dropdown-open.png"
-    combo = window.font_combo
+    combo = window.zoom_combo
     start_selection = combo.currentIndex()
     combo.showPopup()
     app.processEvents()
@@ -189,6 +218,16 @@ def capture(output: Path, pdf_path: Path) -> None:
               dropdown_path, gallery_capture):
         print(f"  {f} ({f.stat().st_size} bytes)")
     window.close()
+    app.processEvents()
+    empty = EditWindow()
+    empty.resize(1180, 790)
+    empty.show()
+    app.processEvents()
+    assert empty._workspace.welcome.isVisible()
+    assert not empty.viewer.isVisible()
+    if not empty.grab().save(str(output / "pdf-works-qt-welcome.png")):
+        raise RuntimeError("Failed to capture empty state")
+    empty.close()
 
 
 if __name__ == "__main__":

@@ -158,7 +158,10 @@ def main():
              "Application build: scripts/build_windows_preview.ps1", "",
              "Exact upstream source download addresses:"]
     links.extend(f"{r['component']} {r['version']}: {r['source']}" for r in rows)
-    links.extend(["", "See corresponding-source.json for source SHA-256 and upstream notices.",
+    links.extend(["", "Offline Japanese fallback: Zen Maru Gothic Regular (SIL OFL 1.1).",
+                  "Pinned upstream: https://github.com/googlefonts/zen-marugothic/tree/553c872b216d1290e2902a466edcdc9682f0df6a",
+                  "Font bytes and OFL notice verified by scripts/install_fonts.py; included in the EXE package.",
+                  "See corresponding-source.json for source SHA-256 and upstream notices.",
                   "Qt/PySide6 and other third-party components retain their own terms.",
                   "Qt/PySide6 source and build instructions are in the upstream archives.",
                   "No restrictions on replacing or modifying the program's libraries are imposed.",
