@@ -40,6 +40,10 @@ class AlignmentDialog(QDialog):
         self._export_request: int | None = None
         self._exporting = False
         self._drag_origin = (0.0, 0.0)
+        self._detail_request = None
+        self._detail_attempted = False
+        self._bridge_closed = False
+        self._restore_maximized = False
         self._bridge = PdfBridge(self)
         self._bridge.result_ready.connect(self._receive)
         self._bridge.worker_failed.connect(self._worker_failed)
@@ -47,6 +51,10 @@ class AlignmentDialog(QDialog):
         self._redraw_timer.setSingleShot(True)
         self._redraw_timer.setInterval(45)
         self._redraw_timer.timeout.connect(self._redraw)
+        self._detail_timer = QTimer(self)
+        self._detail_timer.setSingleShot(True)
+        self._detail_timer.setInterval(200)
+        self._detail_timer.timeout.connect(self._request_detail)
         self._build()
         self._fullscreen_shortcut = QShortcut(QKeySequence('F11'), self)
         self._fullscreen_shortcut.activated.connect(self._toggle_fullscreen)
@@ -314,6 +322,10 @@ class AlignmentDialog(QDialog):
             label = self.b_filename
         label.setText(path.name)
         label.setToolTip(str(path))
+        self._detail_timer.stop()
+        self._detail_request = None
+        self._detail_attempted = False
+        self._preview_request = None
         self._details = None
         self._images = {}
         self.overlay_preview.clear_pages()
@@ -416,6 +428,28 @@ class AlignmentDialog(QDialog):
                 self.message.setText("倍率・位置を調整してAだけを保存できます")
             self._controls()
             self._redraw()
+        elif op == "align_detail":
+            if reply.get("id") != self._detail_request:
+                return
+            self._detail_request = None
+            if not self._details or reply.get("status") != "ok":
+                return
+            if any(tuple(reply[key]) != self._details[key]
+                   for key in ("source_size", "reference_size")):
+                self.message.setText("PDFの情報が変わりました。ファイルを選び直してください。")
+                return
+            if (reply.get("source_pages") != self._details["source_pages"]
+                    or reply.get("reference_pages") != self._details["reference_pages"]
+                    or list(reply.get("source_issues", [])) != self._details["source_issues"]):
+                self.message.setText("PDFの情報が変わりました。ファイルを選び直してください。")
+                return
+            try:
+                images = {key: self._to_qimage(reply["images"][key]) for key in ("a", "b")}
+            except (ValueError, KeyError):
+                return
+            self._images = images
+            self.overlay_preview.replace_images(images["a"], images["b"])
+            self._redraw()
         elif op == "align_export":
             if reply.get("id") != self._export_request:
                 return
@@ -447,6 +481,7 @@ class AlignmentDialog(QDialog):
         self.display.setCurrentIndex(self.mode.currentIndex())
         self._controls()
         self._schedule_redraw()
+        self._schedule_detail()
         if self.mode.currentIndex() == 1 and self.overlay_preview.isEnabled():
             self.overlay_preview.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -462,6 +497,25 @@ class AlignmentDialog(QDialog):
 
     def _sync_zoom(self, percent):
         sync_zoom_combo(self.zoom_combo, percent)
+        self._schedule_detail()
+
+    def _schedule_detail(self):
+        if (self._details and not self._detail_attempted and not self._exporting
+                and self.mode.currentIndex() == 1
+                and self.overlay_preview.zoom_percent >= 180):
+            self._detail_timer.start()
+        else:
+            self._detail_timer.stop()
+
+    def _request_detail(self):
+        if (not self._details or self._detail_attempted or self._exporting
+                or self.mode.currentIndex() != 1
+                or self.overlay_preview.zoom_percent < 180):
+            return
+        self._detail_attempted = True
+        self._detail_request = self._bridge.send(
+            "align_detail", source=str(self._source), reference=str(self._reference),
+        )
 
     def _toggle_maximize(self):
         if self.isFullScreen() or self.isMaximized():
@@ -472,8 +526,12 @@ class AlignmentDialog(QDialog):
 
     def _toggle_fullscreen(self):
         if self.isFullScreen():
-            self.showNormal()
+            if self._restore_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
         else:
+            self._restore_maximized = self.isMaximized()
             self.showFullScreen()
         self._update_maximize_label()
 
@@ -487,14 +545,23 @@ class AlignmentDialog(QDialog):
         if hasattr(self, "maximize_button"):
             self._update_maximize_label()
 
-    def reject(self):
-        if self.isFullScreen():
-            self.showNormal()
-            self._update_maximize_label()
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self._toggle_fullscreen()
+            event.accept()
             return
+        super().keyPressEvent(event)
+
+    def _shutdown_bridge(self):
+        if not self._bridge_closed:
+            self._bridge_closed = True
+            self._detail_timer.stop()
+            self._bridge.close()
+
+    def reject(self):
         if self._exporting:
             return
-        self._bridge.close()
+        self._shutdown_bridge()
         super().reject()
 
     def _start_drag(self):
@@ -626,5 +693,5 @@ class AlignmentDialog(QDialog):
             )
             event.ignore()
             return
-        self._bridge.close()
+        self._shutdown_bridge()
         super().closeEvent(event)
