@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "release/approved-v5.0.1-preview.txt"
+      - "release/approved-v5.0.2-preview.txt"
   workflow_dispatch:
     inputs:
       publish:
@@ -94,15 +94,15 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]
           test "$commit" = "$GITHUB_SHA"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            test "$tag" = "v5.0.1-preview"
-            test "$(cat ../release/approved-v5.0.1-preview.txt)" = "$tag"
+            test "$tag" = "v5.0.2-preview"
+            test "$(cat ../release/approved-v5.0.2-preview.txt)" = "$tag"
           fi
           # Never overwrite an existing release; a new version requires a new tag.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' "Windows x64 EXE preview. Extract the ZIP and keep PDFWorks.exe and _internal together. AGPL-3.0-only; unsigned preview. In-app update is available when a newer verified preview exists." "" > release-notes.md
+          printf '%s\n' "Windows x64 EXE preview. Precision keyboard movement and continuous zoom, shared menus/toolbar, page overview and adjustment inspector. Extract the ZIP and keep PDFWorks.exe and _internal together. AGPL-3.0-only; unsigned preview. Existing v5.0.1-preview users can check for updates in the app." "" > release-notes.md
           cat SOURCE-AND-LICENSES.txt >> release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
