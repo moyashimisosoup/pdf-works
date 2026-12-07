@@ -34,3 +34,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_windows_prev
 - 対応ソース一覧・ライセンス告知を確認してから main の workflow_dispatch（publish=true）で公開する。公開時は同一版を上書きせず、EXE ZIP、SHA256SUMS.txt、対応ソースの案内を同じReleaseに揃える。
 - 初回版は v5.0.1-preview。初回導入にはZIPを展開しPDFWorks.exeと_internalを一緒に保持する。以後はアプリ内の「アップデート」から確認。署名なしのプレビュー配布で、WindowsのSmartScreenが警告する場合がある。
 - 公開版の実際のダウンロード・旧版から新版への切替・利用者PCでの受入は、CIのZIP検証とは区別する。
+
+初回 v5.0.1-preview は公開承認済みのため、main に専用ファイル release/approved-v5.0.1-preview.txt を追加したpushのみでも配布CIを起動できる。内容と実行版が v5.0.1-preview に一致し、同一mainコミットのビルド、ソース一覧、全試験、ZIP検証、4配布ファイルの配置を確認した場合のみ公開する。以後の版は従来の明示的な workflow_dispatch（publish=true）を使う。通常のmain更新は公開を起動しない。
