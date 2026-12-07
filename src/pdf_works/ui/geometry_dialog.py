@@ -2,7 +2,8 @@
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,
-    QComboBox,QDoubleSpinBox,QCheckBox,QPushButton,QFileDialog,QMessageBox,QGroupBox,QGridLayout)
+    QComboBox,QDoubleSpinBox,QCheckBox,QPushButton,QFileDialog,QMessageBox,QGroupBox,QGridLayout,QTabWidget)
+from .geometry_canvas import GeometryCanvas
 from .main_window import rgb_to_pixmap
 
 
@@ -62,10 +63,27 @@ class GeometryDialog(QDialog):
         form.addRow(self.clip)
         right=QVBoxLayout()
         body.addLayout(right,1)
-        self.image=QLabel("プレビューを確認してください")
-        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.image.setMinimumSize(280,320)
-        right.addWidget(self.image,1)
+        self.tabs=QTabWidget()
+        self.source_canvas=GeometryCanvas("crop")
+        self.output_canvas=GeometryCanvas("placement")
+        self.tabs.addTab(self.source_canvas,"元紙面・範囲指定")
+        self.tabs.addTab(self.output_canvas,"加工後・配置")
+        right.addWidget(self.tabs,1)
+        tools=QHBoxLayout()
+        self.source_button=QPushButton("元紙面を表示")
+        self.reset_crop=QPushButton("範囲を解除")
+        self.reset_offset=QPushButton("中央に戻す")
+        for button in (self.source_button,self.reset_crop,self.reset_offset):
+            tools.addWidget(button)
+        right.addLayout(tools)
+        hint=QLabel("元紙面: 残す範囲をドラッグ。加工後: 内容をドラッグして移動（確定時に再描画）。")
+        hint.setWordWrap(True)
+        right.addWidget(hint)
+        self.source_button.clicked.connect(lambda: self.send("geometry_source"))
+        self.reset_crop.clicked.connect(lambda: self.set_crop([0,0,0,0]))
+        self.reset_offset.clicked.connect(lambda: self.set_offsets(0,0))
+        self.source_canvas.crop_changed.connect(self.set_crop)
+        self.output_canvas.offset_changed.connect(self.move_offset)
         self.status=QLabel("トリミングは秘匿処理ではありません。範囲外の情報がPDF内に残る場合があります。")
         self.status.setWordWrap(True)
         outer.addWidget(self.status)
@@ -87,7 +105,35 @@ class GeometryDialog(QDialog):
             signal = (widget.currentIndexChanged if isinstance(widget,QComboBox) else
                       widget.toggled if isinstance(widget,QCheckBox) else widget.valueChanged)
             signal.connect(self.changed)
+        self.scope.currentIndexChanged.connect(self.scope_changed)
         self.changed()
+
+    def scope_changed(self,*_):
+        self.source_canvas.clear("対象が変わりました。元紙面を表示してください")
+
+    def set_crop(self,values):
+        if self.request is not None:
+            return
+        for spin,value in zip(self.crop,values):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.changed()
+
+    def set_offsets(self,x,y):
+        if self.request is not None:
+            return
+        for spin,value in zip(self.offset,(x,y)):
+            spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(False)
+        self.changed()
+
+    def move_offset(self,dx,dy):
+        if self.request is not None or self.reviewed!=self.config():
+            return
+        self.set_offsets(self.offset[0].value()+dx,self.offset[1].value()+dy)
+        self.preview()
 
     def number(self,lo,hi,value,suffix):
         spin=QDoubleSpinBox()
@@ -112,7 +158,8 @@ class GeometryDialog(QDialog):
     def changed(self,*_):
         self.reviewed=None
         self.save_button.setEnabled(False)
-        self.image.setText("プレビューを更新してください")
+        self.source_canvas.set_crop([x.value() for x in self.crop])
+        self.output_canvas.clear("加工後のプレビューを更新してください")
         self.sync()
 
     def sync(self):
@@ -124,12 +171,14 @@ class GeometryDialog(QDialog):
             x.setEnabled(idle and self.paper.currentData()=="custom")
         self.percent.setEnabled(idle and self.mode.currentData()=="percent")
         self.preview_button.setEnabled(idle)
+        for widget in (self.source_button,self.reset_crop,self.reset_offset,self.source_canvas,self.output_canvas):
+            widget.setEnabled(idle)
         self.save_button.setEnabled(idle and self.reviewed==self.config())
         self.close_button.setEnabled(self.operation!="geometry_export")
 
     def send(self,op,**kw):
         pages,fine=self.specs()
-        if op=="geometry_preview":
+        if op in ("geometry_preview","geometry_source"):
             pages,fine=pages[:1],fine[:1]
         rid=self.window._bridge.send(op,generation=self.window._generation,
                                     pages=pages,fine=fine,config=self.config(),**kw)
@@ -163,10 +212,14 @@ class GeometryDialog(QDialog):
         self.request=self.operation=None
         if response.get("status")!="ok":
             self.status.setText(response.get("message","処理に失敗しました"))
+        elif operation=="geometry_source":
+            self.source_canvas.set_image(rgb_to_pixmap(response["image"]),response["size_mm"])
+            self.source_canvas.set_crop([x.value() for x in self.crop])
+            self.tabs.setCurrentIndex(0)
+            self.status.setText("残したい範囲をドラッグしてください。数値入力でも調整できます。")
         elif operation=="geometry_preview":
-            pix=rgb_to_pixmap(response["image"])
-            self.image.setPixmap(pix.scaled(self.image.size(),Qt.AspectRatioMode.KeepAspectRatio,
-                                             Qt.TransformationMode.SmoothTransformation))
+            self.output_canvas.set_image(rgb_to_pixmap(response["image"]),response["size_mm"])
+            self.tabs.setCurrentIndex(1)
             w,h=response["size_mm"]
             self.status.setText(f"先頭ページ {w:.1f} × {h:.1f} mm。全ページの寸法は保存時にも検証します。秘匿処理ではありません。")
             self.reviewed=self.config()

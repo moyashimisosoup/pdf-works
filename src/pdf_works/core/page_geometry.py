@@ -106,6 +106,14 @@ def preview(registry,pages,fine,config):
                 "stride":pix.stride,"samples":bytes(pix.samples)}}
 
 
+def source_preview(registry,pages,fine):
+    # Identity geometry on the same post-rotation, post-fine-tilt sheet.
+    config={"crop":[0,0,0,0],"paper":"cropped","custom":[210,297],
+            "landscape":False,"margin":0,"mode":"actual","percent":100,
+            "offset":[0,0],"allow_clip":False}
+    return preview(registry,pages,fine,config)
+
+
 def export(registry,pages,fine,config,destination):
     import fitz
     target=Path(destination).resolve()

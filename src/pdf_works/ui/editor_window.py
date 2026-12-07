@@ -819,7 +819,7 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
-        if op in ("geometry_preview", "geometry_export"):
+        if op in ("geometry_preview", "geometry_source", "geometry_export"):
             if self._geometry_dialog is not None:
                 self._geometry_dialog.reply(response)
             return

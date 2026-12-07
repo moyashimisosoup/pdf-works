@@ -31,3 +31,50 @@ def test_geometry_preview_required(monkeypatch):
     assert not dialog.save_button.isEnabled()
     dialog.close()
     win.close()
+
+
+def test_geometry_mouse_crop_and_placement(monkeypatch):
+    from PySide6.QtCore import Qt, QPoint
+    from PySide6.QtTest import QTest
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setattr(EditWindow,"_start_worker",lambda self:None)
+    win=EditWindow()
+    win._session=EditSession(1)
+    win._source_sizes=[(400.,600.)]
+    win._saved_snapshot=win._session.snapshot()
+    win._pdf_path="synthetic.pdf"
+    win._refresh_pages(0)
+    sent=[]
+    monkeypatch.setattr(win._bridge,"send",lambda op,**kw:sent.append((op,kw)) or len(sent))
+    dialog=GeometryDialog(win)
+    dialog.show()
+    app.processEvents()
+    image={"width":2,"height":3,"stride":6,"samples":b"\xff"*18}
+    dialog.source_button.click()
+    assert sent[-1][0]=="geometry_source"
+    dialog.reply(dict(id=len(sent),op="geometry_source",status="ok",size_mm=[200,300],image=image))
+    app.processEvents()
+    rect=dialog.source_canvas.paper_rect()
+    a=QPoint(round(rect.left()+rect.width()*.1),round(rect.top()+rect.height()*.1))
+    b=QPoint(round(rect.left()+rect.width()*.9),round(rect.top()+rect.height()*.9))
+    QTest.mousePress(dialog.source_canvas,Qt.MouseButton.LeftButton,pos=a)
+    QTest.mouseMove(dialog.source_canvas,b)
+    QTest.mouseRelease(dialog.source_canvas,Qt.MouseButton.LeftButton,pos=b)
+    assert dialog.crop[0].value()==pytest.approx(20,abs=2)
+    assert dialog.crop[1].value()==pytest.approx(30,abs=2)
+    assert not dialog.save_button.isEnabled()
+    dialog.preview()
+    dialog.reply(dict(id=len(sent),op="geometry_preview",status="ok",size_mm=[210,297],image=image))
+    app.processEvents()
+    assert dialog.save_button.isEnabled()
+    rect=dialog.output_canvas.paper_rect()
+    a=rect.center().toPoint()
+    b=QPoint(a.x()+round(rect.width()*.05),a.y())
+    QTest.mousePress(dialog.output_canvas,Qt.MouseButton.LeftButton,pos=a)
+    QTest.mouseMove(dialog.output_canvas,b)
+    QTest.mouseRelease(dialog.output_canvas,Qt.MouseButton.LeftButton,pos=b)
+    assert dialog.offset[0].value()==pytest.approx(10.5,abs=2)
+    assert sent[-1][0]=="geometry_preview"
+    assert not dialog.save_button.isEnabled()
+    dialog.close()
+    win.close()

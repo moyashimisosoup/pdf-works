@@ -44,6 +44,8 @@ def test_worker_geometry_mixed(tmp_path):
         send("open",path=str(a))
         send("add_sources",paths=[str(b)],remaining=100)
         options=dict(config=config(crop=[5,5,5,5]),pages=[(1,90),(0,0)],fine=[0,0])
+        src=send("geometry_source",pages=[(1,90)],fine=[0])
+        assert src["size_mm"][0]==pytest.approx(600*25.4/72,abs=.1)
         pre=send("geometry_preview",**(options|{"pages":[(1,90)],"fine":[0]}))
         assert pre["size_mm"][0]==pytest.approx(210,abs=.1)
         dest=tmp_path/"out.pdf"
