@@ -100,7 +100,7 @@ git pull --ff-only origin main
 
 ## Windows EXE評価版・更新機構
 
-Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利用向けのEXE評価版をビルドできます。アプリ内の「アップデート」機構、旧版保存数、配布条件は [更新仕様](docs/UPDATE.md) を参照してください。公開EXEの配布・更新用Releaseはライセンス確定後の別工程です。
+Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利用向けのEXE評価版をビルドできます。アプリ内の「アップデート」機構、旧版保存数、配布条件は [更新仕様](docs/UPDATE.md) を参照してください。公開EXEの配布・更新用Releaseは同梱依存の告知と対応ソースを確認した後に実施します。
 
 ## ライセンス
 
