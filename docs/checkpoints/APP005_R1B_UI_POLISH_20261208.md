@@ -22,3 +22,8 @@
 - HEAD fed4c32029fd98344de01ea374824e896c6b1a7a のBackend #47921849590、UI #47921849577、EXE #47921849635、Release prepare #47921849670 は全てcompleted/success。prepare実測159 passed、1 warning、展開起動・ハッシュ検証成功。
 - UI artifact 16105661362 のZIP SHA256 5cd20b1a5ed771e1b6f4cd6dbd068c3e5591239d1353d5ff6fcad1e3929f9331 を照合し、通常・プルダウン・空状態・切り出し一覧の文字表示を目視確認。欠落四角形はネイティブQtキャプチャで解消。利用者PC・DPI別・ネイティブタイトルバーは未確認。
 - ユーザーの完遂指示に基づき [PR #12](https://github.com/moyashimisosoup/pdf-works/pull/12) をmainに統合（bf61b8255e8f58760bd5e20207b932ebb053c7f8）。旧公開2版は保持。公開ゲートをv5.0.3-preview専用に更新し、承認マーカーと同時にmainへ反映（4512ae27078bb83379e30503b7e82de549ff2be6）。[公開CI #47922800004](https://github.com/moyashimisosoup/pdf-works/actions/runs/47922800004) 開始確認。新版Releaseの存在・配布物はまだ未照合。カード折畳み・倍率スライダー・専用アイコンは後続、R2以降未着手。work_id未照合。
+
+## R1B公開完了 CHECKPOINT（2026-12-08 06:28:42 JST公開）
+- [v5.0.3-preview](https://github.com/moyashimisosoup/pdf-works/releases/tag/v5.0.3-preview) を公開済み（draft=false、prerelease=true）。[公開CI #47922800004](https://github.com/moyashimisosoup/pdf-works/actions/runs/47922800004) prepare/publishともcompleted/success。159 passed、1 FutureWarning（fitz importの将来廃止）。
+- タグのcommit 4512ae27078bb83379e30503b7e82de549ff2be6 とビルド記録一致。配布ZIP 67,637,876 bytes、SHA256 372c100a530bc6ec4a8454655925733e5a5b7802a4ad3f9dda3edac3056a6cbb はCI展開起動検証ログとRelease asset digest一致。配布4点（ZIP、SHA256SUMS.txt、corresponding-source.json、SOURCE-AND-LICENSES.txt）公開確認。v5.0.1/v5.0.2-preview保持。
+- R1B公開工程完了。利用者PCでの起動・v5.0.2→v5.0.3更新、DPI/ネイティブタイトルバー等は未受入。カード折畳み・倍率スライダー・専用アイコンは後続。R2未着手、次の開発は複数PDF/結合/複製/Redo基盤。work_id未照合。
