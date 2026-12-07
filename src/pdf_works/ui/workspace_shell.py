@@ -31,6 +31,7 @@ class WorkspaceShell(QObject):
         self._build_menus()
         self._build_toolbar()
         self._build_inspector()
+        self._build_welcome()
         self._page_viewport = self.window.page_list.viewport()
         self._page_viewport.installEventFilter(self)
         self.window.installEventFilter(self)
@@ -262,7 +263,7 @@ class WorkspaceShell(QObject):
         w.splitter.setStretchFactor(0, 0)
         w.splitter.setStretchFactor(1, 1)
         w.splitter.setStretchFactor(2, 0)
-        w.splitter.setSizes([180, 700, 270])
+        w.splitter.setSizes([170, 730, 255])
         w.centralWidget().layout().setSpacing(8)
         self.actions["inspector"].setChecked(True)
         self.actions["pages"].setChecked(True)
@@ -276,14 +277,53 @@ class WorkspaceShell(QObject):
         nav = w._navigation_row
         root.removeItem(nav)
         host = QWidget(w)
-        host.setLayout(nav)
+        bottom = QHBoxLayout(host)
+        bottom.setContentsMargins(2, 0, 2, 0)
+        bottom.setSpacing(5)
+        while nav.count():
+            item = nav.takeAt(0)
+            if item.widget() is not None:
+                bottom.addWidget(item.widget())
+            elif item.spacerItem() is not None:
+                bottom.addStretch(1)
         w.statusBar().addPermanentWidget(host, 1)
         for button, label in ((w.prev_button, "前のページ"), (w.next_button, "次のページ")):
             button.setText("‹" if button is w.prev_button else "›")
+            button.setProperty("compact", True)
             button.setFixedSize(30, 32)
             button.setAccessibleName(label)
             button.setToolTip(label)
         w.zoom_combo.setMaximumWidth(135)
+
+    def _build_welcome(self):
+        w = self.window
+        welcome = QWidget(w.viewer.parentWidget())
+        layout = QVBoxLayout(welcome)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setSpacing(12)
+        symbol = QLabel()
+        symbol.setPixmap(icon("open").pixmap(48, 48))
+        symbol.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(symbol)
+        title = QLabel("PDFを開く")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setStyleSheet("font-size:20px;font-weight:600;")
+        layout.addWidget(title)
+        hint = QLabel("ここにPDFをドラッグ＆ドロップ")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        button = QPushButton(icon("open"), "ファイルを選択")
+        button.setObjectName("primary")
+        button.clicked.connect(lambda: w.open_button.click())
+        layout.addWidget(button, 0, Qt.AlignmentFlag.AlignCenter)
+        privacy = QLabel("Ctrl+O  ·  PDFの編集は端末内で行われます")
+        privacy.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        privacy.setWordWrap(True)
+        privacy.setStyleSheet("color:#726A95;")
+        layout.addWidget(privacy)
+        w.viewer.parentWidget().layout().addWidget(welcome, 1)
+        self.welcome = welcome
 
     def set_pages_visible(self, visible):
         self.pages_wanted = bool(visible)
@@ -299,6 +339,10 @@ class WorkspaceShell(QObject):
             if button.isCheckable():
                 action.setChecked(button.isChecked())
         self.actions["tilt"].setEnabled(w.fine_spin.isEnabled())
+        if hasattr(self, "welcome"):
+            has_document = bool(w._session)
+            self.welcome.setVisible(not has_document)
+            w.viewer.setVisible(has_document)
         for key in ("select_all", "clear_selection"):
             self.actions[key].setEnabled(bool(w._session) and not w._page_output_busy())
         self.actions["overview"].setEnabled((self.overview or bool(w._session)) and not w._page_output_busy())
@@ -391,6 +435,9 @@ class WorkspaceShell(QObject):
         self.actions["fullscreen"].setChecked(w.isFullScreen())
 
     def eventFilter(self, obj, event):
+        if obj is self.window and event.type() == QEvent.Type.Show:
+            from .window_chrome import apply_native_chrome
+            apply_native_chrome(self.window)
         if event.type() == QEvent.Type.Resize and obj is self._page_viewport and self.overview:
             self.window._schedule_thumbnails()
         if obj is self.window and event.type() == QEvent.Type.WindowStateChange:
