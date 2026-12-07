@@ -51,6 +51,7 @@ class EditWindow(MainWindow):
         self._saved_snapshot: list[tuple[int, int]] | None = None
         self._saved_fine: list[int] | None = None
         self._alignment_dialog = None
+        self._geometry_dialog = None
         self.update_target = None
         super().__init__()
         self.setWindowTitle("PDF Works " + CURRENT)
@@ -261,6 +262,20 @@ class EditWindow(MainWindow):
         undo.setEnabled(self._session.can_undo)
         menu.exec(global_pos)
 
+    def _open_geometry(self):
+        if self._session is None or not self._pdf_path or self._page_output_busy():
+            return
+        from .geometry_dialog import GeometryDialog
+        dialog=GeometryDialog(self)
+        self._geometry_dialog=dialog
+        self._update_controls()
+        try:
+            dialog.exec()
+        finally:
+            self._geometry_dialog=None
+            dialog.deleteLater()
+            self._update_controls()
+
     def _open_alignment(self):
         if self._page_output_busy():
             return
@@ -387,6 +402,8 @@ class EditWindow(MainWindow):
                 and not (self._gallery and self._gallery.isVisible()))
 
     def _on_worker_failed(self, message):
+        if self._geometry_dialog is not None:
+            self._geometry_dialog.failed(message)
         self._add_request = None
         self._saving = self._roi_exporting = self._sheet_exporting = False
         self._page_exporting = self._optimizing = False
@@ -394,7 +411,7 @@ class EditWindow(MainWindow):
         super()._on_worker_failed(message)
 
     def _page_output_busy(self):
-        return (self._add_request is not None or self._saving or self._roi_exporting
+        return (self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
 
@@ -802,6 +819,10 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
+        if op in ("geometry_preview", "geometry_export"):
+            if self._geometry_dialog is not None:
+                self._geometry_dialog.reply(response)
+            return
         if op in ("add_sources", "add_blank"):
             if response.get("id") != self._add_request:
                 return
