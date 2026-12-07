@@ -10,3 +10,8 @@
 - 旧統合HEAD a14cddd: [Backend](https://github.com/moyashimisosoup/pdf-works/actions/runs/47904448527) 成功、[EXE](https://github.com/moyashimisosoup/pdf-works/actions/runs/47904448550) 成功、[Release prepare](https://github.com/moyashimisosoup/pdf-works/actions/runs/47904448580) 成功（157 passed, 1 warning、ZIP 65,393,954 bytes、展開・起動成功）。[Windows UI](https://github.com/moyashimisosoup/pdf-works/actions/runs/47904448535) は操作試験通過後のcapture_ui.pyで押下時ピクセル変化なしにより失敗。終了時に破棄済みQListWidgetを参照するeventFilter例外もログで確認。
 - 修正コミット 59b9944: QToolButton:pressedの明示スタイル、eventFilterが破棄済み一覧のviewport()を取得しないよう修正。f9265862: capture_ui.pyは可視・有効なボタンと実際の可視紙面内のROIを操作。試験基準を緩めていない。
 - 最新HEAD f9265862ea05bed0e8acb325eba4fa46919d577f（GitHub commit UTC 2026-12-07T19:54:02Z）。再検証結果未取得。PR #10未統合・公開版v5.0.1-preview維持。次の1操作は修正HEADのCI照合、合格後にmainへ統合し公開CIを確認。旧HEADの成功は最新HEADの合格とは区別する。
+
+## 追記：最終候補合格・main統合
+- 最新修正HEAD f9265862ea05bed0e8acb325eba4fa46919d577f の [Backend](https://github.com/moyashimisosoup/pdf-works/actions/runs/47905448216)、[Windows UI](https://github.com/moyashimisosoup/pdf-works/actions/runs/47905448204)、[EXE](https://github.com/moyashimisosoup/pdf-works/actions/runs/47905448087)、[Release prepare](https://github.com/moyashimisosoup/pdf-works/actions/runs/47905448085) がすべて成功。157 passed, 1 warning、配布候補ZIP 65,394,546 bytes、展開起動成功。UI押下キャプチャと終了時参照エラー修正を確認。
+- PR #10 をmainへmerge b3222a03839561d7e2dc9310e9c4f650b39bcd2d（2026-12-08 05:00:16 JST、GitHub commit）。[公開ワークフロー #47906241354](https://github.com/moyashimisosoup/pdf-works/actions/runs/47906241354) 起動。公開完了はRelease APIで別途確認する。
+- v5.0.1とv5.0.2のupdater.pyはCURRENT以外同一。更新メニュー移設をREADME/UPDATE.mdへ反映。実配布版間の切替は利用者PCで未確認。
