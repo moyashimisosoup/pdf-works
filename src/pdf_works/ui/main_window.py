@@ -29,7 +29,7 @@ QScrollBar::handle:vertical {background:#D8D0D4;border-radius:5px;min-height:20p
 """
 
 def japanese_font()->QFont:
-    # Consistent startup font: loaded from a local file when available.
+    # Consistent system typography without local font assets.
     return font_for_preset("standard")
 
 def rgb_to_pixmap(image:dict)->QPixmap:
@@ -105,13 +105,14 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.zoom_combo)
         # Legacy font controls remain available to existing API callers, not the workspace.
         self.font_combo = SoftComboBox()
+        self.font_combo.setParent(self)
         self.font_combo.setToolTip("操作文字の太さを比較して選べます")
         for key, title in PRESETS.items():
             self.font_combo.addItem(title, key)
         self.font_combo.setCurrentIndex(list(PRESETS).index(self._font_preset))
         self.font_combo.currentIndexChanged.connect(self._on_font_choice)
         self.font_combo.hide()
-        self.font_source = QLabel("")
+        self.font_source = QLabel("", self)
         self.font_source.setStyleSheet("color:#726A95;")
         self.font_source.hide()
         self._navigation_row = bar
