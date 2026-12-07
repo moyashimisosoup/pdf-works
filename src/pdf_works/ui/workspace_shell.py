@@ -104,6 +104,10 @@ class WorkspaceShell(QObject):
         for key, label in (("left", "左へ90°回転"), ("right", "右へ90°回転"),
                            ("up", "上へ移動"), ("down", "下へ移動"), ("delete", "選択ページを削除")):
             page.addAction(self._bind(key, label, w._edit_buttons[key], key))
+        page.addSeparator()
+        page.addAction(self._action("replace", "現在のページをPDFで差し替え…", lambda *_: w._add_pdfs(replace_current=True)))
+        page.addAction(self._action("blank", "同じ用紙サイズの白紙を追加", lambda *_: w._add_blank()))
+        page.addAction(self._action("reverse", "全ページを逆順にする", lambda *_: w._edit(("reverse",))))
         process = menu.addMenu("加工")
         process.addAction(self._action("tilt", "傾き微調整", lambda *_: self.focus_tilt(), glyph="tilt"))
         process.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
@@ -351,6 +355,9 @@ class WorkspaceShell(QObject):
         ready = bool(w._session) and not w._page_output_busy()
         selected = len(w._selected_rows()) if ready else 0
         self.actions["add"].setEnabled(ready)
+        self.actions["replace"].setEnabled(ready)
+        self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)
+        self.actions["reverse"].setEnabled(ready and len(w._session.pages) > 1)
         self.actions["redo"].setEnabled(ready and w._session.can_redo)
         self.actions["duplicate"].setEnabled(bool(selected))
         self.actions["copy"].setEnabled(bool(selected))

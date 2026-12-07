@@ -50,6 +50,24 @@ class EditSession:
         selected = self._indices(indices)
         return self.insert_specs(selected[-1] + 1, [self._pages[i] for i in selected])
 
+    def replace_source(self, at, indices):
+        self._indices([at])
+        specs = [PageSpec(i) for i in indices]
+        if not specs or len(self._pages) - 1 + len(specs) > 10000:
+            raise ValueError("ページ数は1〜10000の範囲で指定してください")
+        copies = []
+        for p in specs:
+            copies.append(replace(p, instance_id=self._next_id))
+            self._next_id += 1
+        self._record()
+        self._pages[at:at + 1] = copies
+        return tuple(p.instance_id for p in copies)
+
+    def reverse(self):
+        if len(self._pages) > 1:
+            self._record()
+            self._pages.reverse()
+
     def insert_sources(self, at, indices):
         return self.insert_specs(at, [PageSpec(i) for i in indices])
 

@@ -21,13 +21,13 @@ def validate_plain(doc):
 @dataclass(frozen=True)
 class Source:
     number: int
-    path: str
+    path: str | None
     sizes: tuple
     rotations: tuple
     stamp: tuple
 
     def verify(self):
-        if fingerprint(self.path) != self.stamp:
+        if self.path is not None and fingerprint(self.path) != self.stamp:
             raise ValueError("元PDFが変更されました。開き直してください: " + Path(self.path).name)
 
 
@@ -87,9 +87,18 @@ class SourceRegistry:
             labels.extend((source.number, i, Path(source.path).name) for i in range(len(source.sizes)))
         return sizes, labels
 
+    def add_blank(self, width, height, remaining):
+        import math
+        if (len(self.sources) >= 32 or len(self.slots) >= 10000 or remaining < 1
+                or not all(type(x) in (int, float) and math.isfinite(x) and 1 <= x <= 14400 for x in (width, height))):
+            raise ValueError("白紙の寸法またはページ数が上限外です")
+        src = Source(len(self.sources), None, ((float(width), float(height)),), (0,), ())
+        self._append(src)
+        return list(src.sizes), [(src.number, 0, "白紙")]
+
     def protect_target(self, destination):
         target = Path(destination).resolve()
-        if any(target == Path(src.path) for src in self.sources):
+        if any(src.path is not None and target == Path(src.path) for src in self.sources):
             raise ValueError("元PDFには上書きできません")
 
     @contextmanager
@@ -113,6 +122,10 @@ class SourceRegistry:
                 validated = set()
                 try:
                     for (source, local), delta in entries:
+                        if source.path is None:
+                            width, height = source.sizes[local]
+                            output.new_page(width=width, height=height)
+                            continue
                         if source != current:
                             if opened is not None:
                                 opened.close()

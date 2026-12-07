@@ -89,6 +89,11 @@ def run_worker(requests: Any, results: Any) -> None:
                 response.update(
                     status="ok", destination=req["destination"], **details,
                 )
+            elif op == "add_blank":
+                if document is None or req.get("generation") != generation:
+                    raise RuntimeError("PDF document is not open")
+                sizes, labels = registry.add_blank(req["width"], req["height"], req["remaining"])
+                response.update(status="ok", sizes=sizes, labels=labels)
             elif op == "add_sources":
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
@@ -121,9 +126,14 @@ def run_worker(requests: Any, results: Any) -> None:
                 if delta not in (0,90,180,270):
                     raise ValueError("Invalid page rotation")
                 source, local = registry.locate(page_no)
-                opened = document if source.number == 0 else fitz.open(source.path)
+                source.verify()
+                if source.path is None:
+                    opened = fitz.open()
+                    width, height = source.sizes[local]
+                    opened.new_page(width=width, height=height)
+                else:
+                    opened = document if source.number == 0 else fitz.open(source.path)
                 try:
-                    source.verify()
                     opened[local].set_rotation((source.rotations[local]+delta)%360)
                     image=(render_region(opened,local,tuple(req["clip"]),float(req["scale"]))
                            if op=="render" else render_thumbnail(opened,local))

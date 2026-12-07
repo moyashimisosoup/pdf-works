@@ -57,3 +57,29 @@ def test_add_failure_is_atomic(tmp_path):
     model.undo()
     model.rotate(0,90)
     assert not model.can_redo
+
+
+def test_replace_blank_reverse(tmp_path):
+    a = make(tmp_path / "a.pdf", "A")
+    b = make(tmp_path / "b.pdf", "B")
+    reg = SourceRegistry()
+    with fitz.open(a) as doc:
+        reg.register_initial(a, doc)
+    reg.add([b], 10)
+    reg.add_blank(240, 360, 10)
+    model = EditSession(1)
+    model.replace_source(0, [1])
+    model.insert_sources(1, [2])
+    model.reverse()
+    assert model.snapshot() == [(2,0),(1,0)]
+    with reg.export_source(model.snapshot()) as (src, pages):
+        save_edited_pdf(src, tmp_path / "out.pdf", pages)
+    with fitz.open(tmp_path / "out.pdf") as doc:
+        assert len(doc) == 2
+        assert doc[0].get_text().strip() == ""
+        assert (doc[0].rect.width, doc[0].rect.height) == (240,360)
+        assert doc[1].get_text().strip() == "B"
+    assert model.undo() and model.undo() and model.undo()
+    assert model.snapshot() == [(0,0)]
+    assert model.redo()
+    assert model.snapshot() == [(1,0)]

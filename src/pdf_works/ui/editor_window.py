@@ -25,6 +25,7 @@ class EditWindow(MainWindow):
         self._edit_epoch = 0
         self._add_request = None
         self._add_at = 0
+        self._add_replace = False
         self._source_labels = []
         self._clipboard = ()
         self._saving = False
@@ -184,10 +185,12 @@ class EditWindow(MainWindow):
         if not mime.hasUrls():
             return None
         urls = mime.urls()
-        if len(urls) != 1 or not urls[0].isLocalFile():
+        if not urls or len(urls) > 32 or (self._session is None and len(urls) != 1):
             return None
-        path = Path(urls[0].toLocalFile())
-        return path if path.suffix.lower() == ".pdf" and path.is_file() else None
+        if any(not u.isLocalFile() for u in urls):
+            return None
+        paths = [Path(u.toLocalFile()) for u in urls]
+        return paths if all(p.suffix.lower() == ".pdf" and p.is_file() for p in paths) else None
 
     def dragEnterEvent(self, event):
         if not self._page_output_busy() and self._dropped_pdf(event) is not None:
@@ -201,9 +204,9 @@ class EditWindow(MainWindow):
             event.ignore()
             return
         if self._session is not None:
-            self._add_pdfs([str(path)])
+            self._add_pdfs([str(p) for p in path])
         else:
-            self.open_pdf(str(path))
+            self.open_pdf(str(path[0]))
         event.acceptProposedAction()
 
     def _page_menu(self, pos):
@@ -383,12 +386,19 @@ class EditWindow(MainWindow):
                 and not (self._alignment_dialog and self._alignment_dialog.isVisible())
                 and not (self._gallery and self._gallery.isVisible()))
 
+    def _on_worker_failed(self, message):
+        self._add_request = None
+        self._saving = self._roi_exporting = self._sheet_exporting = False
+        self._page_exporting = self._optimizing = False
+        self._update_controls()
+        super()._on_worker_failed(message)
+
     def _page_output_busy(self):
         return (self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
 
-    def _add_pdfs(self, paths=None):
+    def _add_pdfs(self, paths=None, *, replace_current=False):
         if self._session is None or self._page_output_busy():
             return
         if paths is None:
@@ -397,20 +407,36 @@ class EditWindow(MainWindow):
             return
         paths = list(paths)
         order = "\n".join(Path(p).name for p in paths)
-        if QMessageBox.question(self, "PDFを追加",
-                "現在のページの直後に次の順で挿入します。\n" + order,
+        if QMessageBox.question(self, "PDFを差し替え" if replace_current else "PDFを追加",
+                ("現在のページ1枚を次のPDFで差し替えます。\n" if replace_current else "現在のページの直後に次の順で挿入します。\n") + order,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
             return
-        self._add_at = self._current_page + 1
+        self._add_at = self._current_page + (0 if replace_current else 1)
+        self._add_replace = replace_current
         rid = self._bridge.send("add_sources", generation=self._generation,
-                                paths=paths, remaining=10000-len(self._session.pages))
+                                paths=paths, remaining=10000-len(self._session.pages)+int(replace_current))
         if rid is None:
             QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
             return
         self._add_request = rid
         self._update_controls()
         self.statusBar().showMessage("追加するPDFを読み込み中…")
+
+    def _add_blank(self):
+        if self._session is None or self._page_output_busy():
+            return
+        width, height = self._sizes[self._current_page]
+        self._add_at = self._current_page + 1
+        self._add_replace = False
+        rid = self._bridge.send("add_blank", generation=self._generation,
+                                width=width, height=height,
+                                remaining=10000-len(self._session.pages))
+        if rid is None:
+            QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
+            return
+        self._add_request = rid
+        self._update_controls()
 
     def _complex_pages(self):
         if self._session is None:
@@ -776,7 +802,7 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
-        if op == "add_sources":
+        if op in ("add_sources", "add_blank"):
             if response.get("id") != self._add_request:
                 return
             self._add_request = None
@@ -785,7 +811,8 @@ class EditWindow(MainWindow):
                 sizes = response["sizes"]
                 self._source_sizes.extend(tuple(x) for x in sizes)
                 self._source_labels.extend(tuple(x) for x in response["labels"])
-                ids = self._session.insert_sources(self._add_at, range(start, start + len(sizes)))
+                insert = self._session.replace_source if self._add_replace else self._session.insert_sources
+                ids = insert(self._add_at, range(start, start + len(sizes)))
                 self._refresh_pages(self._add_at, ids)
                 self.statusBar().showMessage(f"{len(sizes)}ページを追加しました")
             else:
@@ -1095,6 +1122,9 @@ class EditWindow(MainWindow):
                     return
                 selected_sources = set(self._session.duplicate_many(rows))
                 idx = rows[-1] + 1
+            elif operation == "reverse":
+                self._session.reverse()
+                idx = len(before) - idx - 1
             elif operation == "redo":
                 if not self._session.redo():
                     return
