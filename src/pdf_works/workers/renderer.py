@@ -89,11 +89,14 @@ def run_worker(requests: Any, results: Any) -> None:
                 response.update(
                     status="ok", destination=req["destination"], **details,
                 )
-            elif op in ("geometry_preview", "geometry_export"):
+            elif op in ("geometry_preview", "geometry_source", "geometry_export"):
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core import page_geometry
-                if op == "geometry_preview":
+                if op == "geometry_source":
+                    response.update(status="ok", **page_geometry.source_preview(
+                        registry, req["pages"], req["fine"]))
+                elif op == "geometry_preview":
                     response.update(status="ok", **page_geometry.preview(
                         registry, req["pages"], req["fine"], req["config"]))
                 else:
