@@ -19,9 +19,9 @@ from ..core.file_size import format_file_size
 STYLE="""
 QMainWindow,QWidget {background:#FCFBF7;color:#351F39;}
 QLabel {border:0px;}
-QFrame#panel {border:1px solid #D8D0D4;border-radius:22px;}
+QFrame#panel {border:1px solid #D8D0D4;border-radius:10px;}
 QListWidget {background:#FCFBF7;border:0px;outline:none;}
-QListWidget::item {border-radius:12px;margin:3px;padding:4px;}
+QListWidget::item {border-radius:7px;margin:2px;padding:3px;}
 QListWidget::item:selected {background:#F0EEF4;color:#351F39;}
 QStatusBar {background:#FCFBF7;color:#726A95;}
 QScrollBar:vertical {background:transparent;width:12px;}
@@ -52,7 +52,7 @@ class MainWindow(QMainWindow):
         self._thumb_ready=set()
         self._pending_thumbs=set()
         self._thumb_queue=deque()
-        self._font_preset = str(QSettings("pdf-works", "desktop").value("text_weight", "standard"))
+        self._font_preset = "standard"
         if self._font_preset not in PRESETS:
             self._font_preset = "standard"
         self._bridge=PdfBridge(self)
@@ -66,8 +66,8 @@ class MainWindow(QMainWindow):
         root=QWidget()
         self.setCentralWidget(root)
         layout=QVBoxLayout(root)
-        layout.setContentsMargins(18,14,18,10)
-        layout.setSpacing(14)
+        layout.setContentsMargins(10,8,10,6)
+        layout.setSpacing(8)
         header=QHBoxLayout()
         self.title_label=QLabel("pdf-works")
         header.addWidget(self.title_label)
@@ -103,18 +103,18 @@ class MainWindow(QMainWindow):
         bar.addStretch()
         bar.addWidget(QLabel("表示倍率"))
         bar.addWidget(self.zoom_combo)
-        bar.addSpacing(10)
-        bar.addWidget(QLabel("文字"))
+        # Legacy font controls remain available to existing API callers, not the workspace.
         self.font_combo = SoftComboBox()
         self.font_combo.setToolTip("操作文字の太さを比較して選べます")
         for key, title in PRESETS.items():
             self.font_combo.addItem(title, key)
         self.font_combo.setCurrentIndex(list(PRESETS).index(self._font_preset))
         self.font_combo.currentIndexChanged.connect(self._on_font_choice)
-        bar.addWidget(self.font_combo)
+        self.font_combo.hide()
         self.font_source = QLabel("")
         self.font_source.setStyleSheet("color:#726A95;")
-        bar.addWidget(self.font_source)
+        self.font_source.hide()
+        self._navigation_row = bar
         layout.addLayout(bar)
 
         self.splitter=QSplitter(Qt.Orientation.Horizontal)
@@ -122,7 +122,7 @@ class MainWindow(QMainWindow):
         left=QFrame()
         left.setObjectName("panel")
         v=QVBoxLayout(left)
-        v.setContentsMargins(12,16,12,16)
+        v.setContentsMargins(9,10,9,10)
         v.addWidget(QLabel("ページ一覧"))
         self.page_list=QListWidget()
         self.page_list.setIconSize(QSize(86,105))
@@ -167,15 +167,8 @@ class MainWindow(QMainWindow):
         heading.setPointSize(16)
         heading.setWeight(QFont.Weight.Bold)
         self.title_label.setFont(heading)
-        source = font_status()
-        if source["embedded"]:
-            self.font_source.setText("書体：Zen Maru")
-            self.font_source.setToolTip("アプリ専用フォントを読込済み。PCへのインストールは不要です。")
-        else:
-            self.font_source.setText("書体：代替")
-            self.font_source.setToolTip(
-                "フォント未配置：scripts/install_fonts.py を1回実行して再起動してください。"
-            )
+        self.font_source.setText("書体：OS標準")
+        self.font_source.setToolTip(base_font.family())
         if save:
             QSettings("pdf-works", "desktop").setValue("text_weight", preset)
 
