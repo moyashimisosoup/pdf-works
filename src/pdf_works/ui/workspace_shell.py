@@ -70,6 +70,7 @@ class WorkspaceShell(QObject):
         file.addAction(self._bind("open", "開く…", w.open_button, "open", "Ctrl+O"))
         file.addAction(self._bind("save", "別名保存…", w.save_button, "save", "Ctrl+Shift+S"))
         file.addAction(self._action("add", "PDFを追加（結合）…", lambda *_: w._add_pdfs()))
+        file.addAction(self._action("image_import","画像からPDFを作成…",lambda *_: w._images_to_pdf()))
         self.actions["save"].setShortcuts([QKeySequence("Ctrl+S"), QKeySequence("Ctrl+Shift+S")])
         edit = menu.addMenu("編集")
         edit.addAction(self._bind("undo", "元に戻す", w._edit_buttons["undo"], "undo", "Ctrl+Z"))
@@ -115,6 +116,7 @@ class WorkspaceShell(QObject):
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
         process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "undo"))
         out = menu.addMenu("出力")
+        out.addAction(self._action("image_export","ページをPNG・JPEGに変換…",lambda *_: w._export_images()))
         for key, label, button, glyph in (
             ("extract", "選択ページを抽出…", w.extract_button, "extract"),
             ("split", "1ページずつ分割…", w.split_button, "split"),
@@ -156,7 +158,7 @@ class WorkspaceShell(QObject):
         output.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         output.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         popup = QMenu(output)
-        for key in ("extract", "split", "groups", "png", "gallery", "compress"):
+        for key in ("image_export", "extract", "split", "groups", "png", "gallery", "compress"):
             popup.addAction(self.actions[key])
         output.setMenu(popup)
         bar.addWidget(output)
@@ -356,6 +358,8 @@ class WorkspaceShell(QObject):
         ready = bool(w._session) and not w._page_output_busy()
         selected = len(w._selected_rows()) if ready else 0
         self.actions["add"].setEnabled(ready)
+        self.actions["image_import"].setEnabled(not w._page_output_busy())
+        self.actions["image_export"].setEnabled(ready and bool(w._pdf_path))
         self.actions["geometry"].setEnabled(ready and bool(w._pdf_path))
         self.actions["replace"].setEnabled(ready)
         self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)

@@ -483,6 +483,55 @@ class EditWindow(MainWindow):
                 return f"{name} · {number + 1}"
         return f"元{i+1}"
 
+    def _export_images(self):
+        if self._session is None or self._page_output_busy() or not self._pdf_path:
+            return
+        from .image_io_dialog import ImageExportDialog
+        from ..core.page_partition import safe_output_prefix
+        dialog=ImageExportDialog(len(self._session.pages),self._selected_rows(),self)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        options=dialog.configuration()
+        rows=options.pop("rows")
+        folder=QFileDialog.getExistingDirectory(self,"画像の保存先フォルダ")
+        if not folder:
+            return
+        snapshot=self._session.snapshot()
+        fine=self._session.fine_snapshot()
+        geometries=self._session.geometry_snapshot()
+        self._start_image_io("export_images",directory=folder,prefix=safe_output_prefix(Path(self._pdf_path).stem),
+            rows=[i+1 for i in rows],pages=[snapshot[i] for i in rows],
+            fine_angles=[fine[i] for i in rows],geometries=[geometries[i] for i in rows],**options)
+
+    def _images_to_pdf(self):
+        if self._page_output_busy():
+            return
+        from .image_io_dialog import ImageImportDialog
+        dialog=ImageImportDialog(self)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        options=dialog.configuration()
+        if not options["paths"]:
+            return
+        suggestion=Path(options["paths"][0]).with_name("images.pdf")
+        target,_=QFileDialog.getSaveFileName(self,"画像PDFを保存",str(suggestion),"PDF (*.pdf)")
+        if not target:
+            return
+        path=Path(target)
+        if path.suffix.lower()!=".pdf": path=path.with_suffix(".pdf")
+        self._start_image_io("images_to_pdf",destination=str(path),**options)
+
+    def _start_image_io(self,op,**options):
+        rid=self._bridge.send(op,generation=self._generation,**options)
+        if rid is None:
+            QMessageBox.warning(self,"処理中","PDFワーカーが混雑しています。")
+            return
+        self._page_exporting=True
+        self._page_export_request=rid
+        self._page_export_operation=op
+        self._update_controls()
+        self.statusBar().showMessage("画像変換中…")
+
     def _extract_selected(self):
         if self._session is None or not self._pdf_path or self._page_output_busy() or any(self._session.fine_snapshot()):
             return
@@ -883,7 +932,7 @@ class EditWindow(MainWindow):
                 )
             self._update_controls()
             return
-        if op in ("extract_selected", "split_selected", "split_groups"):
+        if op in ("extract_selected", "split_selected", "split_groups", "export_images", "images_to_pdf"):
             if (response.get("id") != self._page_export_request
                     or op != self._page_export_operation):
                 return
@@ -892,8 +941,9 @@ class EditWindow(MainWindow):
             self._page_export_operation = None
             if response.get("status") == "ok":
                 done = response.get("count", 0)
-                result = ("抽出PDFを保存しました" if op == "extract_selected"
-                          else "分割PDFを保存しました")
+                result = {"extract_selected":"抽出PDFを保存しました",
+                          "export_images":"画像を保存しました",
+                          "images_to_pdf":"画像からPDFを保存しました"}.get(op,"分割PDFを保存しました")
                 self.statusBar().showMessage(f"{result}（{done}件）。")
             else:
                 QMessageBox.warning(

@@ -89,6 +89,19 @@ def run_worker(requests: Any, results: Any) -> None:
                 response.update(
                     status="ok", destination=req["destination"], **details,
                 )
+            elif op=="images_to_pdf":
+                from ..core.image_io import images_to_pdf
+                count=images_to_pdf(req["paths"],req["destination"],req["paper"],
+                                    req["orientation"],req["margin"],req["dpi"])
+                response.update(status="ok",count=count,destination=req["destination"])
+            elif op=="export_images":
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.image_io import export_images
+                files=export_images(registry,req["pages"],req["fine_angles"],req["geometries"],
+                                    req["rows"],req["directory"],req["prefix"],req["fmt"],
+                                    req["dpi"],req["quality"])
+                response.update(status="ok",count=len(files),files=[str(p) for p in files])
             elif op in ("geometry_preview", "geometry_source", "geometry_export", "geometry_validate"):
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
