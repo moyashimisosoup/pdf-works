@@ -23,6 +23,39 @@ def main() -> int:
             document.new_page().insert_text((30, 30), "PDF Works smoke")
             if not document[0].get_text().strip():
                 return 3
+        # Import and exercise the packaged print backend using PDF output only.
+        # Never send a job to the default physical printer during update smoke.
+        from tempfile import TemporaryDirectory
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtPrintSupport import QPrinter
+        from .ui.print_dialog import draw_print_page, layout_rects
+        from .ui.output_dialog import OutputDialog
+        from .ui.process_dialog import ProcessDialog
+        from .core.printing import placement
+        with TemporaryDirectory(prefix="pdfworks-smoke-") as tmp:
+            target = Path(tmp) / "print.pdf"
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)
+            printer.setOutputFileName(str(target))
+            printer.setResolution(300)
+            printer.setFullPage(False)
+            _, area = layout_rects(printer)
+            rect = placement((72,72),(area.width(),area.height()),"actual")
+            image = QImage(300,300,QImage.Format.Format_RGB32)
+            image.fill(Qt.GlobalColor.black)
+            painter = QPainter()
+            if not painter.begin(printer):
+                return 4
+            try:
+                draw_print_page(painter,printer,rect,image)
+            finally:
+                ok=painter.end()
+            if not ok or not target.is_file():
+                return 5
+            with fitz.open(target) as printed:
+                if len(printed)!=1:
+                    return 6
         probe = QLabel("PDF Works smoke")
         probe.show()
         QTimer.singleShot(100, app.quit)
