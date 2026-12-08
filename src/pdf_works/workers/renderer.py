@@ -108,6 +108,16 @@ def run_worker(requests: Any, results: Any) -> None:
                         response.update(status="ok",plans=inspect_print(*args))
                 else:
                     response.update(status="ok",**render_print(*args,req["dpi"]))
+            elif op in ("process_preview","process_export"):
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.processing import preview,export_processed
+                args=(registry,req["pages"],req["fine_angles"],req["geometries"],req["settings"])
+                if op=="process_preview":
+                    response.update(status="ok",**preview(*args,req["index"]))
+                else:
+                    count=export_processed(*args,req["destination"])
+                    response.update(status="ok",count=count,destination=req["destination"])
             elif op=="output_split":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")

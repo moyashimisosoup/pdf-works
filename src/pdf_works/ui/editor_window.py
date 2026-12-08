@@ -54,6 +54,7 @@ class EditWindow(MainWindow):
         self._alignment_dialog = None
         self._geometry_dialog = None
         self._print_dialog = None
+        self._process_dialog = None
         self.update_target = None
         super().__init__()
         self.setWindowTitle("PDF Works " + CURRENT)
@@ -409,6 +410,8 @@ class EditWindow(MainWindow):
                 and not (self._gallery and self._gallery.isVisible()))
 
     def _on_worker_failed(self, message):
+        if self._process_dialog is not None:
+            self._process_dialog.failed(message)
         if self._print_dialog is not None:
             self._print_dialog.failed(message)
         if self._geometry_dialog is not None:
@@ -420,7 +423,7 @@ class EditWindow(MainWindow):
         super()._on_worker_failed(message)
 
     def _page_output_busy(self):
-        return (self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
+        return (self._process_dialog is not None or self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
 
@@ -497,6 +500,33 @@ class EditWindow(MainWindow):
             dialog.exec()
         finally:
             self._print_dialog = None
+            dialog.deleteLater()
+            self._update_controls()
+
+    def _open_processing(self,kind):
+        if self._session is None or self._page_output_busy() or not self._pdf_path:
+            return
+        from .process_dialog import ProcessDialog
+        dialog=ProcessDialog(self,kind)
+        self._process_dialog=dialog
+        self._update_controls()
+        try:
+            if dialog.exec()!=QDialog.DialogCode.Accepted or dialog.applied is None:
+                return
+            src=Path(self._pdf_path)
+            suggestion=src.with_name(src.stem+("_enhanced.pdf" if kind=="quality" else "_stamped.pdf"))
+            name,_=QFileDialog.getSaveFileName(self,"加工PDFの保存先",str(suggestion),"PDF (*.pdf)")
+            if not name:
+                return
+            target=Path(name)
+            if target.suffix.lower()!=".pdf":
+                target=target.with_suffix(".pdf")
+            if target.exists() or target.is_symlink() or target.resolve()==src.resolve():
+                QMessageBox.warning(self,"保存先を確認","元PDFや既存ファイルには上書きできません。")
+                return
+            self._start_image_io("process_export",destination=str(target),**dialog.applied)
+        finally:
+            self._process_dialog=None
             dialog.deleteLater()
             self._update_controls()
 
@@ -944,6 +974,10 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
+        if op=="process_preview":
+            if self._process_dialog is not None:
+                self._process_dialog.reply(response)
+            return
         if op in ("print_inspect", "print_render"):
             if self._print_dialog is not None:
                 self._print_dialog.reply(response)
@@ -996,7 +1030,7 @@ class EditWindow(MainWindow):
                 )
             self._update_controls()
             return
-        if op in ("extract_selected", "split_selected", "split_groups", "export_images", "images_to_pdf", "output_pdf", "output_split"):
+        if op in ("extract_selected", "split_selected", "split_groups", "export_images", "images_to_pdf", "output_pdf", "output_split", "process_export"):
             if (response.get("id") != self._page_export_request
                     or op != self._page_export_operation):
                 return
@@ -1005,7 +1039,7 @@ class EditWindow(MainWindow):
             self._page_export_operation = None
             if response.get("status") == "ok":
                 done = response.get("count", 0)
-                result = {"output_pdf":"PDFを保存しました", "output_split":"分割PDFを保存しました",
+                result = {"process_export":"加工済みPDFを保存しました", "output_pdf":"PDFを保存しました", "output_split":"分割PDFを保存しました",
                           "extract_selected":"抽出PDFを保存しました",
                           "export_images":"画像を保存しました",
                           "images_to_pdf":"画像からPDFを保存しました"}.get(op,"分割PDFを保存しました")
