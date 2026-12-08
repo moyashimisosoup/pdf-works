@@ -8,6 +8,7 @@ on:
       - 'scripts/build_smart_align_preview.ps1'
       - 'scripts/collect_smart_align_notices.py'
       - 'scripts/smart_align_constraints.txt'
+      - 'third_party/smart_align/**'
       - '.github/workflows/smart-align-exe.yml'
   workflow_dispatch:
 permissions:

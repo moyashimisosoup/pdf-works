@@ -34,6 +34,16 @@ def main():
             rel=target.relative_to(base.OUT).as_posix()
             if rel not in row["notices"]:
                 row["notices"].append(rel)
+        if row["name"].lower()=="flatbuffers" and not row["notices"]:
+            if row["version"]!="25.12.19":
+                raise RuntimeError("review upstream license for changed FlatBuffers version")
+            source=base.ROOT/"third_party/smart_align/flatbuffers-25.12.19"
+            folder=base.OUT/base.safe_name(row["name"])
+            folder.mkdir(exist_ok=True)
+            for name in ("LICENSE","PROVENANCE.md"):
+                target=folder/("upstream-"+name)
+                shutil.copyfile(source/name,target)
+                row["notices"].append(target.relative_to(base.OUT).as_posix())
         row["notices"].sort()
     inventory.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
     missing=[r["name"] for r in data["installed"] if not r["notices"]]
