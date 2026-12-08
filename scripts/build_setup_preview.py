@@ -48,10 +48,33 @@ def main():
     updater.extract(out / updater.ASSET, payload)
     for filename in ("corresponding-source.json", "SOURCE-AND-LICENSES.txt"):
         shutil.copyfile(out / filename, payload / filename)
-    license_text = subprocess.check_output([str(args.compiler), "/LICENSE"])
-    if b"zlib" not in license_text.lower():
-        raise RuntimeError("NSIS license output missing")
-    (payload / "NSIS-LICENSE.txt").write_bytes(license_text)
+    # NSIS console output may be UTF-16; the installed distribution also
+    # carries its complete license. Do not substitute a summary.
+    raw = subprocess.check_output([str(args.compiler), "/LICENSE"])
+    candidates = [("compiler", raw)]
+    for name in ("COPYING", "COPYING.txt", "License.txt", "license.txt"):
+        path = args.compiler.parent / name
+        if path.is_file():
+            candidates.append((name, path.read_bytes()))
+    license_text = None
+    for name, data in candidates:
+        for encoding in ("utf-8-sig", "utf-16", "utf-16-le", "cp1252"):
+            try:
+                value = data.decode(encoding)
+            except UnicodeError:
+                continue
+            lower = value.lower()
+            if ("copyright" in lower and "permission" in lower and
+                    "redistribution" in lower and len(value) > 1000 and "\x00" not in value):
+                license_text = value
+                print("NSIS license source:", name, encoding)
+                break
+        if license_text:
+            break
+    if not license_text:
+        print("NSIS license candidate sizes:", [(name, len(data)) for name, data in candidates])
+        raise RuntimeError("Full NSIS license not found")
+    (payload / "NSIS-LICENSE.txt").write_text(license_text, encoding="utf-8")
     files = sorted(p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file())
     directories = sorted({p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_dir()},
                          key=lambda s: (-s.count("/"), s))
