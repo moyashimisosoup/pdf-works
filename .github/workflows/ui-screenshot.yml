@@ -52,7 +52,7 @@ jobs:
       - name: Test R4 image conversion and scope dialogs
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_image_io.py tests/test_image_io_ui.py -q
+        run: python -m pytest tests/test_image_io.py tests/test_image_io_ui.py tests/test_output.py -q
       - name: Test R3 geometry output and dialog
         env:
           QT_QPA_PLATFORM: offscreen

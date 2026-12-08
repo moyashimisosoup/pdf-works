@@ -117,7 +117,9 @@ class WorkspaceShell(QObject):
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
         process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "undo"))
         out = menu.addMenu("出力")
+        out.addAction(self._action("output", "書き出し・印刷…", lambda *_: w._open_output(), shortcut="Ctrl+Shift+E"))
         out.addAction(self.actions["print"])
+        out.addSeparator()
         out.addAction(self._action("image_export","ページをPNG・JPEGに変換…",lambda *_: w._export_images()))
         for key, label, button, glyph in (
             ("extract", "選択ページを抽出…", w.extract_button, "extract"),
@@ -160,7 +162,7 @@ class WorkspaceShell(QObject):
         output.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         output.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         popup = QMenu(output)
-        for key in ("image_export", "extract", "split", "groups", "png", "gallery", "compress"):
+        for key in ("output", "print", "image_export", "extract", "split", "groups", "png", "gallery", "compress"):
             popup.addAction(self.actions[key])
         output.setMenu(popup)
         bar.addWidget(output)
@@ -363,6 +365,7 @@ class WorkspaceShell(QObject):
         self.actions["image_import"].setEnabled(not w._page_output_busy())
         self.actions["image_export"].setEnabled(ready and bool(w._pdf_path))
         self.actions["print"].setEnabled(ready and bool(w._pdf_path))
+        self.actions["output"].setEnabled(ready and bool(w._pdf_path))
         self.actions["geometry"].setEnabled(ready and bool(w._pdf_path))
         self.actions["replace"].setEnabled(ready)
         self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)

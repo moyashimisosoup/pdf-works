@@ -108,6 +108,13 @@ def run_worker(requests: Any, results: Any) -> None:
                         response.update(status="ok",plans=inspect_print(*args))
                 else:
                     response.update(status="ok",**render_print(*args,req["dpi"]))
+            elif op=="output_split":
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.output import split_edited
+                files=split_edited(registry,req["pages"],req["fine_angles"],req["geometries"],
+                                   req["destination_dir"],req["prefix"])
+                response.update(status="ok",count=len(files),files=[str(p) for p in files])
             elif op=="export_images":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
@@ -195,7 +202,7 @@ def run_worker(requests: Any, results: Any) -> None:
                     if opened is not document:
                         opened.close()
                 response.update(status="ok",page=page_no,image=image)
-            elif op=="export":
+            elif op in ("export","output_pdf"):
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.export import save_edited_pdf

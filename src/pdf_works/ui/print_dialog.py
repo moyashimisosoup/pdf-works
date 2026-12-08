@@ -127,7 +127,7 @@ class SpoolThread(Thread):
 
 
 class PrintDialog(QDialog):
-    def __init__(self, window):
+    def __init__(self, window, initial_rows=None):
         super().__init__(window)
         self.window = window
         self.setWindowTitle("印刷・プレビュー")
@@ -135,7 +135,7 @@ class PrintDialog(QDialog):
         self.snapshot = window._session.snapshot()
         self.fine = window._session.fine_snapshot()
         self.geometries = window._session.geometry_snapshot()
-        self.selected = sorted(window._selected_rows())
+        self.selected = sorted(window._selected_rows() if initial_rows is None else initial_rows)
         self.printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         self.printer.setFullPage(False)
         self.printer.setDocName("PDF Works")
@@ -215,6 +215,8 @@ class PrintDialog(QDialog):
             control.currentIndexChanged.connect(self.invalidate)
         for spin in (self.first, self.last):
             spin.valueChanged.connect(self.invalidate)
+        if initial_rows is not None and self.selected:
+            self.scope.setCurrentIndex(self.scope.findData("selected"))
         self.invalidate()
 
     def printer_ready(self):

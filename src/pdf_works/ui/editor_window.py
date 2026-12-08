@@ -486,11 +486,11 @@ class EditWindow(MainWindow):
                 return f"{name} · {number + 1}"
         return f"元{i+1}"
 
-    def _open_print(self):
+    def _open_print(self, rows=None):
         if self._session is None or self._page_output_busy() or not self._pdf_path:
             return
         from .print_dialog import PrintDialog
-        dialog = PrintDialog(self)
+        dialog = PrintDialog(self, initial_rows=rows)
         self._print_dialog = dialog
         self._update_controls()
         try:
@@ -499,6 +499,49 @@ class EditWindow(MainWindow):
             self._print_dialog = None
             dialog.deleteLater()
             self._update_controls()
+
+    def _open_output(self):
+        if self._session is None or self._page_output_busy() or not self._pdf_path:
+            return
+        from .output_dialog import OutputDialog
+        from ..core.page_partition import safe_output_prefix
+        dialog=OutputDialog(len(self._session.pages),self._selected_rows(),self)
+        if dialog.exec()!=QDialog.DialogCode.Accepted:
+            return
+        options=dialog.configuration()
+        rows=options.pop("rows")
+        fmt=options.pop("fmt")
+        if fmt=="print":
+            self._open_print(rows)
+            return
+        snapshot=self._session.snapshot()
+        fine=self._session.fine_snapshot()
+        geometries=self._session.geometry_snapshot()
+        common=dict(pages=[snapshot[i] for i in rows],fine_angles=[fine[i] for i in rows],
+                    geometries=[geometries[i] for i in rows])
+        source=Path(self._pdf_path)
+        if fmt=="pdf":
+            proposal=source.with_name(source.stem+"_output.pdf")
+            name,_=QFileDialog.getSaveFileName(self,"PDFの保存先",str(proposal),"PDF (*.pdf)")
+            if not name:
+                return
+            target=Path(name)
+            if target.suffix.lower()!=".pdf":
+                target=target.with_suffix(".pdf")
+            if target.exists() or target.is_symlink() or target.resolve()==source.resolve():
+                QMessageBox.warning(self,"保存先を確認","元PDFや既存ファイルには上書きできません。")
+                return
+            self._start_image_io("output_pdf",destination=str(target),**common)
+            return
+        folder=QFileDialog.getExistingDirectory(self,"書き出し先フォルダ")
+        if not folder:
+            return
+        prefix=safe_output_prefix(source.stem)
+        if fmt=="split":
+            self._start_image_io("output_split",destination_dir=folder,prefix=prefix,**common)
+        else:
+            self._start_image_io("export_images",directory=folder,prefix=prefix,fmt=fmt,
+                rows=[i+1 for i in rows],**common,**options)
 
     def _export_images(self):
         if self._session is None or self._page_output_busy() or not self._pdf_path:
@@ -547,7 +590,7 @@ class EditWindow(MainWindow):
         self._page_export_request=rid
         self._page_export_operation=op
         self._update_controls()
-        self.statusBar().showMessage("画像変換中…")
+        self.statusBar().showMessage("書き出し中…")
 
     def _extract_selected(self):
         if self._session is None or not self._pdf_path or self._page_output_busy() or any(self._session.fine_snapshot()):
@@ -953,7 +996,7 @@ class EditWindow(MainWindow):
                 )
             self._update_controls()
             return
-        if op in ("extract_selected", "split_selected", "split_groups", "export_images", "images_to_pdf"):
+        if op in ("extract_selected", "split_selected", "split_groups", "export_images", "images_to_pdf", "output_pdf", "output_split"):
             if (response.get("id") != self._page_export_request
                     or op != self._page_export_operation):
                 return
@@ -962,7 +1005,8 @@ class EditWindow(MainWindow):
             self._page_export_operation = None
             if response.get("status") == "ok":
                 done = response.get("count", 0)
-                result = {"extract_selected":"抽出PDFを保存しました",
+                result = {"output_pdf":"PDFを保存しました", "output_split":"分割PDFを保存しました",
+                          "extract_selected":"抽出PDFを保存しました",
                           "export_images":"画像を保存しました",
                           "images_to_pdf":"画像からPDFを保存しました"}.get(op,"分割PDFを保存しました")
                 self.statusBar().showMessage(f"{result}（{done}件）。")

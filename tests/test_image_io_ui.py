@@ -34,3 +34,19 @@ def test_import_order():
     d.remove()
     assert d.configuration()["paths"]==["one.png"]
     d.close()
+
+
+def test_common_output_formats_and_scope():
+    from pdf_works.ui.output_dialog import OutputDialog
+    app=QApplication.instance() or QApplication([])
+    d=OutputDialog(12,[2,5])
+    assert d.configuration()["fmt"]=="pdf"
+    assert not d.dpi.isEnabled()
+    d.scope.setCurrentIndex(d.scope.findData("selected"))
+    assert d.rows()==[2,5]
+    for fmt in ("split","print","png","jpg"):
+        d.format.setCurrentIndex(d.format.findData(fmt))
+        assert d.configuration()["fmt"]==fmt
+        assert d.dpi.isEnabled()==(fmt in ("png","jpg"))
+        assert d.quality.isEnabled()==(fmt=="jpg")
+    d.close()
