@@ -53,6 +53,7 @@ class EditWindow(MainWindow):
         self._saved_geometry = None
         self._alignment_dialog = None
         self._geometry_dialog = None
+        self._print_dialog = None
         self.update_target = None
         super().__init__()
         self.setWindowTitle("PDF Works " + CURRENT)
@@ -408,6 +409,8 @@ class EditWindow(MainWindow):
                 and not (self._gallery and self._gallery.isVisible()))
 
     def _on_worker_failed(self, message):
+        if self._print_dialog is not None:
+            self._print_dialog.failed(message)
         if self._geometry_dialog is not None:
             self._geometry_dialog.failed(message)
         self._add_request = None
@@ -417,7 +420,7 @@ class EditWindow(MainWindow):
         super()._on_worker_failed(message)
 
     def _page_output_busy(self):
-        return (self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
+        return (self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
 
@@ -482,6 +485,20 @@ class EditWindow(MainWindow):
             if source:
                 return f"{name} · {number + 1}"
         return f"元{i+1}"
+
+    def _open_print(self):
+        if self._session is None or self._page_output_busy() or not self._pdf_path:
+            return
+        from .print_dialog import PrintDialog
+        dialog = PrintDialog(self)
+        self._print_dialog = dialog
+        self._update_controls()
+        try:
+            dialog.exec()
+        finally:
+            self._print_dialog = None
+            dialog.deleteLater()
+            self._update_controls()
 
     def _export_images(self):
         if self._session is None or self._page_output_busy() or not self._pdf_path:
@@ -884,6 +901,10 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
+        if op in ("print_inspect", "print_render"):
+            if self._print_dialog is not None:
+                self._print_dialog.reply(response)
+            return
         if op in ("geometry_preview", "geometry_source", "geometry_export", "geometry_validate"):
             if self._geometry_dialog is not None:
                 self._geometry_dialog.reply(response)
