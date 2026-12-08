@@ -1,5 +1,8 @@
 """Print edited pages through a confirmed native printer job."""
 from math import isclose
+from queue import Empty, Queue
+from threading import Event, Thread
+from time import monotonic
 from PySide6.QtCore import Qt, QRectF, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap, QPageLayout, QColor
 from PySide6.QtPrintSupport import QPrinter, QPrintDialog, QAbstractPrintDialog
@@ -50,6 +53,64 @@ def draw_print_page(painter, printer, rect, image):
     painter.drawImage(QRectF(*(v*scale for v in rect)), image)
 
 
+class SpoolThread(Thread):
+    """Exclusive printer ownership from start to terminal event; never touches widgets."""
+    def __init__(self, printer, count):
+        super().__init__(name="pdfworks-print-spool", daemon=False)
+        self.printer = printer
+        self.count = count
+        self.commands = Queue(maxsize=1)
+        self.events = Queue()
+        self.cancelled = Event()
+
+    def submit(self, rect, image):
+        self.commands.put_nowait((rect, image))
+
+    def run(self):
+        painter = None
+        sent = 0
+        outcome = "cancelled"
+        detail = ""
+        try:
+            while sent < self.count and not self.cancelled.is_set():
+                try:
+                    rect, image = self.commands.get(timeout=.1)
+                except Empty:
+                    continue
+                if self.cancelled.is_set():
+                    break
+                if painter is None:
+                    painter = QPainter()
+                    if not painter.begin(self.printer):
+                        raise RuntimeError("プリンターを開始できません")
+                elif not self.printer.newPage():
+                    raise RuntimeError("次の印刷ページを開始できません")
+                if self.cancelled.is_set():
+                    break
+                draw_print_page(painter, self.printer, rect, image)
+                sent += 1
+                del image
+                if sent < self.count:
+                    self.events.put(("page", sent, ""))
+            if sent == self.count and not self.cancelled.is_set():
+                ok = painter.end()
+                if not ok or self.printer.printerState() in (QPrinter.PrinterState.Error, QPrinter.PrinterState.Aborted):
+                    raise RuntimeError("印刷ジョブの終了に失敗しました")
+                outcome = "done"
+        except Exception as exc:
+            outcome, detail = "error", str(exc)
+        finally:
+            try:
+                if painter is not None and painter.isActive():
+                    try:
+                        self.printer.abort()
+                    finally:
+                        painter.end()
+            except Exception as exc:
+                outcome, detail = "error", str(exc)
+            self.events.put((outcome, sent, detail))
+
+
 class PrintDialog(QDialog):
     def __init__(self, window):
         super().__init__(window)
@@ -63,7 +124,12 @@ class PrintDialog(QDialog):
         self.printer = QPrinter(QPrinter.PrinterMode.HighResolution)
         self.printer.setFullPage(False)
         self.printer.setDocName("PDF Works")
-        self.pending = self.phase = self.plans = self.painter = None
+        self.pending = self.phase = self.plans = self.job = None
+        self.cancel_reason = ""
+        self.spool_since = None
+        self.spool_timer = QTimer(self)
+        self.spool_timer.setInterval(50)
+        self.spool_timer.timeout.connect(self.poll_spool)
         self.preview_ok = False
         self.rows_in_job = []
         self.index = self.printed = 0
@@ -149,7 +215,7 @@ class PrintDialog(QDialog):
 
     def sync(self):
         busy = self.phase is not None
-        ready = self.printer_ready()
+        ready = not busy and self.printer_ready()
         count = len(self.rows())
         self.settings.setEnabled(not busy)
         ranged = self.scope.currentData() == "range"
@@ -159,7 +225,8 @@ class PrintDialog(QDialog):
         self.print_button.setEnabled(not busy and ready and self.preview_ok and bool(self.plans))
         self.prev.setEnabled(not busy and bool(self.plans) and self.index > 0)
         self.next.setEnabled(not busy and bool(self.plans) and self.index+1 < len(self.rows_in_job))
-        self.cancel_button.setText("中止" if self.phase == "print" else "閉じる")
+        self.cancel_button.setText("中止" if self.phase == "print" else "中止待ち" if self.phase == "stopping" else "閉じる")
+        self.cancel_button.setEnabled(self.phase != "stopping")
         self.page_label.setText(f"{min(self.index+1,len(self.rows_in_job))}/{len(self.rows_in_job)}" if self.plans else "—")
 
     def invalidate(self, *_):
@@ -294,56 +361,93 @@ class PrintDialog(QDialog):
         self.phase = "print"
         self.preview_ok = False
         self.status.setText("印刷用画像を準備中…")
+        self.cancel_reason = ""
+        self.job = SpoolThread(self.printer, len(self.rows_in_job))
+        self.job.start()
+        self.spool_timer.start()
         self.render(PRINT_DPI)
 
     def spool(self, rect, image):
-        if self.painter is None:
-            self.painter = QPainter()
-            if not self.painter.begin(self.printer):
-                raise RuntimeError("プリンターを開始できません")
-        elif not self.printer.newPage():
-            raise RuntimeError("次の印刷ページを開始できません")
-        draw_print_page(self.painter, self.printer, rect, image)
-        self.printed += 1
-        self.status.setText(f"スプール処理 {self.printed}/{len(self.rows_in_job)}ページ")
-        self.index += 1
-        if self.index < len(self.rows_in_job):
-            self.render(PRINT_DPI)
+        self.spool_since = monotonic()
+        self.status.setText(f"プリンターに送信中 {self.index+1}/{len(self.rows_in_job)}ページ…")
+        self.job.submit(rect, image)
+        self.sync()
+
+    def poll_spool(self):
+        if self.job is None:
             return
-        ok = self.painter.end()
-        self.painter = None
-        if not ok or self.printer.printerState() in (QPrinter.PrinterState.Error, QPrinter.PrinterState.Aborted):
-            raise RuntimeError("印刷ジョブの終了に失敗しました")
-        self.phase = None
-        self.window.statusBar().showMessage("印刷ジョブを送信しました（実際の排紙はプリンターで確認）")
-        self.accept()
+        while True:
+            try:
+                state, sent, detail = self.job.events.get_nowait()
+            except Empty:
+                if self.spool_since is not None and monotonic()-self.spool_since > 15:
+                    self.status.setText("プリンタードライバーの応答待ちです。印刷キューを確認してください。中止は応答後に処理されます。")
+                return
+            self.printed = sent
+            self.spool_since = None
+            if state == "page":
+                if self.phase == "print":
+                    self.index += 1
+                    self.status.setText("次の印刷用画像を準備中…")
+                    self.render(PRINT_DPI)
+                continue
+            self.spool_timer.stop()
+            self.job = None
+            self.timer.stop()
+            self.pending = None
+            self.phase = None
+            self.plans = None
+            self.preview_ok = False
+            if state == "done":
+                self.window.statusBar().showMessage("印刷ジョブを送信しました（実際の排紙はプリンターで確認）")
+                self.accept()
+            else:
+                self.preview.clear()
+                self.preview.setText("処理を中止しました")
+                message = detail or self.cancel_reason or "印刷を中止しました"
+                self.status.setText(message+"。送信済みページが残る場合があります。印刷キューを確認してください。")
+                self.sync()
+            return
+
+    def request_cancel(self, message):
+        self.timer.stop()
+        self.pending = None
+        self.phase = "stopping"
+        self.cancel_reason = str(message)
+        self.job.cancelled.set()
+        self.spool_since = monotonic()
+        self.status.setText("中止を要求しました。ドライバーの応答を待っています。")
+        self.sync()
 
     def stop_job(self):
         self.timer.stop()
         self.pending = None
-        started = self.printed > 0 or (self.painter is not None and self.painter.isActive())
-        if self.painter is not None:
-            if self.painter.isActive():
-                try:
-                    self.printer.abort()
-                finally:
-                    self.painter.end()
-            self.painter = None
         self.phase = None
         self.printed = 0
         self.plans = None
         self.preview_ok = False
-        return started
 
     def failed(self, message):
-        started = self.stop_job()
+        if self.job is not None:
+            self.request_cancel(message)
+            return
+        self.stop_job()
         self.preview.clear()
         self.preview.setText("処理を中止しました")
-        self.status.setText(str(message) + ("。送信済みページが残る場合があります。印刷キューを確認してください。" if started else ""))
+        self.status.setText(str(message))
         self.sync()
 
     def reject(self):
-        started = self.stop_job()
-        if started:
-            self.window.statusBar().showMessage("印刷中止：送信済みページが残る場合があります。印刷キューを確認してください。")
+        if self.job is not None:
+            if self.phase != "stopping":
+                self.request_cancel("印刷を中止しました")
+            return
+        self.stop_job()
         super().reject()
+
+    def closeEvent(self, event):
+        if self.job is not None:
+            self.reject()
+            event.ignore()
+            return
+        super().closeEvent(event)

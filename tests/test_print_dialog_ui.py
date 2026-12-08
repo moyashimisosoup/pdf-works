@@ -102,3 +102,41 @@ def test_preview_gate_and_cancel_without_spool(app,tmp_path,monkeypatch):
     assert len(window._bridge.calls)==3
     assert not target.exists()
     window.close()
+
+
+def test_spool_thread_virtual_pdf(app,tmp_path):
+    import fitz
+    from pdf_works.ui.print_dialog import SpoolThread
+    path=tmp_path/"threaded.pdf"
+    printer=virtual_printer(QPrinter(QPrinter.PrinterMode.HighResolution),path)
+    _,area=layout_rects(printer)
+    rect=placement((72,72),(area.width(),area.height()),"actual")
+    image=QImage(300,300,QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.black)
+    job=SpoolThread(printer,2)
+    job.start()
+    try:
+        job.submit(rect,image)
+        assert job.events.get(timeout=15)==("page",1,"")
+        job.submit(rect,image)
+        assert job.events.get(timeout=15)==("done",2,"")
+    finally:
+        job.cancelled.set()
+        job.join(15)
+    assert not job.is_alive()
+    with fitz.open(path) as doc:
+        assert len(doc)==2
+
+
+def test_spool_cancel_before_first_page(app,tmp_path):
+    from pdf_works.ui.print_dialog import SpoolThread
+    target=tmp_path/"cancelled.pdf"
+    printer=virtual_printer(QPrinter(QPrinter.PrinterMode.HighResolution),target)
+    job=SpoolThread(printer,1)
+    job.cancelled.set()
+    job.start()
+    try:
+        assert job.events.get(timeout=5)==("cancelled",0,"")
+    finally:
+        job.join(5)
+    assert not target.exists()
