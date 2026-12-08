@@ -60,3 +60,6 @@ scripts/build_smart_align_preview.ps1 は既存公開版と別の output/smart-a
 
 ## 試験EXEの実モデルE2Eと告知補完
 86a4d8a3e1ce5ed74b7506e5ec53ca6760de7723 の独立EXE CI 47990082816 は、公開MNISTの最初の数字を埋めた180°人工PDFで、凍結spawn認識（7）、プレビュー、保存、原本ハッシュ、保存画像一致を確認して成功。ONNX Runtime ThirdPartyNotices.txt の収集も確認。FlatBuffers 25.12.19 はwheelのLICENSE欠落が上流Issue #9170で報告されているため、対応するv25.12.19の原本LICENSE（commit 7e163021e59cca4f8e1e35a7c828b5c6b7915953）と出所を第三者告知に補う。これは全依存の配布承認ではない。モデル同梱なし・公開なし・実答案未検証の条件を維持する。
+
+## 最新main同期・最短評価起動
+main 9e2196f9fe980f6c52b9a2eb14ec4b3594053a14 (v5.0.10b1) と Smart Align 2542921 をマージし、重複変更は pyproject.toml のみ。mainの版番号と既存機能、Smart Alignの任意依存を保った。main自体は変更しない。start-smart-align.cmd を追加し、別フォルダのソースZIPから初回明示同意で独立Python 3.12 x64環境を準備、以後ネットなしで起動。依存不備は停止し自動ネット再接続しない。モデルは同梱・自動取得しない。確認済み枚数の表示と次ページ番号欄のフォーカスを追加。正式バイナリ配布・本体統合は引き続き受入とライセンス確認の後。

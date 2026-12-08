@@ -1,7 +1,12 @@
 # Smart Align 独立評価版（自分のPCで試す）
 現在のPDF Works公開版を更新するものではありません。本体とは別フォルダで動作します。一般配布・モデル同梱は未承認。実答案をリポジトリ、CI、外部APIへ送信しないでください。
 
-## 準備（自宅PCでのみ・ソースからビルド）
+## 最短起動（自宅PCでのみ・ソース評価版）
+1. PR #19のブランチのソースZIPを取得して別フォルダに展開する。ZIPの中から直接実行しない。
+2. Python 3.12 x64が入っているPCで `start-smart-align.cmd` をダブルクリック。初回のみ依存導入の確認にYで答える。2回目以降はインターネット不要。既存のPDF WorksやそのPython環境には触れない。
+3. 認識モデルは下記公式ページから利用条件を確認し、別に取得して画面から指定する。モデルなしでも位置補正・番号手入力の試験ができる。
+
+## EXEが必要な場合（自宅PCで自己ビルド）
 GitHub PR #19 の feature/app005-smart-align を別フォルダに取得し、Python 3.12 x64 が使えるPowerShellでリポジトリ直下から `./scripts/build_smart_align_preview.ps1` を実行。依存のダウンロードは準備時のみ。既存のPDF Worksは変更しない。生成先 `output/smart-align-dist/PDFWorks/PDFWorks.exe`。同じフォルダの _internal を保持する。学校PCへの配布やコピーは配布条件確認後。試験ビルドのソース・依存一覧・告知を同じフォルダに保つ。
 実行時にネット接続は不要。認識モデルは同梱せず、公式ページ https://huggingface.co/onnxmodelzoo/mnist-12/blob/main/mnist-12.onnx から利用者が条件を確認して取得し、モデルボタンで選ぶ。検証済みSHA-256: 5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd。公式カードApache-2.0とREADME末尾MITの表記が一致しないため再配布保留。モデル無しなら番号手入力・位置補正のみ可能。
 

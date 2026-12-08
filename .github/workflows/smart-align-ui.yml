@@ -5,6 +5,7 @@ on:
       - 'src/pdf_works/core/smart_align/**'
       - 'src/pdf_works/ui/smart_align_trial.py'
       - 'tests/test_smart_align_trial_ui.py'
+      - 'start-smart-align.cmd'
       - '.github/workflows/smart-align-ui.yml'
   workflow_dispatch:
 permissions:
@@ -20,5 +21,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -e ".[desktop,dev]"
+      - run: python -m pip install -e ".[desktop,dev,smart-align-onnx]"
+      - name: Verify local launcher without installing or opening files
+        shell: cmd
+        env:
+          SMART_ALIGN_PYTHON: ${{ env.pythonLocation }}\python.exe
+        run: call start-smart-align.cmd --check
       - run: python -m pytest tests/test_smart_align_trial_ui.py -q

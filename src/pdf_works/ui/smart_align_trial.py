@@ -195,7 +195,8 @@ class Trial(QWidget):
         split.addWidget(left)
         mid=QWidget()
         m=QVBoxLayout(mid)
-        m.addWidget(QLabel("答案一覧"))
+        self.review_count=QLabel("答案一覧")
+        m.addWidget(self.review_count)
         self.list=QListWidget()
         m.addWidget(self.list,1)
         self.sort_mode=QComboBox()
@@ -315,6 +316,8 @@ class Trial(QWidget):
         self.manual_button.setEnabled(idle and self.report is not None and self.list.currentRow()>=0)
         self.save_button.setEnabled(idle and self.report is not None and self.anchor_accepted
                                     and len(self.reviews)==len(self.report["pages"]))
+        self.review_count.setText(f"確認 {len(self.reviews)} / {len(self.report['pages'])}"
+                                  if self.report else "答案一覧")
 
     def invalidate(self):
         self.report=None
@@ -456,6 +459,10 @@ class Trial(QWidget):
         else:
             self.status.setText("補正後の紙面と番号を確認してください。")
         self.clipping.setChecked(bool(self.reviews.get(index,{}).get("allow_paper_clipping")))
+        if self.anchor_accepted and self.sort_mode.currentIndex()==0 and data["corrected"] is not None:
+            self.number.setEnabled(True)
+            self.number.setFocus()
+            self.number.selectAll()
 
     def draw_review(self,*_):
         if not self.preview:
