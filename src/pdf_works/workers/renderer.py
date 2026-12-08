@@ -94,6 +94,37 @@ def run_worker(requests: Any, results: Any) -> None:
                 count=images_to_pdf(req["paths"],req["destination"],req["paper"],
                                     req["orientation"],req["margin"],req["dpi"])
                 response.update(status="ok",count=count,destination=req["destination"])
+            elif op in ("print_inspect","print_render"):
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.printing import inspect_print, inspect_print_choices, render_print
+                args=(registry,req["pages"],req["fine_angles"],req["geometries"],
+                      req["area"],req["mode"])
+                if op=="print_inspect":
+                    if req.get("alternate_area") is not None:
+                        plans, indices=inspect_print_choices(*args[:4], [req["area"],req["alternate_area"]],req["mode"])
+                        response.update(status="ok",plans=plans,layout_indices=indices)
+                    else:
+                        response.update(status="ok",plans=inspect_print(*args))
+                else:
+                    response.update(status="ok",**render_print(*args,req["dpi"]))
+            elif op in ("process_preview","process_export"):
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.processing import preview,export_processed
+                args=(registry,req["pages"],req["fine_angles"],req["geometries"],req["settings"])
+                if op=="process_preview":
+                    response.update(status="ok",**preview(*args,req["index"]))
+                else:
+                    count=export_processed(*args,req["destination"],req.get("apply_indices"))
+                    response.update(status="ok",count=count,destination=req["destination"])
+            elif op=="output_split":
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.output import split_edited
+                files=split_edited(registry,req["pages"],req["fine_angles"],req["geometries"],
+                                   req["destination_dir"],req["prefix"])
+                response.update(status="ok",count=len(files),files=[str(p) for p in files])
             elif op=="export_images":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
@@ -181,7 +212,7 @@ def run_worker(requests: Any, results: Any) -> None:
                     if opened is not document:
                         opened.close()
                 response.update(status="ok",page=page_no,image=image)
-            elif op=="export":
+            elif op in ("export","output_pdf"):
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.export import save_edited_pdf
