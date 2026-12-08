@@ -10,6 +10,7 @@ on:
       - "src/pdf_works/core/file_commit.py"
       - "src/pdf_works/core/roi_sheet.py"
       - "src/pdf_works/workers/renderer.py"
+      - "tests/test_print*.py"
       - "tests/test_optimize*.py"
       - "tests/test_alignment*.py"
       - "tests/test_fine_tilt*.py"
@@ -44,6 +45,10 @@ jobs:
         run: python scripts/install_fonts.py
       - name: Create synthetic 40-page PDF
         run: python scripts/generate_test_pdf.py tests/sample_40.pdf --pages 40
+      - name: Test R4B printing without a physical printer
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/test_printing.py tests/test_print_dialog_ui.py -q
       - name: Test R4 image conversion and scope dialogs
         env:
           QT_QPA_PLATFORM: offscreen
