@@ -8,7 +8,7 @@ if (-not (Test-Path $python)) {
     python -m venv $venv
     if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed' }
 }
-& $python -m pip install -e '.[desktop,smart-align-onnx]' 'pyinstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10'
+& $python -m pip install --constraint scripts/smart_align_constraints.txt -e '.[desktop,smart-align-onnx]' 'pyinstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10'
 if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed' }
 # The internal exe name is kept for compatibility with the existing notices collector.
 # It lives in a distinct output tree, never the installed PDF Works folder.
@@ -26,7 +26,7 @@ try {
 } finally {
     Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
 }
-& $python -c "import sys; from pathlib import Path; sys.path.insert(0,'scripts'); import collect_release_notices as n; n.DIST=Path('output/smart-align-dist/PDFWorks').resolve(); n.OUT=n.DIST/'_internal'/'legal'; n.main()"
+& $python scripts/collect_smart_align_notices.py
 if ($LASTEXITCODE -ne 0) { throw 'Notice inventory collection failed' }
 Write-Host "Local trial only: $exe"
 Write-Host 'Do not distribute until exact bundled licenses and corresponding source are reviewed.'

@@ -51,3 +51,6 @@ review.py returns bounded grayscale before/reference/corrected images for one pa
 ## 独立EXEの評価ビルド（公開なし）
 複数桁合成MNIST CI 47987470235 は Linux/Windows 両方で一致: 2px間隔 799正解/5誤り/196保留、6px間隔 824正解/5誤り/171保留（各1000番号）。単一数字の10,000枚も8891正解/42誤り/1067保留。実答案精度とは区別する。
 scripts/build_smart_align_preview.ps1 は既存公開版と別の output/smart-align-dist/PDFWorks に試験版EXEをビルドする。実spawnによるPDF読込、Qt起動、OpenCV/ONNX Runtime importをsmoke検証し、既存告知収集器で正確な依存一覧を記録する。実モデルは含めない。試験EXEは公開もArtifactアップロードもしない。対応ソース・第三者告知・配布ライセンスの確認後にのみ配布する。ユーザーが既存本体を上書きしないよう別ディレクトリを明示する。
+
+## 独立EXE初回成功・ローカル評価への準備
+90a00308a709f1b1fcc730a1f49a9877c5967367 の全6 CI合格。独立ビルド 47987778898 で Qt起動・freeze spawn・PDF読込、NumPy 2.5.5 / OpenCV 4.14.0.94 / ONNX Runtime 1.32.0 を含む実環境の告知一覧を確認した。flatbuffersの告知0件、ONNX Runtimeの告知1件であり配布監査未完。試験ビルドのみの依存固定と第三者告知の追加収集を行い、凍結EXEで公開MNIST 1枚を埋めた人工PDFの認識→補正→preview→exportまで検証するCIを追加。一般配布せず、実モデルの重みは別取得。ローカル手順は SMART_ALIGN_TRIAL_GUIDE.md。実答案評価と本体統合は未完。

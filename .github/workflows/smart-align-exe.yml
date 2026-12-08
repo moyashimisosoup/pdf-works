@@ -6,6 +6,8 @@ on:
       - 'src/pdf_works/ui/smart_align_trial.py'
       - 'scripts/run_smart_align.py'
       - 'scripts/build_smart_align_preview.ps1'
+      - 'scripts/collect_smart_align_notices.py'
+      - 'scripts/smart_align_constraints.txt'
       - '.github/workflows/smart-align-exe.yml'
   workflow_dispatch:
 permissions:
@@ -22,6 +24,25 @@ jobs:
       - name: Build and smoke-test independent trial executable
         shell: pwsh
         run: ./scripts/build_smart_align_preview.ps1
+      - name: Verify frozen end-to-end inference with public data
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP 'smart-align-public'
+          New-Item -ItemType Directory -Force $fixtures | Out-Null
+          $model = Join-Path $fixtures 'model.onnx'
+          $images = Join-Path $fixtures 'images.gz'
+          $labels = Join-Path $fixtures 'labels.gz'
+          Invoke-WebRequest https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx -OutFile $model
+          Invoke-WebRequest https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz -OutFile $images
+          Invoke-WebRequest https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz -OutFile $labels
+          $exe = (Resolve-Path 'output/smart-align-dist/PDFWorks/PDFWorks.exe').Path
+          $argsQuoted = '--smoke-model "' + $model + '" "' + $images + '" "' + $labels + '"'
+          $proc = Start-Process -FilePath $exe -ArgumentList $argsQuoted -PassThru
+          if (-not $proc.WaitForExit(120000)) { $proc.Kill(); throw 'Frozen model smoke timed out' }
+          if ($proc.ExitCode -ne 0) { throw "Frozen model smoke failed: $($proc.ExitCode)" }
+          Write-Host 'Frozen public model inference, preview, export and original integrity verified.'
       - name: Display dependency notice inventory
         shell: pwsh
         run: Get-Content output/smart-align-dist/PDFWorks/_internal/legal/dependency-inventory.json
