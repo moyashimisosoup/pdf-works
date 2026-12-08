@@ -1,0 +1,104 @@
+"""Experimental digit proposals; no model download, training or auto approval."""
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+
+@dataclass(frozen=True)
+class DigitSuggestion:
+    text: str | None
+    scores: tuple[float, ...]
+    reason: str
+
+
+def normalize_digit(ink):
+    """Input is white ink on black; return MNIST float32 NCHW or None."""
+    if (not isinstance(ink, np.ndarray) or ink.ndim != 2
+            or ink.dtype != np.uint8 or not 1 <= ink.size <= 500_000):
+        raise ValueError("invalid digit image")
+    _, binary = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    points = cv2.findNonZero(binary)
+    if points is None or len(points) < 10:
+        return None
+    x,y,w,h = cv2.boundingRect(points)
+    if max(w,h) < 5:
+        return None
+    scale = 20/max(w,h)
+    shape = (max(1,round(w*scale)), max(1,round(h*scale)))
+    crop = cv2.resize(binary[y:y+h,x:x+w], shape, interpolation=cv2.INTER_AREA)
+    canvas = np.zeros((28,28), np.uint8)
+    dx,dy = (28-shape[0])//2, (28-shape[1])//2
+    canvas[dy:dy+shape[1],dx:dx+shape[0]] = crop
+    return canvas.astype(np.float32)[None,None]/255.
+
+
+class MnistOnnx:
+    """Use a locally supplied, SHA-256-pinned, single-file MNIST-12 model."""
+    def __init__(self, model_path, expected_sha256):
+        import onnxruntime as ort
+        path = Path(model_path)
+        if path.stat().st_size > 10_000_000:
+            raise ValueError("model exceeds size limit")
+        data = path.read_bytes()
+        if len(expected_sha256) != 64 or sha256(data).hexdigest() != expected_sha256.lower():
+            raise ValueError("model digest mismatch")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(data, sess_options=options,
+                                            providers=["CPUExecutionProvider"])
+        inputs, outputs = self.session.get_inputs(), self.session.get_outputs()
+        if len(inputs) != 1 or len(outputs) != 1 or inputs[0].shape != [1,1,28,28]:
+            raise ValueError("unsupported model input/output")
+        self.input_name = inputs[0].name
+
+    def __call__(self, tensor):
+        raw = np.asarray(self.session.run(None, {self.input_name:tensor})[0])
+        if raw.shape != (1,10) or not np.isfinite(raw).all():
+            raise ValueError("invalid model output")
+        logits = raw[0].astype(np.float64)
+        p = np.exp(logits-logits.max())
+        return p/p.sum()
+
+
+def propose_number(roi, predictor, *, max_digits=4):
+    """Unboxed dark-on-white ROI. Split by empty vertical gaps, never guess
+    where touching digits separate. All nonempty results require review.
+    """
+    if (not isinstance(roi,np.ndarray) or roi.ndim != 2 or roi.dtype != np.uint8
+            or not 1 <= roi.size <= 500_000 or not 1 <= max_digits <= 8):
+        raise ValueError("invalid number ROI")
+    if float(roi.std()) < 3:
+        return DigitSuggestion(None, (), "blank_or_low_contrast")
+    _, ink = cv2.threshold(roi,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    if np.count_nonzero(ink) / ink.size > 0.55:
+        return DigitSuggestion(None, (), "excess_ink")
+    cols = np.any(ink > 0, axis=0)
+    edges = np.diff(np.pad(cols.astype(np.int8),(1,1)))
+    spans = list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+    if not spans or len(spans)>max_digits:
+        return DigitSuggestion(None, (), "segmentation_uncertain")
+    digits, scores = [], []
+    for x0,x1 in spans:
+        patch = ink[:,x0:x1]
+        points = cv2.findNonZero(patch)
+        if points is None:
+            return DigitSuggestion(None, (), "segmentation_uncertain")
+        _,_,w,h = cv2.boundingRect(points)
+        if w > 1.1*h or np.count_nonzero(patch)<10:
+            return DigitSuggestion(None, (), "segmentation_uncertain")
+        tensor = normalize_digit(patch)
+        if tensor is None:
+            return DigitSuggestion(None, (), "segmentation_uncertain")
+        p = np.asarray(predictor(tensor),dtype=float)
+        if p.shape != (10,) or not np.isfinite(p).all() or (p<0).any() or not np.isclose(p.sum(),1):
+            raise ValueError("predictor must return ten probabilities")
+        order = np.argsort(p)
+        digits.append(str(order[-1]))
+        scores.append(float(p[order[-1]]))
+        if p[order[-1]]<0.85 or p[order[-1]]-p[order[-2]]<0.20:
+            return DigitSuggestion(None,tuple(scores),"low_model_score")
+    return DigitSuggestion("".join(digits),tuple(scores),"manual_review_required")
