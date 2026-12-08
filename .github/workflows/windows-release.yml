@@ -39,6 +39,23 @@ jobs:
           .\.venv-build\Scripts\python.exe scripts/package_windows_preview.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content output/exe-package/corresponding-source.json
+      - name: Compute exact local release package audit inputs
+        id: af_package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-Item -LiteralPath 'output/exe-package/pdf-works-windows-x64-preview.zip'
+          $digest = (Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha=$digest" >> $env:GITHUB_OUTPUT
+          "size=$($zip.Length)" >> $env:GITHUB_OUTPUT
+      - name: AF-Windows shared read-only release package audit
+        uses: moyashimisosoup/app-factory/.github/actions/windows-legacy-audit@a29c0b968759c5e8faa9371e560d384cc0357ef0
+        with:
+          app: pdf-works
+          archive: output/exe-package/pdf-works-windows-x64-preview.zip
+          checksum: output/exe-package/SHA256SUMS.txt
+          expected-sha256: ${{ steps.af_package.outputs.sha }}
+          expected-size: ${{ steps.af_package.outputs.size }}
       - name: Test runtime and updater using actual distribution dependencies
         shell: pwsh
         env:
