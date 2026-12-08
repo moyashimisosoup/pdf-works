@@ -1,10 +1,9 @@
 """Standalone experimental Qt answer-sheet review tool (not main editor)."""
-from copy import deepcopy
 import multiprocessing as mp
 from pathlib import Path
 import threading
 
-from PySide6.QtCore import Qt, QPointF, QRectF, QThread, Signal
+from PySide6.QtCore import Qt, QRectF, QThread, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
@@ -246,6 +245,8 @@ class Trial(QWidget):
         self.manual_button.clicked.connect(self.manual)
         self.confirm_button.clicked.connect(self.confirm)
         self.number.returnPressed.connect(self.confirm)
+        self.number.textEdited.connect(self.invalidate_current_review)
+        self.clipping.clicked.connect(self.invalidate_current_review)
         self.save_button.clicked.connect(self.save)
         self.sort_mode.currentIndexChanged.connect(self.clear_reviews)
         self.maximum.valueChanged.connect(self.clear_reviews)
@@ -418,6 +419,11 @@ class Trial(QWidget):
             self.refresh_rows()
         self.update_controls()
 
+    def invalidate_current_review(self,*_):
+        self.reviews.pop(self.list.currentRow(),None)
+        self.refresh_rows()
+        self.update_controls()
+
     def clear_reviews(self,*_):
         self.reviews.clear()
         self.refresh_rows()
@@ -455,9 +461,9 @@ class Trial(QWidget):
         if not self.preview:
             return
         mode=self.view_mode.currentIndex()
-        self.review_canvas.set_image(self.preview["before"] if mode==1 else self.preview["corrected"],
+        self.review_canvas.set_image(self.preview["before"] if mode==1 or self.preview["corrected"] is None else self.preview["corrected"],
              self.preview["reference"] if mode==2 else None)
-        self.review_canvas.roi=self.roi if mode!=1 else None
+        self.review_canvas.roi=self.roi if mode!=1 and self.preview["corrected"] is not None else None
         self.review_canvas.update()
 
     def manual(self):
