@@ -94,6 +94,16 @@ def run_worker(requests: Any, results: Any) -> None:
                 count=images_to_pdf(req["paths"],req["destination"],req["paper"],
                                     req["orientation"],req["margin"],req["dpi"])
                 response.update(status="ok",count=count,destination=req["destination"])
+            elif op in ("print_inspect","print_render"):
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.printing import inspect_print, render_print
+                args=(registry,req["pages"],req["fine_angles"],req["geometries"],
+                      req["area"],req["mode"])
+                if op=="print_inspect":
+                    response.update(status="ok",plans=inspect_print(*args))
+                else:
+                    response.update(status="ok",**render_print(*args,req["dpi"]))
             elif op=="export_images":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
