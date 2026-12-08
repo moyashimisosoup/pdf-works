@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from pdf_works.core.smart_align.task import child
 from pdf_works.core.smart_align.manual import centered_matrix, parameters
 from pdf_works.core.smart_align.ordering import AnswerGroup, plan_order
+from pdf_works.core.smart_align.templates import load_template, save_template
 
 
 class Job(QThread):
@@ -192,6 +193,12 @@ class Trial(QWidget):
         self.accept_anchors=QCheckBox("固定印刷部分の基準点を確認した")
         l.addWidget(self.clear_anchors)
         l.addWidget(self.accept_anchors)
+        templates=QHBoxLayout()
+        self.load_template_button=QPushButton("設定読込")
+        self.save_template_button=QPushButton("設定保存")
+        templates.addWidget(self.load_template_button)
+        templates.addWidget(self.save_template_button)
+        l.addLayout(templates)
         split.addWidget(left)
         mid=QWidget()
         m=QVBoxLayout(mid)
@@ -245,6 +252,8 @@ class Trial(QWidget):
         self.cancel_button.clicked.connect(self.cancel)
         self.reference_canvas.selected.connect(self.select_rect)
         self.clear_anchors.clicked.connect(self.reset_anchors)
+        self.load_template_button.clicked.connect(self.load_settings)
+        self.save_template_button.clicked.connect(self.save_settings)
         self.accept_anchors.toggled.connect(self.anchor_changed)
         self.list.currentRowChanged.connect(self.load_page)
         self.view_mode.currentIndexChanged.connect(self.draw_review)
@@ -313,6 +322,9 @@ class Trial(QWidget):
                                       and (self.roi is not None or self.sort_mode.currentIndex()==1))
         self.cancel_button.setEnabled(not idle and self.job.action!="export")
         self.accept_anchors.setEnabled(idle and self.report is not None)
+        self.load_template_button.setEnabled(idle and bool(self.reference_sha))
+        self.save_template_button.setEnabled(idle and bool(self.reference_sha) and
+                                             (self.anchor_accepted or len(self.anchors) in (0,*range(4,13))))
         viewed=idle and self.preview is not None and self.preview_index==self.list.currentRow()
         ready=viewed and self.preview["corrected"] is not None and self.anchor_accepted
         self.number.setEnabled(ready and self.sort_mode.currentIndex()==0)
@@ -383,6 +395,35 @@ class Trial(QWidget):
     def reset_anchors(self):
         self.anchors=[]
         self.invalidate()
+
+    def load_settings(self):
+        path,_=QFileDialog.getOpenFileName(self,"同じ見本の設定を読み込む","","JSON (*.json)")
+        if not path:
+            return
+        try:
+            data=load_template(path,self.reference_sha)
+        except (OSError,ValueError,TypeError) as exc:
+            self.status.setText(f"設定を読込できません：{exc}")
+            return
+        self.roi=data["roi"]
+        self.anchors=list(data["anchors"])
+        self.reference_canvas.roi=self.roi
+        self.invalidate()
+        self.info.setText("設定を読み込みました。基準点と番号欄を確認して解析してください。")
+
+    def save_settings(self):
+        anchors=list(self.anchors)
+        if self.anchor_accepted and self.report:
+            anchors=list(self.reference_canvas.anchors)
+        path,_=QFileDialog.getSaveFileName(self,"見本・番号欄の設定を新規保存","","JSON (*.json)")
+        if not path:
+            return
+        try:
+            save_template(path,self.reference_sha,self.roi,anchors)
+        except (OSError,ValueError,TypeError) as exc:
+            self.status.setText(f"設定を保存できません：{exc}")
+            return
+        self.status.setText("設定を保存しました。答案・番号・画像は含みません。")
 
     def start_analysis(self):
         if not self.analyze_button.isEnabled():
