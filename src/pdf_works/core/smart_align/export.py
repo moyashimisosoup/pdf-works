@@ -49,6 +49,22 @@ def placement(matrix, source_size, reference_size):
     return fitz.Rect(x0,y0,x1,y1),-math.degrees(math.atan2(c,a)),overflow
 
 
+def place_page(out, source, index, matrix, size, *, allow_clipping=False):
+    """The exact vector placement shared by preview and export."""
+    page=source[index]
+    before=(page.rect.width,page.rect.height)
+    target,angle,overflow=placement(matrix,before,size)
+    if overflow and not allow_clipping:
+        raise ValueError("paper clipping requires explicit review")
+    page.remove_rotation()
+    if not np.allclose(before,(page.rect.width,page.rect.height),atol=.01):
+        raise ValueError("unexpected display size after rotation normalization")
+    output=out.new_page(width=size[0],height=size[1])
+    if page.get_contents():
+        output.show_pdf_page(target,source,index,rotate=angle,keep_proportion=True)
+    return output,overflow
+
+
 def export_reviewed(scan_paths, report, reviews, destination):
     """Create a new reference-sized PDF from ALL source pages.
 
@@ -98,18 +114,8 @@ def export_reviewed(scan_paths, report, reviews, destination):
                     raise ValueError("unreviewed or unresolved page")
                 source=docs[key[0]-1]
                 page=source[key[1]-1]
-                # Normalize displayed rotation on the in-memory copy only.
-                before=(page.rect.width,page.rect.height)
-                page.remove_rotation()
-                if not np.allclose(before,(page.rect.width,page.rect.height),atol=.01):
-                    raise ValueError("unexpected display size after rotation normalization")
-                target,angle,overflow=placement(p["display_points_matrix"],before,size)
-                if overflow and r.get("allow_paper_clipping") is not True:
-                    raise ValueError("paper clipping requires explicit review")
-                output=out.new_page(width=size[0],height=size[1])
-                if page.get_contents():
-                    output.show_pdf_page(target,source,key[1]-1,
-                                         rotate=angle,keep_proportion=True)
+                place_page(out,source,key[1]-1,p["display_points_matrix"],size,
+                           allow_clipping=r.get("allow_paper_clipping") is True)
             with tempfile.NamedTemporaryFile(prefix=".smart-align-",suffix=".pdf",
                                              dir=dest.parent,delete=False) as stream:
                 temp=Path(stream.name)

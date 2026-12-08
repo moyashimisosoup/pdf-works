@@ -63,6 +63,7 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                 digest.update(chunk)
         return digest.hexdigest()
     hashes=[fingerprint(p) for p in paths]
+    ref_hash=fingerprint(reference_path)
     total=0
     for path in paths:
         with _open(path) as doc:
@@ -99,9 +100,10 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                         x,y,xx,yy=roi
                         item["number"]=asdict(propose_number(aligned[y:yy,x:xx],predictor))
                 results.append(item)
-    if len(results)!=total or any(fingerprint(p)!=h for p,h in zip(paths,hashes)):
+    if (len(results)!=total or fingerprint(reference_path)!=ref_hash
+            or any(fingerprint(p)!=h for p,h in zip(paths,hashes))):
         raise ValueError("source page count changed during analysis")
-    return {"schema":2,"source_sha256":hashes,"reference_size_points":size,"analysis_dpi":dpi,"reference_page":reference_page,
+    return {"schema":2,"source_sha256":hashes,"reference_size_points":size,"reference_sha256":ref_hash,"analysis_dpi":dpi,"reference_page":reference_page,
             "pages":results,"export_supported":True,
             "anchors_pixels":anchors,"automatic_anchors":automatic}
 
