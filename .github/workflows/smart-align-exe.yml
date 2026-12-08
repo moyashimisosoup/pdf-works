@@ -1,0 +1,28 @@
+name: Smart Align independent EXE build (no distribution)
+on:
+  pull_request:
+    paths:
+      - 'src/pdf_works/core/smart_align/**'
+      - 'src/pdf_works/ui/smart_align_trial.py'
+      - 'scripts/run_smart_align.py'
+      - 'scripts/build_smart_align_preview.ps1'
+      - '.github/workflows/smart-align-exe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and smoke-test independent trial executable
+        shell: pwsh
+        run: ./scripts/build_smart_align_preview.ps1
+      - name: Display dependency notice inventory
+        shell: pwsh
+        run: Get-Content output/smart-align-dist/PDFWorks/_internal/legal/dependency-inventory.json
+      # No upload-artifact or release. Model rights and binary notices remain a release gate.

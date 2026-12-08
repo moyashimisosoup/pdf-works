@@ -47,3 +47,7 @@ review.py returns bounded grayscale before/reference/corrected images for one pa
 
 ## S4 初期Windows検証と複数桁評価
 8b7b7719e721ac9ccc3f6e81051f6d1519622a34 の独立Qt CI 47987166051 は2件合格（実spawn、番号ROIドラッグ、基準確認、2ページの番号手入力・順序変更・保存、原本不変）。実利用者PCでは未確認。公開MNISTベンチマークをLinux/Windowsの両方へ拡張し、公開筆跡を合成した1〜40番を各25件、2px/6px間隔で正解・誤認識・保留を記録する。合成データであり実答案の評価ではない。番号欄の拡大表示を追加。本体に統合する前に表裏・別書式、配布ライセンスと実機受入を確認する。
+
+## 独立EXEの評価ビルド（公開なし）
+複数桁合成MNIST CI 47987470235 は Linux/Windows 両方で一致: 2px間隔 799正解/5誤り/196保留、6px間隔 824正解/5誤り/171保留（各1000番号）。単一数字の10,000枚も8891正解/42誤り/1067保留。実答案精度とは区別する。
+scripts/build_smart_align_preview.ps1 は既存公開版と別の output/smart-align-dist/PDFWorks に試験版EXEをビルドする。実spawnによるPDF読込、Qt起動、OpenCV/ONNX Runtime importをsmoke検証し、既存告知収集器で正確な依存一覧を記録する。実モデルは含めない。試験EXEは公開もArtifactアップロードもしない。対応ソース・第三者告知・配布ライセンスの確認後にのみ配布する。ユーザーが既存本体を上書きしないよう別ディレクトリを明示する。
