@@ -45,20 +45,34 @@ def _rotate(image, angle):
         [[0, 1, 0], [-1, 0, w-1], [0, 0, 1]], dtype=float)
 
 
-def _match(image, patch, rect, radius):
+def _match(image, patch, rect, radius, *, refine=False):
     x0, y0, x1, y1 = rect
     h, w = image.shape
     sx, sy = max(0, x0-radius), max(0, y0-radius)
     search = image[sy:min(h, y1+radius), sx:min(w, x1+radius)]
     best = None
-    for scale in (0.94, 1.0, 1.06):
-        p = cv2.resize(patch, None, fx=scale, fy=scale)
-        if p.shape[0] > search.shape[0] or p.shape[1] > search.shape[1]:
+    for scale in ((1.0,) if refine else (1.0, 0.97, 1.03, 0.94, 1.06)):
+        base = cv2.resize(patch, None, fx=scale, fy=scale)
+        ph,pw = base.shape
+        if ph > search.shape[0] or pw > search.shape[1]:
             continue
-        response = cv2.matchTemplate(search, p, cv2.TM_CCOEFF_NORMED)
-        _, score, _, (x, y) = cv2.minMaxLoc(response)
-        if math.isfinite(score) and (best is None or score > best[0]):
-            best = (score, (sx+x+(p.shape[1]-1)/2, sy+y+(p.shape[0]-1)/2))
+        for angle in ((0,) if refine else (0, -3, 3, -6, 6)):
+            p = base if not angle else cv2.warpAffine(
+                base, cv2.getRotationMatrix2D(((pw-1)/2,(ph-1)/2),angle,1),
+                (pw,ph),borderValue=255)
+            response = cv2.matchTemplate(search,p,cv2.TM_CCOEFF_NORMED)
+            _,score,_,(x,y) = cv2.minMaxLoc(response)
+            if not math.isfinite(score) or (best is not None and score <= best[0]):
+                continue
+            # Quadratic peak interpolation; bounded to the adjacent pixels.
+            def offset(left,center,right):
+                d=left-2*center+right
+                return float(np.clip(.5*(left-right)/d,-.5,.5)) if d < -1e-6 else 0.
+            dx=offset(response[y,x-1],response[y,x],response[y,x+1]) if 0<x<response.shape[1]-1 else 0.
+            dy=offset(response[y-1,x],response[y,x],response[y+1,x]) if 0<y<response.shape[0]-1 else 0.
+            best = (score,(sx+x+dx+(pw-1)/2,sy+y+dy+(ph-1)/2))
+            if score > .995:
+                return best
     return best
 
 
@@ -106,7 +120,8 @@ def _candidate(ref, scan, anchors, angle):
         return None
     if abs(mat[0, 2]) > 0.25*w or abs(mat[1, 2]) > 0.25*h:
         return None
-    aligned = cv2.warpAffine(canvas, mat, (w, h), borderValue=255)
+    full = np.vstack([mat, [0, 0, 1]]) @ normalize @ rotate
+    aligned = cv2.warpAffine(scan, full[:2], (w, h), borderValue=255)
     scores = []
     for x0, y0, x1, y1 in anchors:
         a, b = ref[y0:y1, x0:x1], aligned[y0:y1, x0:x1]
@@ -116,7 +131,7 @@ def _candidate(ref, scan, anchors, angle):
     # Independent anchor must be well aligned, not just present nearby.
     rect = anchors[-1]
     x0, y0, x1, y1 = rect
-    check = _match(aligned, ref[y0:y1, x0:x1], rect, max(5, round(tolerance*3)))
+    check = _match(aligned, ref[y0:y1, x0:x1], rect, max(5, round(tolerance*3)), refine=True)
     if check is None:
         return None
     residual = float(np.linalg.norm(np.asarray(check[1]) - _center(rect)))

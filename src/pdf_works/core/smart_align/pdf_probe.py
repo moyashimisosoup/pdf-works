@@ -7,6 +7,7 @@ import math
 import fitz
 import numpy as np
 
+from .anchors import suggest_anchors
 from .digits import MnistOnnx, propose_number
 from .registration import aligned_preview, register
 
@@ -44,7 +45,7 @@ def _rect(values, shape):
     return (math.floor(x*w),math.floor(y*h),math.ceil(xx*w),math.ceil(yy*h))
 
 
-def analyze(reference_path, scan_paths, anchors, *, number_roi=None,
+def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
             reference_page=1, dpi=144, predictor=None):
     """Analyze paths locally; return proposals only. No filenames or images in report.
 
@@ -64,8 +65,9 @@ def analyze(reference_path, scan_paths, anchors, *, number_roi=None,
         if type(reference_page) is not int or not 1<=reference_page<=len(doc):
             raise ValueError("reference page not found")
         ref,ref_map=_render(doc[reference_page-1],dpi)
-    anchors=tuple(_rect(a,ref.shape) for a in anchors)
     roi=_rect(number_roi,ref.shape) if number_roi is not None else None
+    automatic=anchors is None
+    anchors=suggest_anchors(ref,(roi,) if roi else ()) if automatic else tuple(_rect(a,ref.shape) for a in anchors)
     if roi and any(max(roi[0],x)<min(roi[2],xx) and max(roi[1],y)<min(roi[3],yy)
                    for x,y,xx,yy in anchors):
         raise ValueError("number ROI must not overlap fixed anchors")
@@ -90,7 +92,8 @@ def analyze(reference_path, scan_paths, anchors, *, number_roi=None,
     if len(results)!=total:
         raise ValueError("source page count changed during analysis")
     return {"schema":1,"analysis_dpi":dpi,"reference_page":reference_page,
-            "pages":results,"export_supported":False}
+            "pages":results,"export_supported":False,
+            "anchors_pixels":anchors,"automatic_anchors":automatic}
 
 
 def main(argv=None):
@@ -106,7 +109,7 @@ def main(argv=None):
     with open(args.template,encoding="utf-8") as stream:
         cfg=json.load(stream)
     predictor=MnistOnnx(args.model,args.model_sha256) if args.model else None
-    report=analyze(args.reference,args.scans,cfg["anchors"],
+    report=analyze(args.reference,args.scans,cfg.get("anchors"),
                    number_roi=cfg.get("number_roi"),reference_page=cfg.get("reference_page",1),
                    dpi=cfg.get("dpi",144),predictor=predictor)
     print(json.dumps(report,ensure_ascii=False,allow_nan=False,indent=2))

@@ -50,3 +50,37 @@ def test_blank_number_and_model_scores():
     assert result.text=="7" and result.reason=="manual_review_required"
     assert propose_number(roi,lambda _:np.ones(10)/10).text is None
     assert normalize_digit(np.zeros((10,10),np.uint8)) is None
+
+
+@pytest.mark.parametrize("angle,scale,turn", [(1.5,1.025,0),(-2.0,.97,2),(3,1.0,1)])
+def test_combined_skew_scale_shift(angle,scale,turn):
+    ref=fixture()
+    transform=cv2.getRotationMatrix2D((259.5,359.5),angle,scale)
+    transform[:,2]+=[8,-6]
+    scan=cv2.warpAffine(ref,transform,(520,720),borderValue=255)
+    scan=np.ascontiguousarray(np.rot90(scan,turn))
+    result=register(ref,scan,ANCHORS)
+    assert result.reason=="proposal",result
+    assert result.rotation_cw==turn*90
+    from pdf_works.core.smart_align.registration import _rotate
+    _,r=_rotate(scan,turn*90)
+    truth=np.vstack([transform,[0,0,1]])
+    found=np.vstack([result.matrix,[0,0,1]])
+    # Evaluate independent landmarks, not the fitted anchor centers.
+    pts=np.array([[30,30,1],[490,35,1],[40,680,1],[480,680,1],[260,350,1]]).T
+    err=(found@np.linalg.inv(r)@truth@pts-pts)[:2]
+    assert np.linalg.norm(err,axis=0).max()<2.5
+
+
+def test_auto_anchor_suggestions():
+    from pdf_works.core.smart_align.anchors import suggest_anchors
+    ref=fixture()
+    roi=(220,190,300,250)
+    anchors=suggest_anchors(ref,(roi,))
+    assert len(anchors)==4
+    assert all(not(max(x,roi[0])<min(xx,roi[2]) and max(y,roi[1])<min(yy,roi[3]))
+               for x,y,xx,yy in anchors)
+    result=register(ref,np.ascontiguousarray(np.rot90(ref,2)),anchors)
+    assert result.rotation_cw==180
+    with pytest.raises(ValueError):
+        suggest_anchors(np.full_like(ref,255))
