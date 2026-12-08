@@ -6,3 +6,6 @@
 
 ## 統合・公開準備
 - HEAD a23991f3f7c66f95d7cc59e965bf710b2006cdbe のBackend #47948245308・Windows UI #47948245299・EXE #47948245239 は全てcompleted/success。PR #16 main統合689ceb9b4c017c3ff3f58cf44018faec23d0f2c9。v5.0.7-preview版番号・公開ゲート f0927144ecfe5ccd7f0e4ff2b76035313de53404 保存、[公開CI #47948633795](https://github.com/moyashimisosoup/pdf-works/actions/runs/47948633795)開始確認。Release未照合、実機受入未確認。四隅のリサイズハンドル・履歴統合は後続。
+
+## R3B公開完了（2026-12-08 08:55:53 JST）
+- [v5.0.7-preview](https://github.com/moyashimisosoup/pdf-works/releases/tag/v5.0.7-preview) draft=false、公開CI #47948633795 prepare/publish成功、174試験合格・警告1件。ZIP 67,675,173 bytes・SHA256 555631b3f5812a19a26b9d353b7fd6ab7704c36d504ad13d49cd3619ac2a10f1 がCIログと公開asset digestで一致、4配布物確認。利用者PC受入未確認。R3Cへ進む。
