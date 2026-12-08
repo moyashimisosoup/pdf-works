@@ -116,3 +116,62 @@ def test_session_geometry_history_and_output(tmp_path):
         assert doc[0].rect.width==pytest.approx(210*72/25.4,abs=.1)
         assert doc[1].rect.width==pytest.approx(400)
     assert source.read_bytes()==original
+
+
+def test_worker_session_geometry_render_save_split(tmp_path):
+    from pdf_works.workers.renderer import render_region
+    a=tmp_path/"one.pdf"
+    with fitz.open() as doc:
+        for size,word in [((400,600),"FIRST"),((120,150),"SECOND")]:
+            doc.new_page(width=size[0],height=size[1]).insert_text((20,35),word)
+        doc.save(a)
+    original=a.read_bytes()
+    ctx=mp.get_context("spawn")
+    requests,results=ctx.Queue(24),ctx.Queue(12)
+    worker=ctx.Process(target=run_worker,args=(requests,results))
+    worker.start()
+    def send(op,expected="ok",**kw):
+        requests.put(dict(op=op,id=1,generation=1,**kw))
+        reply=results.get(timeout=30)
+        assert reply["status"]==expected,reply
+        return reply
+    try:
+        send("open",path=str(a))
+        pages=[(0,0),(1,0)]
+        cfg=config(paper="A4",margin=12,crop=[0,0,0,0])
+        send("geometry_validate",pages=pages,fine=[0,0],config=cfg,context_pages=pages)
+        send("geometry_validate",expected="error",pages=pages,fine=[0,0],
+             config=config(crop=[50,0,0,0]),context_pages=pages)
+        clip=(0,0,595,842)
+        pre=send("render",page=0,rotation=0,fine=0,geometry=cfg,clip=clip,scale=1)["image"]
+        assert pre["width"]==595
+        dest=tmp_path/"session.pdf"
+        send("export",path=str(a),destination=str(dest),pages=pages,
+             fine_angles=[0,0],geometries=[cfg,None])
+        with fitz.open(dest) as saved:
+            after=render_region(saved,0,clip,1)
+            assert pre==after
+            assert saved[0].get_text().strip()=="FIRST"
+            assert saved[1].get_text().strip()=="SECOND"
+            assert saved[1].rect.width==120
+        chosen=tmp_path/"selected.pdf"
+        send("extract_selected",destination=str(chosen),pages=[(0,0)],geometries=[cfg])
+        with fitz.open(chosen) as selected:
+            assert selected[0].rect.width==pytest.approx(210*72/25.4,abs=.1)
+        folder=tmp_path/"parts"
+        folder.mkdir()
+        reply=send("split_groups",destination_dir=str(folder),pages=pages,
+                   geometries=[cfg,None],prefix="session",mode="fixed",size=1)
+        assert reply["count"]==2
+        for file,width in zip(reply["files"],(210*72/25.4,120)):
+            with fitz.open(file) as part: assert part[0].rect.width==pytest.approx(width,abs=.1)
+        assert a.read_bytes()==original
+    finally:
+        requests.put({"op":"stop"})
+        worker.join(10)
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(3)
+        requests.close()
+        results.close()
+    assert worker.exitcode==0

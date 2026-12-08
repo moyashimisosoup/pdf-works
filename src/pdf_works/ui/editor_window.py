@@ -484,7 +484,7 @@ class EditWindow(MainWindow):
         return f"元{i+1}"
 
     def _extract_selected(self):
-        if self._session is None or not self._pdf_path or self._page_output_busy():
+        if self._session is None or not self._pdf_path or self._page_output_busy() or any(self._session.fine_snapshot()):
             return
         pages = self._selected_specs()
         if not pages:
@@ -519,7 +519,7 @@ class EditWindow(MainWindow):
         self.statusBar().showMessage(f"{len(pages)}ページを抽出中…")
 
     def _split_selected(self):
-        if self._session is None or not self._pdf_path or self._page_output_busy():
+        if self._session is None or not self._pdf_path or self._page_output_busy() or any(self._session.fine_snapshot()):
             return
         pages = self._selected_specs()
         if not pages:
@@ -554,7 +554,7 @@ class EditWindow(MainWindow):
 
     def _split_groups(self):
         if (self._session is None or not self._pdf_path or
-                self._page_output_busy() or len(self._session.pages) < 2):
+                self._page_output_busy() or len(self._session.pages) < 2 or any(self._session.fine_snapshot())):
             return
         snapshot = self._session.snapshot()
         dialog = SplitGroupsDialog([(i, 0) for i in range(len(snapshot))], self)

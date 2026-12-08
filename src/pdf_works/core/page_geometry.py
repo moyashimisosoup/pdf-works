@@ -138,8 +138,15 @@ def session_source(registry,pages,fine=None,configs=None):
         return
     with TemporaryDirectory(prefix="pdfworks-session-") as folder:
         path=Path(folder)/"session.pdf"
+        import fitz
         with transformed_many(registry,pages,fine,configs) as doc:
+            expected=[(p.rect.width,p.rect.height,p.rotation) for p in doc]
             doc.save(str(path),garbage=1,deflate=False)
+        with fitz.open(path) as check:
+            if len(check)!=len(expected) or any(
+                abs(p.rect.width-w)>.1 or abs(p.rect.height-h)>.1 or p.rotation!=r
+                for p,(w,h,r) in zip(check,expected)):
+                raise RuntimeError("編集中PDFの用紙寸法または回転が一致しません")
         yield str(path),[(i,0) for i in range(len(pages))],[0]*len(pages)
 
 
