@@ -1,6 +1,7 @@
 """Non-destructive in-memory page edits. No PDF is opened here."""
 from __future__ import annotations
 from dataclasses import dataclass, replace
+import json
 
 
 @dataclass(frozen=True)
@@ -9,6 +10,10 @@ class PageSpec:
     rotation_delta: int = 0
     fine_tenths: int = 0
     instance_id: int = 0
+    geometry_json: str | None = None
+
+    def geometry_config(self):
+        return json.loads(self.geometry_json) if self.geometry_json is not None else None
 
 
 class EditSession:
@@ -95,6 +100,8 @@ class EditSession:
         if degrees not in (-90, 90, 180):
             raise ValueError("Only right-angle rotation is supported in beta")
         selected = self._indices(indices)
+        if any(self._pages[i].geometry_json is not None for i in selected):
+            raise ValueError("加工設定を解除してから回転してください")
         self._record()
         for index in selected:
             item = self._pages[index]
@@ -105,12 +112,28 @@ class EditSession:
         if type(tenths) is not int or not -100 <= tenths <= 100:
             raise ValueError("Fine tilt must be between -10.0° and +10.0°")
         selected = self._indices(indices)
+        if any(self._pages[i].geometry_json is not None for i in selected):
+            raise ValueError("加工設定を解除してから傾きを変更してください")
         if all(self._pages[i].fine_tenths == tenths for i in selected):
             return
         self._record()
         for i in selected:
             old = self._pages[i]
             self._pages[i] = replace(old, fine_tenths=tenths)
+
+    def set_geometry_many(self, indices, config):
+        """One immutable history step. Caller validates dimensions in the worker."""
+        selected = self._indices(indices)
+        encoded = None if config is None else json.dumps(
+            config, sort_keys=True, allow_nan=False, separators=(",", ":"))
+        if all(self._pages[i].geometry_json == encoded for i in selected):
+            return
+        self._record()
+        for i in selected:
+            self._pages[i] = replace(self._pages[i], geometry_json=encoded)
+
+    def geometry_snapshot(self):
+        return [p.geometry_config() for p in self._pages]
 
     def fine_snapshot(self) -> list[int]:
         return [p.fine_tenths for p in self._pages]

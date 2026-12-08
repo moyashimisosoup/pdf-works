@@ -78,3 +78,40 @@ def test_geometry_mouse_crop_and_placement(monkeypatch):
     assert not dialog.save_button.isEnabled()
     dialog.close()
     win.close()
+
+
+def test_apply_validated_geometry_and_reopen_settings(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setattr(EditWindow,"_start_worker",lambda self:None)
+    win=EditWindow()
+    win._session=EditSession(2)
+    win._source_sizes=[(400.,600.)]*2
+    win._saved_snapshot=win._session.snapshot()
+    win._pdf_path="synthetic.pdf"
+    win._refresh_pages(0)
+    sent=[]
+    monkeypatch.setattr(win._bridge,"send",lambda op,**kw:sent.append((op,kw)) or len(sent))
+    dialog=GeometryDialog(win)
+    dialog.paper.setCurrentIndex(dialog.paper.findData("A4"))
+    dialog.reviewed=dialog.config()
+    dialog.apply()
+    assert sent[-1][0]=="geometry_validate"
+    dialog.reply(dict(id=len(sent),op="geometry_validate",status="ok"))
+    rows,cfg=dialog.applied
+    win._session.set_geometry_many(rows,cfg)
+    win._refresh_pages(0)
+    assert win._dirty()
+    assert win._sizes[0][0]==pytest.approx(210*72/25.4,abs=.1)
+    assert not win._edit_buttons["left"].isEnabled()
+    assert not win.roi_export.isEnabled()
+    again=GeometryDialog(win)
+    assert again.paper.currentData()=="A4"
+    again.clear_geometry()
+    assert again.applied[1] is None
+    win._edit(("undo",))
+    assert not win._dirty()
+    win._edit(("redo",))
+    assert win._dirty()
+    monkeypatch.setattr(QMessageBox,"question",lambda *a,**k:QMessageBox.StandardButton.Yes)
+    win.close()

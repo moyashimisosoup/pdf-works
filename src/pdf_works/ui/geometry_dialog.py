@@ -16,11 +16,13 @@ class GeometryDialog(QDialog):
         self.request=None
         self.operation=None
         self.reviewed=None
+        self.applied=None
+        self._saved_configs=window._session.geometry_snapshot()
         self._selection=window._selected_rows()
         self._pages=window._session.snapshot()
         self._fine=window._session.fine_snapshot()
         outer=QVBoxLayout(self)
-        explanation=QLabel("編集結果から新しいPDFを作成します。元PDF・編集中のページは変更しません。")
+        explanation=QLabel("対象ページの加工設定を置き換えます。元PDFは変更しません。編集への反映または別名出力を選べます。")
         explanation.setWordWrap(True)
         outer.addWidget(explanation)
         body=QHBoxLayout()
@@ -89,15 +91,21 @@ class GeometryDialog(QDialog):
         outer.addWidget(self.status)
         buttons=QHBoxLayout()
         self.preview_button=QPushButton("プレビュー（対象の先頭）")
-        self.save_button=QPushButton("別名PDFを保存")
+        self.save_button=QPushButton("対象を別名保存")
+        self.apply_button=QPushButton("編集に反映")
+        self.clear_button=QPushButton("加工設定を解除")
         self.close_button=QPushButton("閉じる")
         buttons.addWidget(self.preview_button)
         buttons.addStretch()
+        buttons.addWidget(self.clear_button)
         buttons.addWidget(self.save_button)
+        buttons.addWidget(self.apply_button)
         buttons.addWidget(self.close_button)
         outer.addLayout(buttons)
         self.preview_button.clicked.connect(self.preview)
         self.save_button.clicked.connect(self.save)
+        self.apply_button.clicked.connect(self.apply)
+        self.clear_button.clicked.connect(self.clear_geometry)
         self.close_button.clicked.connect(self.reject)
         self.controls=[self.scope,*self.crop,self.paper,self.landscape,*self.custom,
                        self.margin,self.mode,self.percent,*self.offset,self.clip]
@@ -106,10 +114,46 @@ class GeometryDialog(QDialog):
                       widget.toggled if isinstance(widget,QCheckBox) else widget.valueChanged)
             signal.connect(self.changed)
         self.scope.currentIndexChanged.connect(self.scope_changed)
-        self.changed()
+        if any(c is not None for c in self._saved_configs) and self._selection:
+            self.scope.setCurrentIndex(self.scope.findData("selected"))
+        self.load_existing()
 
     def scope_changed(self,*_):
         self.source_canvas.clear("対象が変わりました。元紙面を表示してください")
+        self.load_existing()
+
+    def rows(self):
+        return list(self._selection if self.scope.currentData()=="selected" else range(len(self._pages)))
+
+    def load_existing(self):
+        rows=self.rows()
+        cfg=self._saved_configs[rows[0]] or {"crop":[0,0,0,0],"paper":"cropped","landscape":False,
+            "custom":[210,297],"margin":0,"mode":"fit","percent":100,"offset":[0,0],"allow_clip":False}
+        for widget in self.controls:
+            widget.blockSignals(True)
+        for spin,value in zip(self.crop,cfg["crop"]): spin.setValue(value)
+        self.paper.setCurrentIndex(self.paper.findData(cfg["paper"]))
+        self.landscape.setChecked(cfg["landscape"])
+        for spin,value in zip(self.custom,cfg["custom"]): spin.setValue(value)
+        self.margin.setValue(cfg["margin"])
+        self.mode.setCurrentIndex(self.mode.findData(cfg["mode"]))
+        self.percent.setValue(cfg["percent"])
+        for spin,value in zip(self.offset,cfg["offset"]): spin.setValue(value)
+        self.clip.setChecked(cfg["allow_clip"])
+        for widget in self.controls:
+            widget.blockSignals(False)
+        self.changed()
+        if any(self._saved_configs[i]!=self._saved_configs[rows[0]] for i in rows):
+            self.status.setText("対象に異なる加工設定があります。反映すると対象全ページの設定を置き換えます。")
+
+    def apply(self):
+        if self.request is None and self.reviewed==self.config():
+            self.send("geometry_validate",context_pages=self._pages)
+
+    def clear_geometry(self):
+        if self.request is None:
+            self.applied=(self.rows(),None)
+            self.accept()
 
     def set_crop(self,values):
         if self.request is not None:
@@ -152,7 +196,7 @@ class GeometryDialog(QDialog):
                 "allow_clip":self.clip.isChecked()}
 
     def specs(self):
-        rows=self._selection if self.scope.currentData()=="selected" else range(len(self._pages))
+        rows=self.rows()
         return [self._pages[i] for i in rows],[self._fine[i] for i in rows]
 
     def changed(self,*_):
@@ -174,6 +218,8 @@ class GeometryDialog(QDialog):
         for widget in (self.source_button,self.reset_crop,self.reset_offset,self.source_canvas,self.output_canvas):
             widget.setEnabled(idle)
         self.save_button.setEnabled(idle and self.reviewed==self.config())
+        self.apply_button.setEnabled(idle and self.reviewed==self.config())
+        self.clear_button.setEnabled(idle and any(self._saved_configs[i] is not None for i in self.rows()))
         self.close_button.setEnabled(self.operation!="geometry_export")
 
     def send(self,op,**kw):
@@ -212,6 +258,10 @@ class GeometryDialog(QDialog):
         self.request=self.operation=None
         if response.get("status")!="ok":
             self.status.setText(response.get("message","処理に失敗しました"))
+        elif operation=="geometry_validate":
+            self.applied=(self.rows(),self.config())
+            self.accept()
+            return
         elif operation=="geometry_source":
             self.source_canvas.set_image(rgb_to_pixmap(response["image"]),response["size_mm"])
             self.source_canvas.set_crop([x.value() for x in self.crop])
