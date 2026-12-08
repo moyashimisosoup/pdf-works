@@ -1,0 +1,30 @@
+name: Smart Align public MNIST benchmark
+on:
+  pull_request:
+    paths:
+      - 'src/pdf_works/core/smart_align/**'
+      - 'scripts/benchmark_smart_align_mnist.py'
+      - '.github/workflows/smart-align-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  public-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install optional inference dependencies
+        run: python -m pip install -e ".[smart-align-onnx]"
+      - name: Download public research fixtures only
+        run: |
+          mkdir -p "$RUNNER_TEMP/mnist"
+          cd "$RUNNER_TEMP/mnist"
+          curl --fail --location --max-time 90 --retry 2 --output model.onnx https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx
+          curl --fail --location --max-time 90 --retry 2 --output images.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz
+          curl --fail --location --max-time 90 --retry 2 --output labels.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
+      - name: Benchmark checked model and public digits
+        run: python scripts/benchmark_smart_align_mnist.py "$RUNNER_TEMP/mnist/model.onnx" "$RUNNER_TEMP/mnist/images.gz" "$RUNNER_TEMP/mnist/labels.gz" --limit 10000
