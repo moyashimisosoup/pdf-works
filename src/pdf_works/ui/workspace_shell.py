@@ -71,6 +71,7 @@ class WorkspaceShell(QObject):
         file.addAction(self._bind("save", "別名保存…", w.save_button, "save", "Ctrl+Shift+S"))
         file.addAction(self._action("add", "PDFを追加（結合）…", lambda *_: w._add_pdfs()))
         file.addAction(self._action("image_import","画像からPDFを作成…",lambda *_: w._images_to_pdf()))
+        file.addAction(self._action("print", "印刷・プレビュー…", lambda *_: w._open_print(), shortcut="Ctrl+P"))
         self.actions["save"].setShortcuts([QKeySequence("Ctrl+S"), QKeySequence("Ctrl+Shift+S")])
         edit = menu.addMenu("編集")
         edit.addAction(self._bind("undo", "元に戻す", w._edit_buttons["undo"], "undo", "Ctrl+Z"))
@@ -110,12 +111,18 @@ class WorkspaceShell(QObject):
         page.addAction(self._action("blank", "同じ用紙サイズの白紙を追加", lambda *_: w._add_blank()))
         page.addAction(self._action("reverse", "全ページを逆順にする", lambda *_: w._edit(("reverse",))))
         process = menu.addMenu("加工")
+        process.addAction(self._action("quality","スキャン画質補正…",lambda *_: w._open_processing("quality")))
+        process.addAction(self._action("stamp","ページ番号・透かし…",lambda *_: w._open_processing("stamp")))
+        process.addSeparator()
         process.addAction(self._action("geometry", "トリミング・用紙・配置…", lambda *_: w._open_geometry()))
         process.addAction(self._action("tilt", "傾き微調整", lambda *_: self.focus_tilt(), glyph="tilt"))
         process.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
         process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "undo"))
         out = menu.addMenu("出力")
+        out.addAction(self._action("output", "書き出し・印刷…", lambda *_: w._open_output(), shortcut="Ctrl+Shift+E"))
+        out.addAction(self.actions["print"])
+        out.addSeparator()
         out.addAction(self._action("image_export","ページをPNG・JPEGに変換…",lambda *_: w._export_images()))
         for key, label, button, glyph in (
             ("extract", "選択ページを抽出…", w.extract_button, "extract"),
@@ -158,7 +165,7 @@ class WorkspaceShell(QObject):
         output.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         output.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         popup = QMenu(output)
-        for key in ("image_export", "extract", "split", "groups", "png", "gallery", "compress"):
+        for key in ("output", "print", "image_export", "extract", "split", "groups", "png", "gallery", "compress"):
             popup.addAction(self.actions[key])
         output.setMenu(popup)
         bar.addWidget(output)
@@ -360,6 +367,10 @@ class WorkspaceShell(QObject):
         self.actions["add"].setEnabled(ready)
         self.actions["image_import"].setEnabled(not w._page_output_busy())
         self.actions["image_export"].setEnabled(ready and bool(w._pdf_path))
+        self.actions["print"].setEnabled(ready and bool(w._pdf_path))
+        self.actions["output"].setEnabled(ready and bool(w._pdf_path))
+        for key in ("quality","stamp"):
+            self.actions[key].setEnabled(ready and bool(w._pdf_path))
         self.actions["geometry"].setEnabled(ready and bool(w._pdf_path))
         self.actions["replace"].setEnabled(ready)
         self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)
