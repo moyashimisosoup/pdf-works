@@ -23,7 +23,7 @@ class ProcessDialog(QDialog):
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(lambda:self.failed("PDFワーカーの応答がタイムアウトしました"))
         outer=QVBoxLayout(self)
-        hint=QLabel("指定したページのみ新しいPDFへ保存します。編集中のPDFや原本は変更しません。")
+        hint=QLabel("指定したページを加工して新しいPDFへ保存します。編集中のPDFや原本は変更しません。")
         hint.setWordWrap(True)
         outer.addWidget(hint)
         body=QHBoxLayout()
@@ -44,6 +44,10 @@ class ProcessDialog(QDialog):
         bounds.addWidget(self.last)
         form.addRow("出力対象",self.scope)
         form.addRow("範囲",bounds)
+        self.keep_others=QCheckBox("対象外のページも残す")
+        self.keep_others.setChecked(True)
+        self.keep_others.toggled.connect(self.invalidate)
+        form.addRow(self.keep_others)
         self.sample=QSpinBox()
         form.addRow("プレビュー順",self.sample)
         self.fields={}
@@ -160,12 +164,14 @@ class ProcessDialog(QDialog):
             self.fields["threshold"].setEnabled(self.fields["mode"].currentData()=="binary")
         else:
             self.fields["start"].setEnabled(self.number.isChecked())
-        self.preview_button.setEnabled(not busy and 0<len(self.rows())<=500)
-        self.save_button.setEnabled(not busy and self.reviewed and (self.ack is None or self.ack.isChecked()))
+        count=len(self.pages) if self.keep_others.isChecked() else len(self.rows())
+        self.keep_others.setEnabled(self.scope.currentData()!="all")
+        self.preview_button.setEnabled(not busy and 0<len(self.rows())<=500 and count<=500)
+        self.save_button.setEnabled(not busy and self.reviewed and 0<count<=500 and (self.ack is None or self.ack.isChecked()))
 
     def preview(self):
         rows=self.rows()
-        if self.pending is not None or not 0<len(rows)<=500:
+        if self.pending is not None or not self.preview_button.isEnabled():
             return
         i=self.sample.value()-1
         row=rows[i]
@@ -211,6 +217,10 @@ class ProcessDialog(QDialog):
         if not self.reviewed or self.pending is not None or (self.ack is not None and not self.ack.isChecked()):
             return
         rows=self.rows()
-        self.applied=dict(pages=[self.pages[i] for i in rows],fine_angles=[self.fine[i] for i in rows],
-            geometries=[self.configs[i] for i in rows],settings=self.settings())
+        output=list(range(len(self.pages))) if self.keep_others.isChecked() else rows
+        indices=rows if self.keep_others.isChecked() else list(range(len(rows)))
+        if not 0<len(output)<=500:
+            return
+        self.applied=dict(pages=[self.pages[i] for i in output],fine_angles=[self.fine[i] for i in output],
+            geometries=[self.configs[i] for i in output],settings=self.settings(),apply_indices=indices)
         self.accept()

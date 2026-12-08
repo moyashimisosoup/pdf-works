@@ -32,5 +32,6 @@ def test_process_preview_gate(kind):
         d.ack.setChecked(True)
     assert d.save_button.isEnabled()
     d.finish()
-    assert d.applied["pages"]==[(1,0)]
+    assert d.applied["pages"]==[(0,0),(1,0)]
+    assert d.applied["apply_indices"]==[1]
     window.close()

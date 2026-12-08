@@ -116,7 +116,7 @@ def run_worker(requests: Any, results: Any) -> None:
                 if op=="process_preview":
                     response.update(status="ok",**preview(*args,req["index"]))
                 else:
-                    count=export_processed(*args,req["destination"])
+                    count=export_processed(*args,req["destination"],req.get("apply_indices"))
                     response.update(status="ok",count=count,destination=req["destination"])
             elif op=="output_split":
                 if document is None or req.get("generation")!=generation:

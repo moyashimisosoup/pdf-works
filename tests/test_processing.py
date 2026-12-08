@@ -74,3 +74,29 @@ def test_vector_stamp_preserves_text(source,tmp_path,text):
         assert doc[1].rect.width==320
         assert not doc[0].get_images()
     assert path.read_bytes()==original
+
+
+@pytest.mark.parametrize("settings",[quality(),stamp()])
+def test_partial_processing_keeps_other_pages(source,tmp_path,settings):
+    import fitz
+    registry,path=source
+    target=tmp_path/"partial.pdf"
+    assert export_processed(registry,[(0,0),(1,0)],[0,0],[None,None],settings,target,[1])==2
+    with fitz.open(target) as doc:
+        assert "ORIGINAL" in doc[0].get_text()
+        assert len(doc[0].get_images())==0
+        if settings["kind"]=="quality":
+            assert not doc[1].get_text().strip()
+            assert len(doc[1].get_images())==1
+        else:
+            assert "COPY" not in doc[0].get_text()
+            assert "COPY" in doc[1].get_text()
+            assert "4" in doc[1].get_text()
+
+
+def test_partial_invalid_indices(source,tmp_path):
+    registry,path=source
+    target=tmp_path/"bad.pdf"
+    with pytest.raises(ValueError):
+        export_processed(registry,[(0,0),(1,0)],[0,0],[None,None],quality(),target,[1,1])
+    assert not target.exists()

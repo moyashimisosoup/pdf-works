@@ -132,11 +132,16 @@ def preview(registry,pages,fine,configs,settings,index):
     return dict(before=before,after=after)
 
 
-def export_processed(registry,pages,fine,configs,settings,destination):
+def export_processed(registry,pages,fine,configs,settings,destination,apply_indices=None):
     import fitz
     kind=validate_settings(settings)
     if not 1<=len(pages)<=MAX_PAGES:
         raise ValueError("対象は1〜500ページです")
+    indices=list(range(len(pages))) if apply_indices is None else list(apply_indices)
+    if (not indices or any(type(i) is not int or not 0<=i<len(pages) for i in indices)
+            or indices!=sorted(set(indices))):
+        raise ValueError("加工対象ページの指定が不正です")
+    order={i:n for n,i in enumerate(indices)}
     registry.protect_target(destination)
     dst=Path(destination).absolute()
     if dst.suffix.lower()!=".pdf" or dst.exists() or dst.is_symlink() or not dst.parent.is_dir():
@@ -149,18 +154,21 @@ def export_processed(registry,pages,fine,configs,settings,destination):
             with NamedTemporaryFile(dir=dst.parent,prefix=".pdfworks-process-",suffix=".pdf",delete=False) as fh:
                 temp=Path(fh.name)
             if kind=="quality":
-                counts=[pixel_count(p,settings["dpi"]) for p in doc]
+                counts=[pixel_count(doc[i],settings["dpi"]) for i in indices]
                 if max(counts)>MAX_PIXELS or sum(counts)>MAX_TOTAL_PIXELS:
                     raise ValueError("画素数上限を超えます。ページ数または解像度を減らしてください")
                 with fitz.open() as output:
-                    for p,(width,height) in zip(doc,sizes):
-                        pix=corrected_pixmap(p,settings,settings["dpi"])
+                    for i,(width,height) in enumerate(sizes):
+                        if i not in order:
+                            output.insert_pdf(doc,from_page=i,to_page=i,links=False,annots=False)
+                            continue
+                        pix=corrected_pixmap(doc[i],settings,settings["dpi"])
                         page=output.new_page(width=width,height=height)
                         page.insert_image(page.rect,pixmap=pix,keep_proportion=False)
                     output.save(temp,garbage=3,deflate=True)
             else:
-                for i,p in enumerate(doc):
-                    stamp_page(p,settings,i)
+                for i in indices:
+                    stamp_page(doc[i],settings,order[i])
                 doc.save(temp,garbage=1,deflate=False)
             with fitz.open(temp) as check:
                 if len(check)!=len(sizes) or any(abs(p.rect.width-w)>.2 or abs(p.rect.height-h)>.2
