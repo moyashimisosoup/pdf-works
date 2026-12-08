@@ -70,3 +70,15 @@ def test_worker_image_conversion_geometry(tmp_path):
         if proc.is_alive(): proc.terminate(); proc.join(3)
         q.close(); r.close()
     assert proc.exitcode==0
+
+
+def test_oversized_image_header_rejected(tmp_path):
+    import struct
+    from pdf_works.core.image_io import image_dimensions
+    path=tmp_path/"huge.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n"+b"\x00\x00\x00\rIHDR"+struct.pack(">II",100000,100000))
+    with pytest.raises(ValueError,match="画素数"):
+        image_dimensions(path)
+    with pytest.raises(ValueError,match="画素数"):
+        images_to_pdf([path],tmp_path/"out.pdf")
+    assert not (tmp_path/"out.pdf").exists()

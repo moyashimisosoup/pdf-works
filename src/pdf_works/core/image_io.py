@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from math import ceil
+import struct
 from .file_commit import publish_new_file
 from .page_partition import safe_output_prefix
 from .page_geometry import session_source, PAPERS
@@ -66,6 +67,45 @@ def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, 
         raise
 
 
+def image_dimensions(path):
+    """Check PNG IHDR / JPEG SOF dimensions before native pixel allocation."""
+    with Path(path).open("rb") as stream:
+        magic=stream.read(8)
+        if magic==b"\x89PNG\r\n\x1a\n":
+            header=stream.read(16)
+            if len(header)!=16 or header[:8]!=b"\x00\x00\x00\rIHDR":
+                raise ValueError("PNGヘッダーが不正です")
+            width,height=struct.unpack(">II",header[8:])
+        elif magic.startswith(b"\xff\xd8"):
+            stream.seek(2)
+            while True:
+                if stream.read(1)!=b"\xff":
+                    raise ValueError("JPEGヘッダーが不正です")
+                marker=stream.read(1)
+                while marker==b"\xff": marker=stream.read(1)
+                if not marker or marker in (b"\x00",b"\xd9",b"\xda"):
+                    raise ValueError("JPEG画像寸法を取得できません")
+                code=marker[0]
+                if code==1 or 0xd0<=code<=0xd7:
+                    continue
+                raw=stream.read(2)
+                if len(raw)!=2: raise ValueError("JPEGヘッダーが不正です")
+                length=int.from_bytes(raw,"big")
+                if length<2: raise ValueError("JPEGセグメントが不正です")
+                if code in (0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf):
+                    data=stream.read(5)
+                    if length<8 or len(data)!=5:
+                        raise ValueError("JPEG画像寸法が不正です")
+                    height,width=struct.unpack(">HH",data[1:5])
+                    break
+                stream.seek(length-2,1)
+        else:
+            raise ValueError("PNG/JPEG以外のファイルです")
+    if min(width,height)<1 or width*height>MAX_PIXELS:
+        raise ValueError("画像の画素数上限を超えます")
+    return width,height
+
+
 def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=300):
     import fitz
     if not paths or len(paths)>MAX_PAGES:
@@ -80,6 +120,9 @@ def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=
     stamps=[fingerprint(p) for p in originals]
     if any(s[0]>MAX_IMAGE_BYTES for s in stamps) or sum(s[0] for s in stamps)>MAX_INPUT_BYTES:
         raise ValueError("画像容量上限（1枚32MiB、合計256MiB）を超えます")
+    dimensions=[image_dimensions(p) for p in originals]
+    if sum(w*h for w,h in dimensions)>MAX_TOTAL_PIXELS:
+        raise ValueError("画像の合計画素数上限を超えます")
     target=Path(destination).absolute()
     if target.suffix.lower()!=".pdf" or target.exists() or target.is_symlink() or not target.parent.is_dir():
         raise ValueError("既存ファイルと異なるPDF保存先を指定してください")
@@ -87,15 +130,13 @@ def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=
     try:
         with fitz.open() as doc:
             total=0
-            for path,stamp in zip(originals,stamps):
+            for path,stamp,expected in zip(originals,stamps,dimensions):
                 if fingerprint(path)!=stamp:
                     raise ValueError("処理中に画像が変更されました")
-                with path.open("rb") as stream:
-                    magic=stream.read(8)
-                if not (magic.startswith(b"\xff\xd8") or magic==b"\x89PNG\r\n\x1a\n"):
-                    raise ValueError("PNG/JPEG以外のファイルです")
                 pix=fitz.Pixmap(str(path))
                 iw,ih=pix.width,pix.height
+                if (iw,ih)!=expected:
+                    raise ValueError("画像ヘッダーとデコード後の寸法が一致しません")
                 total+=iw*ih
                 if iw*ih>MAX_PIXELS or total>MAX_TOTAL_PIXELS:
                     raise ValueError("画像の画素数上限を超えます")

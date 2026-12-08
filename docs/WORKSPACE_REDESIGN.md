@@ -58,3 +58,5 @@ R3C follow-up: session staging checks serialized page count, dimensions and rota
 
 ### R4A image I/O candidate
 File > Images to PDF: ordered PNG/JPEG selection, move/remove, A3/A4/A5/JIS B4/B5 or pixel-size/dpi paper, auto/portrait/landscape, margins; one image per page. Output > PNG/JPEG: all/selected/inclusive range, 96–600 dpi, JPEG quality, current edited order and geometry/fine rotation. Worker-only processing; exclusive same-directory publication, rollback created images on normal failures, existing files untouched. Limits 500 pages, 30M pixels/page, 500M aggregate; image input 32MiB/file, 256MiB aggregate. Input decoder may allocate before pixel limit; no automatic EXIF orientation, multipage TIFF or print yet. PDF-to-image is rasterization, not original image extraction. Conversion does not change the session. Native printing and full unified output center remain R4B/C; CI required.
+
+R4A follow-up: PNG IHDR and JPEG SOF dimension preflight before native image decoding; reject oversized inputs and mismatched decoded dimensions. No claim of protection against every malformed image/decoder vulnerability.
