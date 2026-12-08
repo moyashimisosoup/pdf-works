@@ -23,7 +23,7 @@ from zipfile import ZipFile
 REPO = "moyashimisosoup/pdf-works"
 ASSET = "pdf-works-windows-x64-preview.zip"
 EXE = "PDFWorks.exe"
-CURRENT = "v5.0.8-preview"
+CURRENT = "v5.0.9-preview"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
 HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",

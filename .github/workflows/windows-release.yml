@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "release/approved-v5.0.8-preview.txt"
+      - "release/approved-v5.0.9-preview.txt"
   workflow_dispatch:
     inputs:
       publish:
@@ -94,15 +94,15 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]
           test "$commit" = "$GITHUB_SHA"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            test "$tag" = "v5.0.8-preview"
-            test "$(cat ../release/approved-v5.0.8-preview.txt)" = "$tag"
+            test "$tag" = "v5.0.9-preview"
+            test "$(cat ../release/approved-v5.0.9-preview.txt)" = "$tag"
           fi
           # Never overwrite an existing release; a new version requires a new tag.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' "Windows x64 EXE preview. R3C: page-specific geometry settings, apply and reset in edit history, Undo/Redo and duplicate support, worker rendering and ordinary Save As/extraction/split integration. R3B visual trim and placement retained. R2 editing and updater recovery retained. Trim is not redaction; geometry output does not change the live session. Advanced PDF structures are refused. Extract the ZIP and keep PDFWorks.exe and _internal together. AGPL-3.0-only; unsigned preview. If an older version stalls while checking updates, download this ZIP manually." "" > release-notes.md
+          printf '%s\n' "Windows x64 EXE preview. R4A: export edited PDF pages to PNG/JPEG with scope, DPI and quality; create PDFs from ordered PNG/JPEG images with paper, orientation and margin settings. R3C per-page geometry retained. R2 editing and updater recovery retained. Trim is not redaction; geometry output does not change the live session. Advanced PDF structures are refused. Extract the ZIP and keep PDFWorks.exe and _internal together. AGPL-3.0-only; unsigned preview. If an older version stalls while checking updates, download this ZIP manually." "" > release-notes.md
           cat SOURCE-AND-LICENSES.txt >> release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
