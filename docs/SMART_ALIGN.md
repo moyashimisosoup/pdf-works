@@ -19,3 +19,11 @@ OpenCV 4.5以降の本体はApache-2.0（https://opencv.org/LICENSE/）。headle
 PoC画像依存: python -m pip install -e ".[dev,smart-align]"。ONNX追加時: python -m pip install -e ".[smart-align-onnx]"。
 試験: python -m pytest tests/test_smart_align_ordering.py tests/test_smart_align_images.py -q。画像依存なしの場合画像試験はskip、合格扱いにしない。
 現段階はソースと人工試験の実装のみ。実モデル・実答案・Windows EXE・本体統合・配布は未確認。
+
+## ローカルPDF検証入口（第2コミット）
+python -m pdf_works.core.smart_align.pdf_probe --reference reference.pdf --template template.json scan1.pdf scan2.pdf
+template.json 例（座標は見本の実際の印刷領域に合わせて変更する）:
+```json
+{"reference_page":1,"dpi":144,"anchors":[[0.08,0.05,0.30,0.12],[0.65,0.08,0.90,0.15],[0.08,0.65,0.30,0.72],[0.65,0.82,0.90,0.90]],"number_roi":[0.4,0.12,0.55,0.18]}
+```
+任意の --model / --model-sha256 でローカル推論を有効にする。数字ROIは罫線を除いた内側、アンカーは番号ROIと重ねない。JSON結果は標準出力のみに出す。番号や行列を含む結果を外部へ転送しない。PDFの表示済み回転を尊重し、画像座標と表示紙面pointの行列を別々に返す。行列は出力用PDF生座標ではない。原本への書込み、PDF出力、GUI、テンプレート自動検出はまだない。32原本/500頁、72–200dpi、1頁800万画素を上限とする。人工PDFでページ回転メタデータ、物理座標、元原本ハッシュ不変を試験する。
