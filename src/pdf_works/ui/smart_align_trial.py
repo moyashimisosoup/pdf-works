@@ -223,7 +223,7 @@ class Trial(QWidget):
         right=QWidget()
         r=QVBoxLayout(right)
         self.view_mode=QComboBox()
-        self.view_mode.addItems(["補正後","補正前","見本と重ねる"])
+        self.view_mode.addItems(["補正後","補正前","見本と重ねる","番号欄を拡大"])
         r.addWidget(self.view_mode)
         self.review_canvas=Canvas()
         r.addWidget(self.review_canvas,1)
@@ -461,6 +461,17 @@ class Trial(QWidget):
         if not self.preview:
             return
         mode=self.view_mode.currentIndex()
+        if mode==3 and self.roi and self.preview["corrected"] is not None:
+            image=to_image(self.preview["corrected"])
+            x,y,xx,yy=self.roi
+            w,h=image.width(),image.height()
+            crop=image.copy(int(x*w),int(y*h),max(1,round((xx-x)*w)),
+                            max(1,round((yy-y)*h)))
+            self.review_canvas.image=crop
+            self.review_canvas.overlay=QImage()
+            self.review_canvas.roi=None
+            self.review_canvas.update()
+            return
         self.review_canvas.set_image(self.preview["before"] if mode==1 or self.preview["corrected"] is None else self.preview["corrected"],
              self.preview["reference"] if mode==2 else None)
         self.review_canvas.roi=self.roi if mode!=1 and self.preview["corrected"] is not None else None

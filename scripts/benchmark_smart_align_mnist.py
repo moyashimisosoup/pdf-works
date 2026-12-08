@@ -23,6 +23,39 @@ def checked(path,digest,maximum):
     return gzip.decompress(data)
 
 
+def number_benchmark(images,labels,model):
+    """Compose numbers 1–40 from public isolated digits; not real answer sheets."""
+    rng=np.random.default_rng(5005)
+    pools=[np.flatnonzero(labels==n) for n in range(10)]
+    results={}
+    for gap in (2,6):
+        correct=wrong=abstained=0
+        for n in range(1,41):
+            for _ in range(25):
+                glyphs=[]
+                for char in str(n):
+                    glyph=images[rng.choice(pools[int(char)])]
+                    xs=np.flatnonzero(np.any(glyph>16,axis=0))
+                    glyphs.append(glyph[:,xs[0]:xs[-1]+1])
+                width=sum(g.shape[1] for g in glyphs)+gap*(len(glyphs)-1)
+                ink=np.zeros((36,width+8),np.uint8)
+                offset=4
+                for glyph in glyphs:
+                    dy=int(rng.integers(2,7))
+                    ink[dy:dy+28,offset:offset+glyph.shape[1]]=glyph
+                    offset+=glyph.shape[1]+gap
+                result=propose_number(255-ink,model,max_digits=2)
+                if result.text is None:
+                    abstained+=1
+                elif result.text==str(n):
+                    correct+=1
+                else:
+                    wrong+=1
+        results[f"gap_{gap}px"]={"samples":1000,"correct":correct,"wrong":wrong,
+                                  "abstained":abstained}
+    return results
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("model")
@@ -56,6 +89,7 @@ def main():
             "pipeline_wrong":wrong,"pipeline_abstained":abstained,
             "elapsed_seconds":round(time.perf_counter()-start,3),
             "scope":"public MNIST isolated digits, not actual scanned school answers"}
+    report["composed_numbers_1_to_40"]=number_benchmark(x,y,model)
     print(json.dumps(report,indent=2))
     if baseline/args.limit<.90 or correct/args.limit<.70:
         raise SystemExit("basic inference/preprocessing gate failed")
