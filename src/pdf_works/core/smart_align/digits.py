@@ -28,10 +28,18 @@ def normalize_digit(ink):
         return None
     scale = 20/max(w,h)
     shape = (max(1,round(w*scale)), max(1,round(h*scale)))
-    crop = cv2.resize(binary[y:y+h,x:x+w], shape, interpolation=cv2.INTER_AREA)
+    # Preserve grayscale stroke intensity instead of hard thresholding the model input.
+    crop = cv2.resize(ink[y:y+h,x:x+w], shape,
+                      interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
     canvas = np.zeros((28,28), np.uint8)
     dx,dy = (28-shape[0])//2, (28-shape[1])//2
     canvas[dy:dy+shape[1],dx:dx+shape[0]] = crop
+    moments=cv2.moments(canvas)
+    if moments["m00"]>0:
+        tx=13.5-moments["m10"]/moments["m00"]
+        ty=13.5-moments["m01"]/moments["m00"]
+        canvas=cv2.warpAffine(canvas,np.float32([[1,0,tx],[0,1,ty]]),(28,28),
+                              borderValue=0)
     return canvas.astype(np.float32)[None,None]/255.
 
 
@@ -76,9 +84,18 @@ def propose_number(roi, predictor, *, max_digits=4):
     _, ink = cv2.threshold(roi,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
     if np.count_nonzero(ink) / ink.size > 0.55:
         return DigitSuggestion(None, (), "excess_ink")
+    # Estimate paper brightness and retain antialiasing / pencil intensity.
+    paper=float(np.percentile(roi,90))
+    gray_ink=np.clip(paper-roi.astype(np.float32),0,255)
+    peak=float(np.percentile(gray_ink[ink>0],95)) if np.any(ink) else 0.
+    if peak<10:
+        return DigitSuggestion(None, (), "blank_or_low_contrast")
+    gray_ink=np.clip(gray_ink*(255/peak),0,255).astype(np.uint8)
     cols = np.any(ink > 0, axis=0)
     edges = np.diff(np.pad(cols.astype(np.int8),(1,1)))
     spans = list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+    if max_digits==1 and spans:
+        spans=[(spans[0][0],spans[-1][1])]
     if not spans or len(spans)>max_digits:
         return DigitSuggestion(None, (), "segmentation_uncertain")
     digits, scores = [], []
@@ -90,7 +107,7 @@ def propose_number(roi, predictor, *, max_digits=4):
         _,_,w,h = cv2.boundingRect(points)
         if w > 1.1*h or np.count_nonzero(patch)<10:
             return DigitSuggestion(None, (), "segmentation_uncertain")
-        tensor = normalize_digit(patch)
+        tensor = normalize_digit(gray_ink[:,x0:x1])
         if tensor is None:
             return DigitSuggestion(None, (), "segmentation_uncertain")
         p = np.asarray(predictor(tensor),dtype=float)
