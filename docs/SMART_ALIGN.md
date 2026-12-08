@@ -34,3 +34,7 @@ template.json 例（座標は見本の実際の印刷領域に合わせて変更
 
 ## MNIST 初回ベンチマーク（2026-12-08）
 モデル/公開テストファイルSHA-256一致を確認したCI 47983897259（3b81523930141f5f373feeb947d92dfdd0ea6588）: 10,000枚直接推論 9,890正解、初期前処理 8,330正解・218誤り・1,452保留。1.441秒はLinux CI推論ループでありPDF処理速度ではない。モデル自体の動作は確認済み、実答案の認識精度は未確認。改善候補: 二値化を切り出しに限定し、グレースケール筆跡・重心・濃度を保持。全件レビューは維持し、閾値を都合よく下げずに同じ10,000枚を再評価する。
+
+## S2/S3 review-only export
+Improved MNIST run 47984109992: 8891 correct, 42 wrong, 1067 abstained, direct 9890/10000. All four CI passed on 550b0c6. Repeated public test set is a development benchmark, not an independent acceptance set.
+New export.py accepts only explicitly reviewed complete page order and a schema-2 local analysis report. Source SHA-256 checked before and after export; normalized displayed rotations, uniform-scale similarity and reference paper dimensions; existing show_pdf_page and publish_new_file retain visible vector/text/image content where supported. Reject reflection, unresolved or missing pages, signatures, forms, annotations, links, attachments, outlines, output collision. Potential clipping of any paper edge requires explicit consent; not a content-aware clipping detector. No automatic application to editor or GUI. PDF metadata not preserved. Tests compare rendered geometry, order, text, source hashes and safety gates. Actual scanner precision and Windows acceptance remain pending.

@@ -3,6 +3,7 @@ from dataclasses import asdict
 import argparse
 import json
 import math
+from hashlib import sha256
 
 import fitz
 import numpy as np
@@ -55,6 +56,13 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
     paths=tuple(scan_paths)
     if not 1<=len(paths)<=32 or type(dpi) is not int or not 72<=dpi<=200:
         raise ValueError("expected 1–32 PDFs and 72–200 dpi")
+    def fingerprint(path):
+        with open(path,"rb") as stream:
+            digest=sha256()
+            while chunk:=stream.read(1024*1024):
+                digest.update(chunk)
+        return digest.hexdigest()
+    hashes=[fingerprint(p) for p in paths]
     total=0
     for path in paths:
         with _open(path) as doc:
@@ -64,7 +72,9 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
     with _open(reference_path) as doc:
         if type(reference_page) is not int or not 1<=reference_page<=len(doc):
             raise ValueError("reference page not found")
-        ref,ref_map=_render(doc[reference_page-1],dpi)
+        page=doc[reference_page-1]
+        size=(page.rect.width,page.rect.height)
+        ref,ref_map=_render(page,dpi)
     roi=_rect(number_roi,ref.shape) if number_roi is not None else None
     automatic=anchors is None
     anchors=suggest_anchors(ref,(roi,) if roi else ()) if automatic else tuple(_rect(a,ref.shape) for a in anchors)
@@ -89,10 +99,10 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                         x,y,xx,yy=roi
                         item["number"]=asdict(propose_number(aligned[y:yy,x:xx],predictor))
                 results.append(item)
-    if len(results)!=total:
+    if len(results)!=total or any(fingerprint(p)!=h for p,h in zip(paths,hashes)):
         raise ValueError("source page count changed during analysis")
-    return {"schema":1,"analysis_dpi":dpi,"reference_page":reference_page,
-            "pages":results,"export_supported":False,
+    return {"schema":2,"source_sha256":hashes,"reference_size_points":size,"analysis_dpi":dpi,"reference_page":reference_page,
+            "pages":results,"export_supported":True,
             "anchors_pixels":anchors,"automatic_anchors":automatic}
 
 

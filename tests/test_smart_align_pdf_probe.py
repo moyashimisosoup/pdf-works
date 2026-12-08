@@ -30,7 +30,7 @@ def test_pdf_rotation_metadata_and_source_integrity(tmp_path):
     result=analyze(ref,[scan],normalized,dpi=72)
     assert [p["registration"]["rotation_cw"] for p in result["pages"]]==[180,0]
     assert all(p["review_required"] for p in result["pages"])
-    assert not result["export_supported"]
+    assert result["export_supported"]
     assert [hashlib.sha256(p.read_bytes()).digest() for p in (ref,scan)]==before
     # Physical mapping is for the displayed 180-degree page, not raw content.
     matrix=np.asarray(result["pages"][0]["display_points_matrix"])
