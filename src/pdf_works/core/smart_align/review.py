@@ -51,7 +51,7 @@ def preview_page(reference_path, scan_paths, report, source, page, *, dpi=120):
         corrected=None
         overflow=False
         blocked=bool(_visual_only_issues(scan) or scan.get_toc())
-        if proposal["registration"]["reason"]=="proposal" and not blocked:
+        if proposal["registration"]["reason"] in ("proposal","manual_proposal") and not blocked:
             output,overflow=place_page(out,scan,page-1,proposal["display_points_matrix"],
                                         report["reference_size_points"],allow_clipping=True)
             corrected=_image(output,dpi)

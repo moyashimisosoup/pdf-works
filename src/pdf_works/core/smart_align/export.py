@@ -110,7 +110,7 @@ def export_reviewed(scan_paths, report, reviews, destination):
             out=stack.enter_context(fitz.open())
             for r,key in zip(reviews,ordered):
                 p=proposed[key]
-                if r.get("confirmed") is not True or p["registration"]["reason"]!="proposal":
+                if r.get("confirmed") is not True or p["registration"]["reason"] not in ("proposal","manual_proposal"):
                     raise ValueError("unreviewed or unresolved page")
                 source=docs[key[0]-1]
                 page=source[key[1]-1]

@@ -41,3 +41,6 @@ New export.py accepts only explicitly reviewed complete page order and a schema-
 
 ## S4 review bridge
 review.py returns bounded grayscale before/reference/corrected images for one page; exact vector placement shared with final export, no intermediate image files. Displays paper-edge clipping and unsupported interactive content; no auto approval. Source and reference SHA-256 checked across review. Synthetic end-to-end test exercises PDF analysis, orientation, displacement, preview, export, byte-identical preview and saved render, and original hash protection. GUI/worker connection, real model bundling, multi-digit and real scan evaluation remain open.
+
+## S4 独立試験GUI（候補）
+起動: python -m pip install -e ".[desktop,smart-align-onnx]" の開発環境で python -m pdf_works.ui.smart_align_trial。見本は未記入・先頭ページ、同一書式。番号欄内側をドラッグ、固定印刷部は自動候補または4〜12箇所を手動指定。緑枠を確認後、ページ別の補正前/後/半透明重ね合わせ、番号訂正、切落し確認、手動角度/等方倍率/XY補正、確認して次へ、全件確認後別名保存。番号順は1人1ページのみ。位置補正のみなら入力順を維持。重複は停止。参照/原本のハッシュ再確認、子プロセスで解析/表示/保存、解析の進捗・中止、保存中は中止しない。モデルは検証済みローカルMNIST-12ファイルを明示指定、モデル無しでも手入力可能。自動取得・外部送信なし。本体メニュー/共有ワーカー/配布にはまだ統合しない。複数桁評価、表裏の別書式、実答案の性能、配布ライセンス、EXE、実機操作は未完。

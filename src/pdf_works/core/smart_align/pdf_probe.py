@@ -47,7 +47,7 @@ def _rect(values, shape):
 
 
 def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
-            reference_page=1, dpi=144, predictor=None):
+            reference_page=1, dpi=144, predictor=None, progress=None):
     """Analyze paths locally; return proposals only. No filenames or images in report.
 
     Source and page numbers are one-based in the supplied order. Matrices are
@@ -90,6 +90,7 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                 proposal=register(ref,gray,anchors)
                 item={"source":source_index,"page":page_index,
                       "registration":asdict(proposal),"display_points_matrix":None,
+                      "source_size_points":(page.rect.width,page.rect.height),
                       "number":None,"review_required":True}
                 if proposal.matrix is not None:
                     m=np.vstack([proposal.matrix,[0,0,1]])
@@ -100,12 +101,14 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                         x,y,xx,yy=roi
                         item["number"]=asdict(propose_number(aligned[y:yy,x:xx],predictor))
                 results.append(item)
+                if progress:
+                    progress(len(results),total)
     if (len(results)!=total or fingerprint(reference_path)!=ref_hash
             or any(fingerprint(p)!=h for p,h in zip(paths,hashes))):
         raise ValueError("source page count changed during analysis")
     return {"schema":2,"source_sha256":hashes,"reference_size_points":size,"reference_sha256":ref_hash,"analysis_dpi":dpi,"reference_page":reference_page,
             "pages":results,"export_supported":True,
-            "anchors_pixels":anchors,"automatic_anchors":automatic}
+            "anchors_pixels":anchors,"reference_shape":ref.shape,"automatic_anchors":automatic}
 
 
 def main(argv=None):
