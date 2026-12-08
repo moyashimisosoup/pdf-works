@@ -209,6 +209,11 @@ class Trial(QWidget):
         self.maximum.setValue(40)
         range_row.addWidget(self.maximum)
         m.addLayout(range_row)
+        self.number_image=Canvas()
+        self.number_image.setMinimumSize(120,75)
+        self.number_image.setMaximumHeight(110)
+        m.addWidget(QLabel("番号欄（補正後）"))
+        m.addWidget(self.number_image)
         self.number=QLineEdit()
         self.number.setPlaceholderText("出席番号")
         m.addWidget(self.number)
@@ -328,6 +333,7 @@ class Trial(QWidget):
         self.accept_anchors.setChecked(False)
         self.list.clear()
         self.review_canvas.set_image(None)
+        self.number_image.set_image(None)
         self.reference_canvas.anchors=list(self.anchors)
         self.reference_canvas.update()
         self.update_controls()
@@ -421,6 +427,9 @@ class Trial(QWidget):
             self.reviews.clear()
             self.refresh_rows()
         self.update_controls()
+        if value and self.number.isEnabled():
+            self.number.setFocus()
+            self.number.selectAll()
 
     def invalidate_current_review(self,*_):
         self.reviews.pop(self.list.currentRow(),None)
@@ -438,6 +447,7 @@ class Trial(QWidget):
         self.preview=None
         self.preview_index=None
         self.review_canvas.set_image(None)
+        self.number_image.set_image(None)
         self.clipping.setChecked(False)
         p=self.report["pages"][index]
         self.number.setText(str(self.reviews.get(index,{}).get("number") or
@@ -450,6 +460,8 @@ class Trial(QWidget):
         self.preview=data
         self.preview_index=index
         self.draw_review()
+        self.number_image.image=self.number_crop()
+        self.number_image.update()
         if data["unsupported_features"]:
             self.status.setText("注釈・フォーム等があり、出力できません。")
         elif data["corrected"] is None:
@@ -464,17 +476,21 @@ class Trial(QWidget):
             self.number.setFocus()
             self.number.selectAll()
 
+    def number_crop(self):
+        if not self.preview or self.roi is None or self.preview["corrected"] is None:
+            return QImage()
+        image=to_image(self.preview["corrected"])
+        x,y,xx,yy=self.roi
+        w,h=image.width(),image.height()
+        return image.copy(int(x*w),int(y*h),max(1,round((xx-x)*w)),
+                          max(1,round((yy-y)*h)))
+
     def draw_review(self,*_):
         if not self.preview:
             return
         mode=self.view_mode.currentIndex()
         if mode==3 and self.roi and self.preview["corrected"] is not None:
-            image=to_image(self.preview["corrected"])
-            x,y,xx,yy=self.roi
-            w,h=image.width(),image.height()
-            crop=image.copy(int(x*w),int(y*h),max(1,round((xx-x)*w)),
-                            max(1,round((yy-y)*h)))
-            self.review_canvas.image=crop
+            self.review_canvas.image=self.number_crop()
             self.review_canvas.overlay=QImage()
             self.review_canvas.roi=None
             self.review_canvas.update()

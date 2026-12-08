@@ -71,6 +71,8 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
         win.start_analysis()
         wait(app,lambda:win.job is None and win.preview is not None)
         assert win.preview["corrected"] is not None,win.status.text()
+        assert not win.number_image.image.isNull()
+        assert win.number_image.image.width()<win.preview["corrected"]["width"]
         assert not win.confirm_button.isEnabled()
         win.accept_anchors.setChecked(True)
         for n in (12,3):
