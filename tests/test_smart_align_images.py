@@ -84,3 +84,26 @@ def test_auto_anchor_suggestions():
     assert result.rotation_cw==180
     with pytest.raises(ValueError):
         suggest_anchors(np.full_like(ref,255))
+
+
+def test_reference_print_mask_and_blank_guard():
+    from pdf_works.core.smart_align.digits import propose_with_reference
+    reference=np.full((60,90),255,np.uint8)
+    cv2.rectangle(reference,(3,3),(86,56),0,1)
+    roi=reference.copy()
+    cv2.putText(roi,"7",(35,43),cv2.FONT_HERSHEY_SIMPLEX,1.3,0,2)
+    before=roi.copy()
+    def fake(tensor):
+        return np.eye(10)[7]
+    result=propose_with_reference(roi,reference,fake)
+    assert result.text=="7",result
+    assert result.reason=="reference_filtered_review_required"
+    assert np.array_equal(roi,before)
+    assert propose_with_reference(reference,reference,fake).text is None
+
+
+def test_dense_reference_print_abstains():
+    from pdf_works.core.smart_align.digits import propose_with_reference
+    reference=np.full((60,90),255,np.uint8)
+    reference[:,::2]=0
+    assert propose_with_reference(reference,reference,lambda _:np.eye(10)[1]).text is None

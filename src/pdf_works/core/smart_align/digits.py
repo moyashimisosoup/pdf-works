@@ -119,3 +119,35 @@ def propose_number(roi, predictor, *, max_digits=4):
         if p[order[-1]]<0.85 or p[order[-1]]-p[order[-2]]<0.20:
             return DigitSuggestion(None,tuple(scores),"low_model_score")
     return DigitSuggestion("".join(digits),tuple(scores),"manual_review_required")
+
+
+def propose_with_reference(roi, reference, predictor, *, max_digits=4):
+    """Conservative fixed-print removal against an aligned blank-form ROI.
+
+    Mask a small neighborhood around reference printing; preserve the raw
+    source and never auto-confirm a suggestion. If a printed line overlaps
+    handwriting, masking can remove strokes, so disagreement is held.
+    """
+    if (not isinstance(roi,np.ndarray) or not isinstance(reference,np.ndarray)
+            or roi.shape!=reference.shape or roi.ndim!=2
+            or roi.dtype!=np.uint8 or reference.dtype!=np.uint8
+            or not 1<=roi.size<=500_000):
+        raise ValueError("invalid matched ROI")
+    paper=float(np.percentile(reference,90))
+    printed=(reference.astype(np.float32)<paper-35).astype(np.uint8)
+    count=int(printed.sum())
+    if count<max(8,round(roi.size*.002)):
+        return propose_number(roi,predictor,max_digits=max_digits)
+    # Allow a residual one-pixel registration error. Do not invent hidden strokes.
+    mask=cv2.dilate(printed,np.ones((3,3),np.uint8)).astype(bool)
+    if mask.mean()>.40:
+        return DigitSuggestion(None,(),"printed_region_too_dense")
+    cleaned=roi.copy()
+    cleaned[mask]=np.uint8(np.percentile(roi,90))
+    filtered=propose_number(cleaned,predictor,max_digits=max_digits)
+    if filtered.text is None:
+        return filtered
+    raw=propose_number(roi,predictor,max_digits=max_digits)
+    if raw.text is not None and raw.text!=filtered.text:
+        return DigitSuggestion(None,(),"reference_disagreement")
+    return DigitSuggestion(filtered.text,filtered.scores,"reference_filtered_review_required")

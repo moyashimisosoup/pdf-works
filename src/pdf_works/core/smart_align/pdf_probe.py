@@ -9,7 +9,7 @@ import fitz
 import numpy as np
 
 from .anchors import suggest_anchors
-from .digits import MnistOnnx, propose_number
+from .digits import MnistOnnx, propose_with_reference
 from .registration import aligned_preview, register
 
 
@@ -99,7 +99,7 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                     if roi and predictor is not None:
                         aligned=aligned_preview(gray,ref.shape,proposal)
                         x,y,xx,yy=roi
-                        item["number"]=asdict(propose_number(aligned[y:yy,x:xx],predictor))
+                        item["number"]=asdict(propose_with_reference(aligned[y:yy,x:xx],ref[y:yy,x:xx],predictor))
                 results.append(item)
                 if progress:
                     progress(len(results),total)
