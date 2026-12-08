@@ -140,3 +140,32 @@ def test_spool_cancel_before_first_page(app,tmp_path):
     finally:
         job.join(5)
     assert not target.exists()
+
+
+def test_spool_thread_mixed_orientation_virtual_pdf(app,tmp_path):
+    import fitz
+    from pdf_works.ui.print_dialog import SpoolThread
+    target=tmp_path/"mixed.pdf"
+    printer=virtual_printer(QPrinter(QPrinter.PrinterMode.HighResolution),target)
+    layouts=[]
+    for direction in (QPageLayout.Orientation.Portrait,QPageLayout.Orientation.Landscape):
+        assert printer.setPageOrientation(direction)
+        layouts.append((*layout_rects(printer),direction))
+    image=QImage(300,300,QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.black)
+    job=SpoolThread(printer,2)
+    job.start()
+    try:
+        for i,layout in enumerate(layouts):
+            area=layout[1]
+            rect=placement((72,72),(area.width(),area.height()),"actual")
+            job.submit(rect,image,layout)
+            assert job.events.get(timeout=15)==(("page",1,"") if i==0 else ("done",2,""))
+    finally:
+        job.cancelled.set()
+        job.join(15)
+    assert not job.is_alive()
+    with fitz.open(target) as doc:
+        assert len(doc)==2
+        assert doc[0].rect.height>doc[0].rect.width
+        assert doc[1].rect.width>doc[1].rect.height

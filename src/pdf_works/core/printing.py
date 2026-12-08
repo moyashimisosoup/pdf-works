@@ -55,6 +55,32 @@ def edited_document(registry, pages, fine, configs):
             yield doc
 
 
+def choose_placement(size, areas, mode):
+    """Choose greatest fitted scale, preferring the driver's initial orientation on ties."""
+    choices = []
+    for i, area in enumerate(areas):
+        try:
+            rect = placement(size,area,mode)
+        except ValueError:
+            continue
+        choices.append((rect[2]/size[0], -i, rect))
+    if not choices:
+        raise ValueError("いずれの用紙方向でも印刷可能領域に収まりません")
+    _, negative_index, rect = max(choices)
+    return rect, -negative_index
+
+
+def inspect_print_choices(registry,pages,fine,configs,areas,mode):
+    if not 1 <= len(areas) <= 2:
+        raise ValueError("用紙方向の指定が不正です")
+    with edited_document(registry,pages,fine,configs) as doc:
+        result=[choose_placement((p.rect.width,p.rect.height),areas,mode) for p in doc]
+        plans=[rect for rect,_ in result]
+        if sum(pixel_budget(rect,PRINT_DPI) for rect in plans)>MAX_TOTAL_PIXELS:
+            raise ValueError("印刷の合計画素数上限を超えます。対象ページを減らしてください")
+        return plans,[i for _,i in result]
+
+
 def inspect_print(registry,pages,fine,configs,area,mode):
     """Validate every edited page before offering the print confirmation."""
     with edited_document(registry,pages,fine,configs) as doc:

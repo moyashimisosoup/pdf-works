@@ -49,3 +49,14 @@ def test_print_edited_snapshot(tmp_path):
     assert result["image"]["height"]==200
     assert len(result["image"]["samples"])==result["image"]["stride"]*200
     assert src.read_bytes()==original
+
+
+def test_auto_orientation_fits_both_shapes():
+    from pdf_works.core.printing import choose_placement
+    areas=[(300,500),(500,300)]
+    assert choose_placement((100,200),areas,"fit")[1]==0
+    assert choose_placement((200,100),areas,"fit")[1]==1
+    assert choose_placement((400,200),areas,"actual")[1]==1
+    assert choose_placement((100,100),areas,"fit")[1]==0
+    with pytest.raises(ValueError):
+        choose_placement((600,600),areas,"actual")

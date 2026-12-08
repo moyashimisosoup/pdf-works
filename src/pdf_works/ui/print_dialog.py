@@ -17,6 +17,10 @@ def layout_rects(printer):
     return layout.fullRect(QPageLayout.Unit.Point), layout.paintRect(QPageLayout.Unit.Point)
 
 
+def layout_signature(full, area):
+    return tuple(v for rect in (full,area) for v in (rect.x(),rect.y(),rect.width(),rect.height()))
+
+
 def raster_image(data):
     image = QImage(data["samples"], data["width"], data["height"],
                    data["stride"], QImage.Format.Format_RGB888).copy()
@@ -63,8 +67,8 @@ class SpoolThread(Thread):
         self.events = Queue()
         self.cancelled = Event()
 
-    def submit(self, rect, image):
-        self.commands.put_nowait((rect, image))
+    def submit(self, rect, image, layout=None):
+        self.commands.put_nowait((rect, image, layout))
 
     def run(self):
         painter = None
@@ -74,11 +78,16 @@ class SpoolThread(Thread):
         try:
             while sent < self.count and not self.cancelled.is_set():
                 try:
-                    rect, image = self.commands.get(timeout=.1)
+                    rect, image, layout = self.commands.get(timeout=.1)
                 except Empty:
                     continue
                 if self.cancelled.is_set():
                     break
+                if layout is not None:
+                    full, area, orientation = layout
+                    if (self.printer.pageLayout().orientation() != orientation
+                            and not self.printer.setPageOrientation(orientation)):
+                        raise RuntimeError("ドライバーが用紙方向の変更を受け付けません")
                 if painter is None:
                     painter = QPainter()
                     if not painter.begin(self.printer):
@@ -87,6 +96,12 @@ class SpoolThread(Thread):
                     raise RuntimeError("次の印刷ページを開始できません")
                 if self.cancelled.is_set():
                     break
+                if layout is not None:
+                    actual_full, actual_area = layout_rects(self.printer)
+                    if (self.printer.pageLayout().orientation() != orientation or
+                            not all(isclose(a,b,abs_tol=.5) for a,b in zip(
+                                layout_signature(full,area),layout_signature(actual_full,actual_area)))):
+                        raise RuntimeError("プリンターの用紙・余白がプレビューと一致しません")
                 draw_print_page(painter, self.printer, rect, image)
                 sent += 1
                 del image
@@ -178,6 +193,8 @@ class PrintDialog(QDialog):
         form.addRow("対象", self.scope)
         form.addRow("範囲", bounds)
         form.addRow("倍率", self.mode)
+        self.orientation = choices([("ドライバー設定に従う","fixed"),("ページごとに自動","auto")])
+        form.addRow("用紙方向", self.orientation)
         self.update_preview = QPushButton("プレビューを作成")
         self.update_preview.clicked.connect(self.inspect)
         right.addWidget(self.update_preview)
@@ -194,7 +211,7 @@ class PrintDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
         right.addWidget(self.print_button)
         right.addWidget(self.cancel_button)
-        for control in (self.scope, self.mode):
+        for control in (self.scope, self.mode, self.orientation):
             control.currentIndexChanged.connect(self.invalidate)
         for spin in (self.first, self.last):
             spin.valueChanged.connect(self.invalidate)
@@ -265,6 +282,9 @@ class PrintDialog(QDialog):
                        area=self.area, mode=self.mode.currentData())
         if dpi is not None:
             options["dpi"] = dpi
+        elif op == "print_inspect" and len(self.layouts)==2:
+            alternate=self.layouts[1][1]
+            options["alternate_area"]=(alternate.width(),alternate.height())
         self.pending = self.window._bridge.send(op, generation=self.window._generation, **options)
         if self.pending is None:
             self.failed("PDFワーカーが混雑しています")
@@ -285,7 +305,29 @@ class PrintDialog(QDialog):
         if copies > 1 and not self.printer.supportsMultipleCopies():
             self.failed("このドライバーでは複数部に未対応です。1部ずつ印刷してください")
             return
-        self.full, self.paint_area = layout_rects(self.printer)
+        original=self.printer.pageLayout().orientation()
+        full, area=layout_rects(self.printer)
+        self.layouts=[(full,area,original)]
+        self.duplex=self.printer.duplex()
+        if self.orientation.currentData()=="auto":
+            alternate=(QPageLayout.Orientation.Landscape if original==QPageLayout.Orientation.Portrait
+                       else QPageLayout.Orientation.Portrait)
+            try:
+                if not self.printer.setPageOrientation(alternate):
+                    raise RuntimeError("このプリンターでは自動方向に対応していません")
+                full, area=layout_rects(self.printer)
+                if self.printer.pageLayout().orientation()!=alternate:
+                    raise RuntimeError("プリンターの方向設定を取得できません")
+                self.layouts.append((full,area,alternate))
+            except Exception as exc:
+                self.failed(str(exc))
+                return
+            finally:
+                self.printer.setPageOrientation(original)
+            if self.printer.pageLayout().orientation()!=original:
+                self.failed("プリンターの元の方向を復元できません。設定し直してください")
+                return
+        self.full,self.paint_area,_=self.layouts[0]
         self.area = (self.paint_area.width(), self.paint_area.height())
         self.rows_in_job = rows
         self.index = 0
@@ -298,6 +340,8 @@ class PrintDialog(QDialog):
         self.send("print_inspect", rows)
 
     def render(self, dpi):
+        self.full,self.paint_area,_=self.layouts[self.layout_indices[self.index]]
+        self.area=(self.paint_area.width(),self.paint_area.height())
         self.send("print_render", [self.rows_in_job[self.index]], dpi)
 
     def navigate(self, delta):
@@ -326,6 +370,12 @@ class PrintDialog(QDialog):
                 self.plans = response["plans"]
                 if len(self.plans) != len(self.rows_in_job):
                     raise RuntimeError("事前検査のページ数が一致しません")
+                self.layout_indices=response.get("layout_indices",[0]*len(self.plans))
+                if (len(self.layout_indices)!=len(self.plans) or any(
+                        type(i) is not int or not 0<=i<len(self.layouts) for i in self.layout_indices)):
+                    raise RuntimeError("事前検査の用紙方向が不正です")
+                if len(set(self.layout_indices))>1 and self.duplex!=QPrinter.DuplexMode.DuplexNone:
+                    raise RuntimeError("縦横混在の自動方向は片面印刷で使用してください")
                 self.phase = "preview"
                 self.render(PREVIEW_DPI)
                 return
@@ -370,7 +420,7 @@ class PrintDialog(QDialog):
     def spool(self, rect, image):
         self.spool_since = monotonic()
         self.status.setText(f"プリンターに送信中 {self.index+1}/{len(self.rows_in_job)}ページ…")
-        self.job.submit(rect, image)
+        self.job.submit(rect, image, self.layouts[self.layout_indices[self.index]])
         self.sync()
 
     def poll_spool(self):
