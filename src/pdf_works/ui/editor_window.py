@@ -50,6 +50,7 @@ class EditWindow(MainWindow):
         self._single_page_export = False
         self._saved_snapshot: list[tuple[int, int]] | None = None
         self._saved_fine: list[int] | None = None
+        self._saved_geometry = None
         self._alignment_dialog = None
         self._geometry_dialog = None
         self.update_target = None
@@ -270,7 +271,12 @@ class EditWindow(MainWindow):
         self._geometry_dialog=dialog
         self._update_controls()
         try:
-            dialog.exec()
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.applied is not None:
+                rows,config=dialog.applied
+                self._session.set_geometry_many(rows,config)
+                self._refresh_pages(self._current_page,
+                                    [self._session.pages[i].instance_id for i in rows])
+                self.statusBar().showMessage("加工設定を編集に反映しました")
         finally:
             self._geometry_dialog=None
             dialog.deleteLater()
@@ -352,7 +358,7 @@ class EditWindow(MainWindow):
     def _optimize_source(self):
         if self._session is None or not self._pdf_path or self._page_output_busy():
             return
-        if self._dirty():
+        if self._dirty() or self._complex_pages():
             QMessageBox.information(
                 self, "未保存の編集",
                 "先に編集結果を別名保存し、そのPDFを開いてください。"
@@ -455,11 +461,18 @@ class EditWindow(MainWindow):
         self._add_request = rid
         self._update_controls()
 
+    def _has_geometry(self):
+        return bool(self._session and any(p.geometry_json is not None for p in self._session.pages))
+
+    def _selected_geometries(self):
+        configs=self._session.geometry_snapshot()
+        return [configs[i] for i in self._selected_rows()]
+
     def _complex_pages(self):
         if self._session is None:
             return False
         indices = [p.source_index for p in self._session.pages]
-        return len(indices) != len(set(indices)) or any(
+        return self._has_geometry() or len(indices) != len(set(indices)) or any(
             self._source_labels[i][0] != 0 for i in indices if i < len(self._source_labels))
 
     def _page_title(self, page):
@@ -494,7 +507,7 @@ class EditWindow(MainWindow):
             return
         rid = self._bridge.send(
             "extract_selected", generation=self._generation,
-            destination=str(target), pages=pages,
+            destination=str(target), pages=pages, geometries=self._selected_geometries(),
         )
         if rid is None:
             QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
@@ -528,6 +541,7 @@ class EditWindow(MainWindow):
         rid = self._bridge.send(
             "split_selected", generation=self._generation,
             destination_dir=folder, pages=pages, prefix=prefix,
+            geometries=self._selected_geometries(),
         )
         if rid is None:
             QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
@@ -559,7 +573,7 @@ class EditWindow(MainWindow):
         rid = self._bridge.send(
             "split_groups", generation=self._generation,
             destination_dir=folder, pages=snapshot, prefix=prefix,
-            **config,
+            geometries=self._session.geometry_snapshot(), **config,
         )
         if rid is None:
             QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
@@ -617,7 +631,7 @@ class EditWindow(MainWindow):
         self._update_controls()
         self.viewer.set_fine_rotation(
             self._session.pages[index].fine_tenths / 10.0
-            if self._session else 0.0
+            if self._session and self._session.pages[index].geometry_json is None else 0.0
         )
         self._sync_fine_controls()
         self._schedule_thumbnails()
@@ -786,7 +800,8 @@ class EditWindow(MainWindow):
         if self._session.snapshot() != self._saved_snapshot:
             return True
         baseline = self._saved_fine or [0] * len(self._session.pages)
-        return self._session.fine_snapshot() != baseline
+        return (self._session.fine_snapshot() != baseline or
+                self._session.geometry_snapshot() != (self._saved_geometry or [None]*len(self._session.pages)))
 
     def open_pdf(self, path):
         if self._page_output_busy():
@@ -803,6 +818,7 @@ class EditWindow(MainWindow):
         self._source_sizes = []
         self._saved_snapshot = None
         self._saved_fine = None
+        self._saved_geometry = None
         self._gallery_files = []
         self._gallery_sources = []
         self._gallery_order = []
@@ -819,7 +835,7 @@ class EditWindow(MainWindow):
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
-        if op in ("geometry_preview", "geometry_source", "geometry_export"):
+        if op in ("geometry_preview", "geometry_source", "geometry_export", "geometry_validate"):
             if self._geometry_dialog is not None:
                 self._geometry_dialog.reply(response)
             return
@@ -942,6 +958,7 @@ class EditWindow(MainWindow):
                 if not single:
                     self._saved_snapshot = self._session.snapshot() if self._session else None
                     self._saved_fine = self._session.fine_snapshot() if self._session else None
+                    self._saved_geometry = self._session.geometry_snapshot() if self._session else None
                 self.statusBar().showMessage("別名保存しました: " + response["destination"])
             else:
                 QMessageBox.warning(self, "保存できませんでした", response.get("message", "原因不明"))
@@ -953,6 +970,7 @@ class EditWindow(MainWindow):
             self._session = EditSession(len(self._source_sizes))
             self._saved_snapshot = self._session.snapshot()
             self._saved_fine = self._session.fine_snapshot()
+            self._saved_geometry = self._session.geometry_snapshot()
         if op in ("thumb", "render"):
             if response.get("epoch") != self._edit_epoch:
                 return
@@ -975,7 +993,7 @@ class EditWindow(MainWindow):
         rid = self._bridge.send("render", generation=self._generation,
             page=page.source_index, slot=self._current_page,
             rotation=page.rotation_delta, epoch=self._edit_epoch,
-            clip=region, scale=scale)
+            clip=region, scale=scale, geometry=page.geometry_config(), fine=page.fine_tenths)
         if rid is not None:
             self._latest_image_req = rid
 
@@ -1010,7 +1028,8 @@ class EditWindow(MainWindow):
         page = self._session.pages[slot]
         rid = self._bridge.send("thumb", generation=self._generation,
             page=page.source_index, slot=slot,
-            rotation=page.rotation_delta, epoch=self._edit_epoch)
+            rotation=page.rotation_delta, epoch=self._edit_epoch,
+            geometry=page.geometry_config(), fine=page.fine_tenths)
         if rid is not None:
             self._pending_thumbs.add(slot)
 
@@ -1030,10 +1049,15 @@ class EditWindow(MainWindow):
             w, h = self._source_sizes[p.source_index]
             if p.rotation_delta in (90, 270):
                 w, h = h, w
+            if p.geometry_json is not None:
+                from ..core.page_geometry import geometry
+                (w,h),_,_=geometry((w,h),p.geometry_config())
             self._sizes.append((w, h))
             mark = f" ↻{p.rotation_delta}°" if p.rotation_delta else ""
             if p.fine_tenths:
                 mark += f" ∠{p.fine_tenths / 10.0:+.1f}°"
+            if p.geometry_json is not None:
+                mark += " ◇加工"
             self.page_list.addItem(QListWidgetItem(f"{self._page_title(p)}{mark}"))
         selected = max(0, min(selected, len(self._sizes) - 1))
         self.page_list.setCurrentRow(
@@ -1093,6 +1117,7 @@ class EditWindow(MainWindow):
                     self._thumb_ready.discard(row)
                 self.viewer.set_fine_rotation(
                     self._session.pages[self._current_page].fine_tenths / 10.0
+                    if self._session.pages[self._current_page].geometry_json is None else 0.0
                 )
                 self._schedule_thumbnails()
                 self._update_controls()
@@ -1169,8 +1194,11 @@ class EditWindow(MainWindow):
         total = len(self._session.pages) if self._session else 0
         self.selection_label.setText(f"選択 {len(rows)}/{total} ページ")
         index = rows[0] if len(rows) == 1 else self._current_page
+        locked = bool(rows and any(self._session.pages[i].geometry_json is not None for i in rows))
         for key, button in self._edit_buttons.items():
             active = ready and bool(rows)
+            if key in ("left","right") and locked:
+                active = False
             if key == "delete":
                 active = active and len(rows) < total
             if key == "up":
@@ -1183,7 +1211,7 @@ class EditWindow(MainWindow):
         self.save_button.setEnabled(ready)
         self.align_button.setEnabled(not self._page_output_busy())
         for item in (self.fine_left, self.fine_right, self.fine_spin):
-            item.setEnabled(ready and bool(rows))
+            item.setEnabled(ready and bool(rows) and not locked)
         self._sync_fine_controls()
         has_tilt = bool(self._session and any(self._session.fine_snapshot()))
         self.extract_button.setToolTip(
@@ -1203,7 +1231,7 @@ class EditWindow(MainWindow):
         self.open_button.setEnabled(not self._page_output_busy())
         if hasattr(self, "roi_toggle"):
             self.roi_toggle.setEnabled(ready and not has_tilt and not self._complex_pages())
-            self.roi_toggle.setToolTip("複数原本・複製を含む場合は保存して開き直してください" if self._complex_pages() else "PDF上で範囲を指定")
+            self.roi_toggle.setToolTip("複数原本・複製・幾何加工を含む場合は保存して開き直してください" if self._complex_pages() else "PDF上で範囲を指定")
             self.roi_clear.setEnabled(ready and self.viewer.roi is not None)
             self.roi_export.setEnabled(ready and self.viewer.roi is not None and not has_tilt and not self._complex_pages())
             self.gallery_button.setEnabled(bool(self._gallery_files))
@@ -1231,11 +1259,12 @@ class EditWindow(MainWindow):
             return
         pages = self._session.snapshot()
         fine = self._session.fine_snapshot()
+        geometries = self._session.geometry_snapshot()
         if row is not None:
-            pages, fine = [pages[row]], [fine[row]]
+            pages, fine, geometries = [pages[row]], [fine[row]], [geometries[row]]
         rid = self._bridge.send("export", generation=self._generation,
             path=str(src), destination=str(target), pages=pages,
-            fine_angles=fine)
+            fine_angles=fine, geometries=geometries)
         if rid is None:
             QMessageBox.warning(self, "保存できません", "PDF処理が混雑しています。少し待って再試行してください。")
             return

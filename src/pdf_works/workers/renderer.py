@@ -89,11 +89,15 @@ def run_worker(requests: Any, results: Any) -> None:
                 response.update(
                     status="ok", destination=req["destination"], **details,
                 )
-            elif op in ("geometry_preview", "geometry_source", "geometry_export"):
+            elif op in ("geometry_preview", "geometry_source", "geometry_export", "geometry_validate"):
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core import page_geometry
-                if op == "geometry_source":
+                if op == "geometry_validate":
+                    page_geometry.validate_application(registry,req["pages"],req["fine"],
+                                                       req["config"],req["context_pages"])
+                    response.update(status="ok")
+                elif op == "geometry_source":
                     response.update(status="ok", **page_geometry.source_preview(
                         registry, req["pages"], req["fine"]))
                 elif op == "geometry_preview":
@@ -139,6 +143,15 @@ def run_worker(requests: Any, results: Any) -> None:
                 delta=req.get("rotation",0)
                 if delta not in (0,90,180,270):
                     raise ValueError("Invalid page rotation")
+                if req.get("geometry") is not None:
+                    from ..core.page_geometry import transformed
+                    with transformed(registry,[(page_no,delta)],[req.get("fine",0)],req["geometry"]) as adjusted:
+                        image=(render_region(adjusted,0,tuple(req["clip"]),float(req["scale"]))
+                               if op=="render" else render_thumbnail(adjusted,0))
+                    response.update(status="ok",page=page_no,image=image)
+                    try: results.put(response,timeout=1.0)
+                    except (queue.Full,ValueError,OSError): pass
+                    continue
                 source, local = registry.locate(page_no)
                 source.verify()
                 if source.path is None:
@@ -160,9 +173,9 @@ def run_worker(requests: Any, results: Any) -> None:
                     raise RuntimeError("PDF document is not open")
                 from ..core.export import save_edited_pdf
                 registry.protect_target(req["destination"])
-                with registry.export_source(req["pages"]) as (path, pages):
-                    count=save_edited_pdf(path,req["destination"],pages,
-                                          fine_angles=req.get("fine_angles"))
+                from ..core.page_geometry import session_source
+                with session_source(registry,req["pages"],req.get("fine_angles"),req.get("geometries")) as (path,pages,fine):
+                    count=save_edited_pdf(path,req["destination"],pages,fine_angles=fine)
                 response.update(status="ok",count=count,destination=req["destination"])
             elif op=="optimize_lossless":
                 if document is None or req.get("generation") != generation:
@@ -178,7 +191,8 @@ def run_worker(requests: Any, results: Any) -> None:
                     raise RuntimeError("PDF document is not open")
                 from ..core.export import save_edited_pdf
                 registry.protect_target(req["destination"])
-                with registry.export_source(req["pages"]) as (path, pages):
+                from ..core.page_geometry import session_source
+                with session_source(registry,req["pages"],configs=req.get("geometries")) as (path,pages,fine):
                     count = save_edited_pdf(path, req["destination"], pages)
                 response.update(status="ok", count=count,
                                 destination=req["destination"])
@@ -186,7 +200,8 @@ def run_worker(requests: Any, results: Any) -> None:
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.page_extract import split_selected_pdf
-                with registry.export_source(req["pages"]) as (path, pages):
+                from ..core.page_geometry import session_source
+                with session_source(registry,req["pages"],configs=req.get("geometries")) as (path,pages,fine):
                     files = split_selected_pdf(path, req["destination_dir"], pages, req["prefix"])
                 response.update(status="ok", count=len(files),
                                 files=[str(p) for p in files])
@@ -194,7 +209,8 @@ def run_worker(requests: Any, results: Any) -> None:
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 from ..core.page_partition import export_partitioned_pdf
-                with registry.export_source(req["pages"]) as (path, pages):
+                from ..core.page_geometry import session_source
+                with session_source(registry,req["pages"],configs=req.get("geometries")) as (path,pages,fine):
                     parts = export_partitioned_pdf(path, req["destination_dir"], pages, req["prefix"], req["mode"],
                                                    size=req.get("size"), boundaries=req.get("boundaries"))
                 response.update(status="ok",count=len(parts),

@@ -80,3 +80,39 @@ def test_reject_outline_before_export(tmp_path):
     with pytest.raises(ValueError):
         export(reg,[(0,0)],[0],config(),tmp_path/"out.pdf")
     assert not (tmp_path/"out.pdf").exists()
+
+
+def test_session_geometry_history_and_output(tmp_path):
+    from pdf_works.core.page_edit import EditSession
+    from pdf_works.core.page_geometry import session_source
+    from pdf_works.core.export import save_edited_pdf
+    import fitz
+    source=tmp_path/"source.pdf"
+    with fitz.open() as doc:
+        for text in ("ONE","TWO"):
+            doc.new_page(width=400,height=600).insert_text((100,150),text)
+        doc.save(source)
+    original=source.read_bytes()
+    reg=SourceRegistry()
+    with fitz.open(source) as doc: reg.register_initial(source,doc)
+    model=EditSession(2)
+    options=config(paper="A4",margin=10)
+    model.set_geometry_many([0],options)
+    assert model.geometry_snapshot()[1] is None
+    options["margin"]=99
+    assert model.geometry_snapshot()[0]["margin"]==10
+    model.duplicate_many([0])
+    assert model.geometry_snapshot()[1]==model.geometry_snapshot()[0]
+    model.set_geometry_many([1],None)
+    assert model.undo()
+    assert model.geometry_snapshot()[1] is not None
+    assert model.redo()
+    assert model.geometry_snapshot()[1] is None
+    target=tmp_path/"out.pdf"
+    with session_source(reg,model.snapshot(),model.fine_snapshot(),model.geometry_snapshot()) as (path,pages,fine):
+        save_edited_pdf(path,target,pages,fine)
+    with fitz.open(target) as doc:
+        assert [p.get_text().strip() for p in doc]==["ONE","ONE","TWO"]
+        assert doc[0].rect.width==pytest.approx(210*72/25.4,abs=.1)
+        assert doc[1].rect.width==pytest.approx(400)
+    assert source.read_bytes()==original

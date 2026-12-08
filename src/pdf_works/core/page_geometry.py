@@ -65,24 +65,54 @@ def geometry(size, config):
     return (ow,oh),(l,t,w-r,h-b),rect
 
 
-@contextmanager
-def transformed(registry, pages, fine, config):
+def validate_sources(registry, pages):
     import fitz
-    if not pages or len(pages) > 500 or len(fine) != len(pages):
-        raise ValueError("対象は1〜500ページです")
-    # Inspect original document structures BEFORE the legacy staging export.
     used = {registry.locate(index)[0] for index,_ in pages}
     for source in used:
         source.verify()
         if source.path is not None:
             with fitz.open(source.path) as doc:
                 validate_plain(doc)
+    return used
+
+
+def validate_application(registry, pages, fine, config, context_pages):
+    if not pages or len(pages) > 500 or len(pages) != len(fine):
+        raise ValueError("一度の加工対象は1〜500ページです")
+    validate_sources(registry, context_pages)
+    for (index,rotation), ticks in zip(pages,fine):
+        source,local=registry.locate(index)
+        w,h=source.sizes[local]
+        if rotation in (90,270):
+            w,h=h,w
+        geometry((w,h),config)
+
+
+@contextmanager
+def transformed(registry, pages, fine, config):
+    if not pages or len(pages) > 500:
+        raise ValueError("対象は1〜500ページです")
+    with transformed_many(registry,pages,fine,[config]*len(pages)) as output:
+        yield output
+
+
+@contextmanager
+def transformed_many(registry, pages, fine, configs):
+    import fitz
+    if (not pages or len(pages)>10000 or len(fine)!=len(pages)
+            or len(configs)!=len(pages)):
+        raise ValueError("ページ加工の指定が不正です")
+    used = validate_sources(registry,pages)
     with TemporaryDirectory(prefix="pdfworks-geometry-") as folder:
         stage = Path(folder)/"edited.pdf"
         with registry.export_source(pages) as (src,specs):
             save_edited_pdf(src,stage,specs,fine_angles=fine)
         with fitz.open(stage) as original, fitz.open() as output:
             for i in range(len(original)):
+                config=configs[i]
+                if config is None:
+                    output.insert_pdf(original,from_page=i,to_page=i)
+                    continue
                 page = original[i]
                 page.remove_rotation()
                 size,clip,target = geometry((page.rect.width,page.rect.height),config)
@@ -93,6 +123,24 @@ def transformed(registry, pages, fine, config):
             for source in used:
                 source.verify()
             yield output
+
+
+@contextmanager
+def session_source(registry,pages,fine=None,configs=None):
+    """A fully edited temporary source for legacy exclusive save/split paths."""
+    fine = [0]*len(pages) if fine is None else fine
+    configs = [None]*len(pages) if configs is None else configs
+    if len(fine)!=len(pages) or len(configs)!=len(pages):
+        raise ValueError("ページ加工の指定が不正です")
+    if not any(c is not None for c in configs):
+        with registry.export_source(pages) as (source,specs):
+            yield source,specs,fine
+        return
+    with TemporaryDirectory(prefix="pdfworks-session-") as folder:
+        path=Path(folder)/"session.pdf"
+        with transformed_many(registry,pages,fine,configs) as doc:
+            doc.save(str(path),garbage=1,deflate=False)
+        yield str(path),[(i,0) for i in range(len(pages))],[0]*len(pages)
 
 
 def preview(registry,pages,fine,config):
