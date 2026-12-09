@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .widgets.combo_box import SoftComboBox
 from .button_theme import BUTTON_STYLE
 from .theme import COMBO_STYLE
+from .dialog_theme import polish_dialog
 
 THUMB_LIMIT = 48
 MAX_PENDING = 3
@@ -83,11 +84,11 @@ class CropGallery(QDialog):
         self.setStyleSheet("""
             QDialog, QWidget { background:#FCFBF7; color:#351F39; }
             QListWidget { background:#FCFBF7; border:1px solid #D8D0D4;
-                          border-radius:15px; outline:none; }
-            QListWidget::item { border-radius:12px; margin:3px; padding:5px; }
+                          border-radius:8px; outline:none; }
+            QListWidget::item { border-radius:7px; margin:3px; padding:5px; }
             QListWidget::item:selected { background:#F0ECF4; color:#351F39; }
             QLabel#preview { background:white; border:1px solid #D8D0D4;
-                             border-radius:16px; }
+                             border-radius:8px; }
         """ + BUTTON_STYLE + COMBO_STYLE)
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 16, 16, 14)
@@ -169,6 +170,7 @@ class CropGallery(QDialog):
         splitter.addWidget(preview_container)
         splitter.setSizes([620, 390])
         root.addWidget(splitter, 1)
+        polish_dialog(self, root, primary=pdf_button)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)

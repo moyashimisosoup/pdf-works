@@ -1128,10 +1128,6 @@ class EditWindow(MainWindow):
         if hasattr(self, "_workspace") and self._workspace.overview:
             if op == "open":
                 self._workspace._apply_grid_size()
-            elif op == "thumb" and response.get("status") == "ok":
-                slot = response.get("page", -1)
-                if 0 <= slot < self.page_list.count():
-                    self.page_list.item(slot).setSizeHint(self.page_list.gridSize())
         if op == "open":
             self._update_controls()
 
@@ -1145,23 +1141,6 @@ class EditWindow(MainWindow):
             clip=region, scale=scale, geometry=page.geometry_config(), fine=page.fine_tenths)
         if rid is not None:
             self._latest_image_req = rid
-
-    def _queue_visible_thumbnails(self):
-        if not hasattr(self, "_workspace") or not self._workspace.overview:
-            return super()._queue_visible_thumbnails()
-        # Only visible grid cells plus a row of lookahead. Never request all
-        # page images just because the overview opens.
-        view = self.page_list
-        rect = view.viewport().rect()
-        margin = view.gridSize().height()
-        rect = rect.adjusted(0, -margin, 0, margin)
-        self._thumb_queue.clear()
-        for slot in range(view.count()):
-            if slot in self._thumb_ready or slot in self._pending_thumbs:
-                continue
-            if view.visualItemRect(view.item(slot)).intersects(rect):
-                self._thumb_queue.append(slot)
-        self._send_next_thumbnail()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape and self.isFullScreen():
@@ -1181,6 +1160,9 @@ class EditWindow(MainWindow):
             geometry=page.geometry_config(), fine=page.fine_tenths)
         if rid is not None:
             self._pending_thumbs.add(slot)
+        else:
+            self._thumb_queue.appendleft(slot)
+            self._schedule_thumbnails()
 
     def _refresh_pages(self, selected, selected_sources=None):
         if self._session is None:
@@ -1189,6 +1171,8 @@ class EditWindow(MainWindow):
         self._edit_epoch += 1
         self._latest_image_req = None
         self._thumb_ready.clear()
+        self._thumb_failed.clear()
+        self._thumb_visible.clear()
         self._pending_thumbs.clear()
         self._thumb_queue.clear()
         self._sizes = []
@@ -1207,7 +1191,7 @@ class EditWindow(MainWindow):
                 mark += f" ∠{p.fine_tenths / 10.0:+.1f}°"
             if p.geometry_json is not None:
                 mark += " ◇加工"
-            self.page_list.addItem(QListWidgetItem(f"{self._page_title(p)}{mark}"))
+            self.page_list.addItem(self._page_item(f"{self._page_title(p)}{mark}"))
         selected = max(0, min(selected, len(self._sizes) - 1))
         self.page_list.setCurrentRow(
             selected, QItemSelectionModel.SelectionFlag.NoUpdate
@@ -1264,6 +1248,7 @@ class EditWindow(MainWindow):
                     )
                     self.page_list.item(row).setIcon(QIcon())
                     self._thumb_ready.discard(row)
+                    self._thumb_failed.discard(row)
                 self.viewer.set_fine_rotation(
                     self._session.pages[self._current_page].fine_tenths / 10.0
                     if self._session.pages[self._current_page].geometry_json is None else 0.0

@@ -126,6 +126,9 @@ class SpoolThread(Thread):
             self.events.put((outcome, sent, detail))
 
 
+from .dialog_theme import polish_dialog
+
+
 class PrintDialog(QDialog):
     def __init__(self, window, initial_rows=None):
         super().__init__(window)
@@ -156,7 +159,8 @@ class PrintDialog(QDialog):
         root.addLayout(left, 3)
         root.addLayout(right, 2)
         self.preview = QLabel()
-        self.preview.setMinimumSize(430, 510)
+        self.preview.setMinimumSize(360, 410)
+        self.preview.setProperty("previewSurface", True)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.addWidget(self.preview, 1)
         nav = QHBoxLayout()
@@ -211,6 +215,8 @@ class PrintDialog(QDialog):
         self.cancel_button.clicked.connect(self.reject)
         right.addWidget(self.print_button)
         right.addWidget(self.cancel_button)
+        polish_dialog(self, root, form, primary=self.print_button)
+        root.setSpacing(16)
         for control in (self.scope, self.mode, self.orientation):
             control.currentIndexChanged.connect(self.invalidate)
         for spin in (self.first, self.last):

@@ -75,7 +75,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/test_gallery_ui.py -q
-      - name: Test Ctrl Shift page selection and batch editing
+      - name: Test full 40-page thumbnail sequence, long-document scroll and selection
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/test_editor_multiselect_ui.py -q
