@@ -24,6 +24,10 @@ if (package / "SHA256SUMS.txt").read_text(encoding="ascii").strip() != f"{sha}  
 with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     target = Path(tmp) / (u.CURRENT + "-" + "a" * 32)
     u.extract(archive, target)
+    icon = target / "_internal" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
+    source_icon = root / "src" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
+    if not icon.is_file() or icon.read_bytes() != source_icon.read_bytes():
+        raise SystemExit("Packaged launch icon mismatch")
     record = {"tag": u.CURRENT, "files": u._files(target)}
     (target / u.MANIFEST).write_text(json.dumps(record), encoding="utf-8")
     if not u.verified(target, u.CURRENT):
