@@ -1,0 +1,24 @@
+name: PDF Works online Setup evaluation
+on:
+  pull_request:
+    paths:
+      - "installer/online/**"
+      - "scripts/build_online_setup.ps1"
+      - "scripts/verify_online_setup.ps1"
+      - ".github/workflows/online-setup.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  online-setup:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native Windows Setup and test package guards
+        shell: pwsh
+        run: ./scripts/build_online_setup.ps1
+      - name: Install from public GitHub Release without credentials
+        shell: pwsh
+        run: ./scripts/verify_online_setup.ps1
+      # No distribution until runtime and actual installer acceptance are reviewed.
