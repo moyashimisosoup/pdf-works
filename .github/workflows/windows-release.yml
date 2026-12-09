@@ -41,13 +41,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content output/exe-package/corresponding-source.json
       - name: Test runtime and updater using actual distribution dependencies
+        timeout-minutes: 5
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           .\.venv-build\Scripts\python.exe -m pip install pytest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\.venv-build\Scripts\python.exe -m pytest -q
+          .\.venv-build\Scripts\python.exe -m pytest tests/test_update_check_ui.py tests/test_updater.py -vv -x -o faulthandler_timeout=30
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m pytest -q -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify update archive by extracting it and starting the exact packaged EXE
         shell: pwsh

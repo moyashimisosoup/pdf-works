@@ -97,7 +97,9 @@ def test_worker_progress(app):
         report("download", 1, 2)
         report("ready", 1, 1)
         return "target"
-    assert ui._run(None, "準備中", task) == ("target", "")
+    assert ui._run(None, "準備中", task, idle_ms=1000, total_ms=2000) == ("target", "")
+    assert ui._STAGE_SLOTS.acquire(timeout=2)
+    ui._STAGE_SLOTS.release()
 
 
 def test_stage_timeout_returns_without_waiting(app, monkeypatch):
