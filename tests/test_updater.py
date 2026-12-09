@@ -31,6 +31,10 @@ def test_numeric_versions_and_digest():
                            {"name": "SHA256SUMS.txt"}]}
     assert u.select_offer([release("v5.0.2-preview"), release("v5.0.10-preview")], "v5.0.1-preview").tag == "v5.0.10-preview"
     assert u.select_offer([release(u.CURRENT)], u.CURRENT) is None
+    setup = release("setup-online-v1.0.1")
+    next_app = release("v5.0.11-preview")
+    assert u.select_offer([setup, next_app], "v5.0.10-preview").tag == "v5.0.11-preview"
+    assert u.select_offer([setup], "v5.0.10-preview") is None
     bad = release("v5.0.2-preview")
     bad["assets"][0]["digest"] = ""
     with pytest.raises(ValueError):
