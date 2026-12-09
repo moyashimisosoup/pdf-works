@@ -4,11 +4,11 @@ on:
     paths:
       - "scripts/release_source_notices.py"
       - ".github/workflows/windows-release.yml"
-      - "release/approved-v5.0.11-preview.txt"
+      - "release/approved-v5.0.12-preview.txt"
   push:
     branches: [main]
     paths:
-      - "release/approved-v5.0.11-preview.txt"
+      - "release/approved-v5.0.12-preview.txt"
   workflow_dispatch:
     inputs:
       publish:
@@ -95,16 +95,15 @@ jobs:
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]
           test "$commit" = "$GITHUB_SHA"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            test "$tag" = "v5.0.11-preview"
-            test "$(cat ../release/approved-v5.0.11-preview.txt)" = "$tag"
+            test "$tag" = "v5.0.12-preview"
+            test "$(cat ../release/approved-v5.0.12-preview.txt)" = "$tag"
           fi
           # Never overwrite an existing release; a new version requires a new tag.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' "Windows x64 EXE preview. New original PDF Works launch/window icon. Use Help > Check for updates to download, verify and restart without extracting a ZIP. R4B: print preview, scoped printing, per-page auto orientation and a dedicated spool thread. R4C: unified PDF/image/print output. R5A/B: scan tone adjustment and vector page numbering/text stamps with before/after previews; selected pages can be processed while retaining the others. Raster enhancement removes searchable/vector content on processed pages; mixed orientation duplex is not supported. Physical printer and user PC acceptance remain unverified. Smart Align is not included. First installation: use the public online Setup. Manual ZIP extraction is a fallback; keep PDFWorks.exe and _internal together. AGPL-3.0-only; unsigned preview. If an older version stalls while checking updates, download this ZIP manually." "" > release-notes.md
-          cat SOURCE-AND-LICENSES.txt >> release-notes.md
+          printf '%s\n' '【更新内容】' '更新案内を短い日本語に変更しました。' 'ダウンロード・展開の進捗と処理段階を表示します。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' 'Smart Alignは含みません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
           uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)

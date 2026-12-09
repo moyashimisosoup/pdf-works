@@ -23,7 +23,7 @@ from zipfile import ZipFile
 REPO = "moyashimisosoup/pdf-works"
 ASSET = "pdf-works-windows-x64-preview.zip"
 EXE = "PDFWorks.exe"
-CURRENT = "v5.0.11-preview"
+CURRENT = "v5.0.12-preview"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
 HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
@@ -78,7 +78,7 @@ def _get(url, limit):
     return data
 
 
-def _download(url, destination, size, digest):
+def _download(url, destination, size, digest, progress=None):
     _safe_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "PDF-Works-Update/1"})
     hasher = hashlib.sha256()
@@ -91,6 +91,10 @@ def _download(url, destination, size, digest):
                     raise ValueError("配布サイズを超えています")
                 hasher.update(chunk)
                 output.write(chunk)
+                if progress:
+                    progress("download", total, size)
+    if progress:
+        progress("verify", 0, 0)
     if total != size or hasher.hexdigest() != digest:
         raise ValueError("更新ファイルの整合性が一致しません")
 
@@ -152,7 +156,7 @@ def _allowed(name):
         ".pdf", ".docx", ".xlsx", ".xls", ".csv", ".db", ".sqlite", ".sqlite3"
     )
 
-def extract(data, target):
+def extract(data, target, progress=None):
     import io
     target.mkdir(exist_ok=False)
     seen = set()
@@ -160,6 +164,10 @@ def extract(data, target):
         entries = archive.infolist()
         if len(entries) > 8000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
             raise ValueError("展開サイズが上限を超えています")
+        expanded = sum(e.file_size for e in entries)
+        written = 0
+        if progress:
+            progress("extract", 0, expanded)
         for entry in entries:
             name = entry.filename
             if (entry.is_dir() or not _allowed(name) or name.casefold() in seen
@@ -170,7 +178,11 @@ def extract(data, target):
             path = target.joinpath(*name.split("/"))
             path.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(entry) as source, path.open("xb") as dest:
-                shutil.copyfileobj(source, dest)
+                while chunk := source.read(1024 * 1024):
+                    dest.write(chunk)
+                    written += len(chunk)
+                    if progress:
+                        progress("extract", written, expanded)
     if not (target / EXE).is_file() or not (target / "_internal").is_dir():
         raise ValueError("更新パッケージが不足しています")
 
@@ -217,13 +229,15 @@ def verified(path, tag=None):
         return False
 
 
-def stage(offer, current):
+def stage(offer, current, progress=None):
     if version(offer.tag) is None or version(offer.tag) <= version(current):
         raise ValueError("旧版への更新はできません")
     base = root()
     base.mkdir(parents=True, exist_ok=True)
     if not _safe_ancestors(base):
         raise ValueError("安全でない更新先です")
+    report = progress or (lambda *_: None)
+    report("metadata", 0, 0)
     checksum = _get(DOWNLOAD + offer.tag + "/SHA256SUMS.txt", 4096).decode("ascii")
     match = re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+\*?" + re.escape(ASSET), checksum.strip())
     if not match or match[1].lower() != offer.sha256:
@@ -232,9 +246,11 @@ def stage(offer, current):
         raise ValueError("配布データが不正です")
     with tempfile.TemporaryDirectory(prefix="download-", dir=base) as work:
         archive = Path(work) / "package.zip"
-        _download(DOWNLOAD + offer.tag + "/" + ASSET, archive, offer.size, offer.sha256)
+        report("download", 0, offer.size)
+        _download(DOWNLOAD + offer.tag + "/" + ASSET, archive, offer.size, offer.sha256, report)
         candidate = Path(work) / "app"
-        extract(archive, candidate)
+        extract(archive, candidate, report)
+        report("probe", 0, 0)
         # Probe the self-contained EXE; PyInstaller must start with its own
         # runtime rather than inheriting the parent's frozen environment.
         env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1",
@@ -245,10 +261,12 @@ def stage(offer, current):
         )
         if probe.returncode:
             raise ValueError("新版の試験起動に失敗しました")
+        report("manifest", 0, 0)
         record = {"tag": offer.tag, "files": _files(candidate)}
         (candidate / MANIFEST).write_text(json.dumps(record), encoding="utf-8")
         final = base / (offer.tag + "-" + uuid.uuid4().hex)
         candidate.rename(final)
+    report("ready", 1, 1)
     return final
 
 
