@@ -20,8 +20,8 @@ using System.Drawing;
 [assembly:System.Reflection.AssemblyDescription("PDF Works online installer")]
 [assembly:System.Reflection.AssemblyProduct("PDF Works")]
 [assembly:System.Reflection.AssemblyCompany("PDF Works contributors")]
-[assembly:System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.1.0")]
 
 namespace PdfWorksSetup {
     internal sealed class Offer {
@@ -254,7 +254,7 @@ namespace PdfWorksSetup {
                 shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
                 shortcut=shell.CreateShortcut(temp);
                 shortcut.TargetPath=exe;shortcut.WorkingDirectory=Path.GetDirectoryName(exe);
-                shortcut.Description="PDF Works";shortcut.IconLocation=exe+",0";shortcut.Save();
+                shortcut.Description="PDF Works";shortcut.IconLocation=Path.Combine(Path.GetDirectoryName(exe),"PDFWorks.ico")+",0";shortcut.Save();
                 Guard.CheckExisting(temp);Guard.CheckExisting(link);File.Move(temp,link);
             } finally {
                 if(shortcut!=null)Marshal.FinalReleaseComObject(shortcut);
@@ -303,6 +303,12 @@ namespace PdfWorksSetup {
                     token.ThrowIfCancellationRequested();
                     Preflight(desktop);
                     Guard.CheckExisting(payload);
+                    // Dedicated installer-owned icon keeps shortcuts stable even
+                    // while the original launcher redirects to a newer version.
+                    using(var icon=typeof(Installer).Assembly.GetManifestResourceStream("PdfWorksSetup.AppIcon")) {
+                        if(icon==null || icon.Length>500000)throw new InvalidDataException("アイコンが不正です。");
+                        using(var outIcon=new FileStream(Path.Combine(payload,"PDFWorks.ico"),FileMode.CreateNew,FileAccess.Write,FileShare.None))icon.CopyTo(outIcon);
+                    }
                     Directory.Move(payload,Target);installed=true;
                     string exe=Path.Combine(Target,Package.Exe);
                     string result="インストールが完了しました。";
@@ -328,7 +334,7 @@ namespace PdfWorksSetup {
         CancellationTokenSource cancel;
         bool busy,done;
         internal SetupForm() {
-            Text="PDF Works セットアップ";StartPosition=FormStartPosition.CenterScreen;
+            Text="PDF Works セットアップ";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;
             ClientSize=new Size(500,305);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
             Font=new Font("Meiryo UI",10);AutoScaleMode=AutoScaleMode.Dpi;
             var root=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(22),ColumnCount=1,RowCount=6};

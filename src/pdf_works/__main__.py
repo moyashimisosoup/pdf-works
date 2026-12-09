@@ -14,6 +14,11 @@ def main() -> int:
     args = sys.argv[1:]
     app = QApplication([sys.argv[0]])
     app.setStyle("Fusion")
+    from PySide6.QtGui import QIcon
+    icon = QIcon(str(Path(__file__).resolve().parent / "resources" / "icons" / "pdfworks.ico"))
+    if icon.isNull() and getattr(sys, "frozen", False):
+        return 7
+    app.setWindowIcon(icon)
     if args and args[0] == "--update-smoke":
         if args != ["--update-smoke", updater.CURRENT]:
             return 2
@@ -98,6 +103,7 @@ def main() -> int:
     load_local_fonts(chosen)
     app.setFont(font_for_preset(chosen))
     window = EditWindow()
+    window.setWindowIcon(icon)
     window.show()
     if activated:
         def commit():

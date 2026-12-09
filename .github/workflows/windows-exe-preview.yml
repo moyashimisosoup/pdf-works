@@ -5,6 +5,7 @@ on:
     paths:
       - "src/**"
       - "scripts/build_windows_preview.ps1"
+      - "src/pdf_works/resources/icons/**"
       - "scripts/package_windows_preview.py"
       - "scripts/collect_release_notices.py"
       - "LICENSE"
