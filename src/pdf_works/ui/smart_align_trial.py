@@ -145,13 +145,15 @@ class Canvas(QWidget):
 
 
 class Trial(QWidget):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None, *, initial_scans=(), integrated=False):
+        super().__init__(parent)
+        self.integrated=integrated
+        self.output_path=None
         self.setWindowTitle("PDF Works | 答案自動整列・試験版")
         self.resize(1100,760)
         self.reference=None
         self.reference_sha=None
-        self.scans=[]
+        self.scans=list(initial_scans)
         self.model=None
         self.roi=None
         self.anchors=[]
@@ -172,7 +174,9 @@ class Trial(QWidget):
         for b in (self.ref_button,self.scan_button,self.model_button,self.analyze_button,self.cancel_button):
             bar.addWidget(b)
         root.addLayout(bar)
-        self.info=QLabel("未記入の見本PDFを選択してください。")
+        self.info=QLabel("答案PDFを引き継ぎました。未記入の見本PDFを選択してください。" if self.scans else "未記入の見本PDFを選択してください。")
+        self.info.setTextFormat(Qt.TextFormat.PlainText)
+        self.info.setWordWrap(True)
         root.addWidget(self.info)
         self.progress=QProgressBar()
         self.progress.setTextVisible(True)
@@ -232,6 +236,10 @@ class Trial(QWidget):
         m.addWidget(self.confirm_button)
         self.save_button=QPushButton("補正済みPDFを保存")
         m.addWidget(self.save_button)
+        self.open_output_button=QPushButton("保存したPDFを本体で開く")
+        self.open_output_button.setVisible(integrated)
+        self.open_output_button.clicked.connect(self.open_saved)
+        m.addWidget(self.open_output_button)
         split.addWidget(mid)
         right=QWidget()
         r=QVBoxLayout(right)
@@ -242,6 +250,7 @@ class Trial(QWidget):
         r.addWidget(self.review_canvas,1)
         self.status=QLabel("未解析")
         self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         r.addWidget(self.status)
         split.addWidget(right)
         split.setSizes([350,230,460])
@@ -333,10 +342,12 @@ class Trial(QWidget):
         self.manual_button.setEnabled(idle and self.report is not None and self.list.currentRow()>=0)
         self.save_button.setEnabled(idle and self.report is not None and self.anchor_accepted
                                     and len(self.reviews)==len(self.report["pages"]))
+        self.open_output_button.setEnabled(idle and bool(self.output_path))
         self.review_count.setText(f"確認 {len(self.reviews)} / {len(self.report['pages'])}"
                                   if self.report else "答案一覧")
 
     def invalidate(self):
+        self.output_path=None
         self.report=None
         self.reviews={}
         self.preview=None
@@ -610,13 +621,28 @@ class Trial(QWidget):
                 self.list.setCurrentRow(issues[0][0])
                 return
             reviews=[reviews[int(i)] for i in order]
-        dest,_=QFileDialog.getSaveFileName(self,"新しいPDFに保存","","PDF (*.pdf)")
+        proposal=Path(self.scans[0]).with_name(Path(self.scans[0]).stem+"_aligned.pdf")
+        dest,_=QFileDialog.getSaveFileName(self,"新しいPDFに保存",str(proposal),"PDF (*.pdf)")
         if dest:
-            if QMessageBox.question(self,"保存確認",f"{len(reviews)}ページを別名保存します。原本は変更しません。")!=QMessageBox.StandardButton.Yes:
+            dest=str(Path(dest).with_suffix(".pdf")) if Path(dest).suffix.lower()!=".pdf" else dest
+            if Path(dest).resolve()==Path(self.reference).resolve():
+                self.status.setText("見本PDFには上書きできません。")
+                return
+            if QMessageBox.question(self,"保存確認",f"{len(reviews)}ページを別名保存します。原本は変更しません。",
+                                    QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                                    QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
                 return
             self.launch("export",dict(reference_path=self.reference,scan_paths=self.scans,
                         report=self.report,reviews=reviews,destination=dest),
-                        lambda result:self.status.setText(f"保存完了：{result['pages']}ページ"))
+                        lambda result:self.saved(dest,result))
+
+    def saved(self,dest,result):
+        self.output_path=dest
+        self.status.setText(f"保存完了：{result['pages']}ページ")
+
+    def open_saved(self):
+        if self.integrated and self.job is None and self.output_path:
+            self.parentWidget().accept_output(self.output_path)
 
     def closeEvent(self,event):
         if self.job:

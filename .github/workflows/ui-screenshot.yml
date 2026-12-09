@@ -45,6 +45,10 @@ jobs:
         run: python scripts/install_fonts.py
       - name: Create synthetic 40-page PDF
         run: python scripts/generate_test_pdf.py tests/sample_40.pdf --pages 40
+      - name: Test integrated Smart Align source gate and reviewed output
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest tests/test_smart_align_trial_ui.py -q
       - name: Test scan enhancement and vector stamps
         env:
           QT_QPA_PLATFORM: offscreen

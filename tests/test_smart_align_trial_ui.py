@@ -104,3 +104,35 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
             win.cancel()
             wait(app,lambda:win.job is None)
         win.close()
+
+
+def test_integrated_source_gate_and_output(tmp_path):
+    from types import SimpleNamespace
+    from pdf_works.core.page_edit import EditSession
+    from pdf_works.ui.smart_align_dialog import SmartAlignDialog, current_source
+    app=QApplication.instance() or QApplication([])
+    source=str(tmp_path/"source.pdf")
+    session=EditSession(2)
+    w=SimpleNamespace(_session=session,_pdf_path=source,_source_sizes=[(300,400)]*2,
+                      _dirty=lambda:False)
+    assert current_source(w)==source
+    session.reverse()
+    with pytest.raises(ValueError):
+        current_source(w)
+    session.undo()
+    assert current_source(w)==source
+    session.rotate(0,90)
+    with pytest.raises(ValueError):
+        current_source(w)
+    w._session=None
+    assert current_source(w) is None
+    d=SmartAlignDialog(None,[source])
+    assert d.trial.scans==[source]
+    assert not d.trial.open_output_button.isEnabled()
+    output=str(tmp_path/"out.pdf")
+    d.trial.saved(output,{"pages":2})
+    d.trial.update_controls()
+    assert d.trial.open_output_button.isEnabled()
+    d.trial.open_saved()
+    assert d.output_path==output
+    assert d.result()==int(d.DialogCode.Accepted)
