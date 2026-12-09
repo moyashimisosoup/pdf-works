@@ -124,3 +124,15 @@ def test_stage_cancel_preserves_active_and_does_not_publish(tmp_path, monkeypatc
     assert u.read_pointer(tmp_path, "active.txt") == old
     assert not list(tmp_path.glob("download-*"))
     assert not list(tmp_path.glob("v5.0.2-preview-*"))
+
+
+def test_managed_location_requires_same_safe_verified_directory(tmp_path):
+    base = tmp_path / "versions"
+    base.mkdir()
+    target = managed(base, "v5.0.13-preview", "a")
+    assert u.managed_location(base, target, "v5.0.13-preview") == target
+    assert u.managed_location(base, target, "v5.0.12-preview") is None
+    outside = managed(tmp_path, "v5.0.13-preview", "b")
+    assert u.managed_location(base, outside, "v5.0.13-preview") is None
+    (target / "_internal" / "runtime.dll").write_bytes(b"tampered")
+    assert u.managed_location(base, target, "v5.0.13-preview") is None
