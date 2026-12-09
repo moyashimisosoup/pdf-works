@@ -22,6 +22,13 @@ if ($LASTEXITCODE -ne 0) { throw "Fallback font verification failed" }
 # Never package local PDF files, caches or user settings.
 & $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --collect-binaries onnxruntime --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
 if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
+# Smart Align uses still-image operations only. Omit the optional external
+# OpenCV video I/O plugin; keep the wheel's third-party notices intact.
+$video = Join-Path $root 'output/exe-dist/PDFWorks/_internal/cv2/opencv_videoio_ffmpeg4140_64.dll'
+if (Test-Path -LiteralPath $video -PathType Leaf) { Remove-Item -LiteralPath $video }
+if (Get-ChildItem -LiteralPath (Join-Path $root 'output/exe-dist/PDFWorks') -Recurse -File -Filter '*ffmpeg*.dll') {
+    throw 'Unexpected video codec DLL: review new dependency before distribution'
+}
 $exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
 $tag = (& $python -c "from pdf_works.updater import CURRENT; print(CURRENT)").Trim()
 $env:QT_QPA_PLATFORM = 'offscreen'

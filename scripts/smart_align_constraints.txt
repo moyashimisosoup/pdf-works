@@ -1,5 +1,5 @@
 # Exact installed versions from successful Windows trial CI 47987778898.
-# Applies only to independent trial build, not main or other applications.
+# Shared by the independent trial and integrated PDF Works build only.
 altgraph==0.17.5
 flatbuffers==25.12.19
 numpy==2.5.5
