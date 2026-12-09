@@ -8,9 +8,10 @@ import shutil
 import collect_release_notices as base
 
 
-def main():
-    base.DIST=(base.ROOT/"output/smart-align-dist/PDFWorks").resolve()
-    base.OUT=base.DIST/"_internal"/"legal"
+def main(*, integrated=False):
+    if not integrated:
+        base.DIST=(base.ROOT/"output/smart-align-dist/PDFWorks").resolve()
+        base.OUT=base.DIST/"_internal"/"legal"
     base.main()
     inventory=base.OUT/"dependency-inventory.json"
     data=json.loads(inventory.read_text(encoding="utf-8"))
@@ -55,7 +56,12 @@ def main():
         p.relative_to(base.DIST).as_posix() for p in base.DIST.rglob("*") if p.is_file()))+"\n",
         encoding="utf-8")
     print("Unresolved notice inventory:",missing)
+    if integrated and missing:
+        raise RuntimeError("Resolve dependency notices before integrated package build")
 
 
 if __name__=="__main__":
-    main()
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--main",action="store_true")
+    main(integrated=parser.parse_args().main)
