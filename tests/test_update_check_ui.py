@@ -98,3 +98,61 @@ def test_worker_progress(app):
         report("ready", 1, 1)
         return "target"
     assert ui._run(None, "準備中", task) == ("target", "")
+
+
+def test_stage_timeout_returns_without_waiting(app, monkeypatch):
+    release = Event()
+    finished = Event()
+    monkeypatch.setattr(ui, "_show_error", lambda *args: None)
+    def task(report):
+        try:
+            report("download", 0, 100)
+            release.wait(10)
+            report("download", 100, 100)
+            pytest.fail("cancelled stage must not continue")
+        except ui.updater.UpdateCancelled:
+            pass
+        finally:
+            finished.set()
+    started = monotonic()
+    try:
+        target, error = ui._run(None, "準備中", task, idle_ms=100, total_ms=1000)
+        assert target is None and error and monotonic() - started < 2
+        assert ui._run(None, "準備中", task)[0] is None
+    finally:
+        release.set()
+        assert finished.wait(2)
+    # Wait for the isolated worker to release its slot, not for a network call.
+    assert ui._STAGE_SLOTS.acquire(timeout=2)
+    ui._STAGE_SLOTS.release()
+
+
+def test_stage_cancel_returns_without_waiting(app):
+    release = Event()
+    finished = Event()
+    def task(report):
+        try:
+            report("probe", 0, 0)
+            release.wait(10)
+            report("ready", 1, 1)
+        except ui.updater.UpdateCancelled:
+            pass
+        finally:
+            finished.set()
+        return "late target"
+    def close():
+        for dialog in app.topLevelWidgets():
+            if dialog.objectName() == "updateStageProgress" and dialog.isVisible():
+                dialog.reject()
+                return
+        QTimer.singleShot(20, close)
+    QTimer.singleShot(100, close)
+    started = monotonic()
+    try:
+        assert ui._run(None, "準備中", task) == (None, "")
+        assert monotonic() - started < 2
+    finally:
+        release.set()
+        assert finished.wait(2)
+    assert ui._STAGE_SLOTS.acquire(timeout=2)
+    ui._STAGE_SLOTS.release()

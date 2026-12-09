@@ -44,6 +44,10 @@ class Offer:
     notes: str = ""
 
 
+class UpdateCancelled(RuntimeError):
+    pass
+
+
 def version(tag):
     m = TAG.fullmatch(tag)
     return tuple(map(int, m.groups())) if m else None
@@ -85,7 +89,8 @@ def _download(url, destination, size, digest, progress=None):
     total = 0
     with urllib.request.build_opener(_Redirect()).open(req, timeout=20) as response:
         with destination.open("xb") as output:
-            while chunk := response.read(1024 * 1024):
+            read = getattr(response, 'read1', response.read)
+            while chunk := read(1024 * 1024):
                 total += len(chunk)
                 if total > size:
                     raise ValueError("配布サイズを超えています")
@@ -187,7 +192,7 @@ def extract(data, target, progress=None):
         raise ValueError("更新パッケージが不足しています")
 
 
-def _files(path):
+def _files(path, heartbeat=None):
     result = {}
     directories = set()
     count = 0
@@ -209,6 +214,8 @@ def _files(path):
                 raise ValueError("管理外のファイルがあります")
             with item.open("rb") as handle:
                 result[relative] = hashlib.file_digest(handle, "sha256").hexdigest()
+            if heartbeat:
+                heartbeat("manifest", 0, 0)
     expected_dirs = {str(parent) for name in result for parent in PurePosixPath(name).parents if str(parent) != '.'}
     if directories != expected_dirs:
         raise ValueError("管理外のフォルダがあります")
@@ -232,12 +239,12 @@ def verified(path, tag=None):
 def stage(offer, current, progress=None):
     if version(offer.tag) is None or version(offer.tag) <= version(current):
         raise ValueError("旧版への更新はできません")
+    report = progress or (lambda *_: None)
+    report("metadata", 0, 0)
     base = root()
     base.mkdir(parents=True, exist_ok=True)
     if not _safe_ancestors(base):
         raise ValueError("安全でない更新先です")
-    report = progress or (lambda *_: None)
-    report("metadata", 0, 0)
     checksum = _get(DOWNLOAD + offer.tag + "/SHA256SUMS.txt", 4096).decode("ascii")
     match = re.fullmatch(r"([a-fA-F0-9]{64})[ \t]+\*?" + re.escape(ASSET), checksum.strip())
     if not match or match[1].lower() != offer.sha256:
@@ -262,9 +269,10 @@ def stage(offer, current, progress=None):
         if probe.returncode:
             raise ValueError("新版の試験起動に失敗しました")
         report("manifest", 0, 0)
-        record = {"tag": offer.tag, "files": _files(candidate)}
+        record = {"tag": offer.tag, "files": _files(candidate, report)}
         (candidate / MANIFEST).write_text(json.dumps(record), encoding="utf-8")
         final = base / (offer.tag + "-" + uuid.uuid4().hex)
+        report("manifest", 0, 0)
         candidate.rename(final)
     report("ready", 1, 1)
     return final

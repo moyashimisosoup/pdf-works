@@ -103,7 +103,7 @@ jobs:
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' '【更新内容】' '更新案内を短い日本語に変更しました。' 'ダウンロード・展開の進捗と処理段階を表示します。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' 'Smart Alignは含みません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
+          printf '%s\n' '【更新内容】' '更新案内を短い日本語に変更しました。' 'ダウンロード・展開の進捗と処理段階を表示します。' '処理が止まったときに中止できるようにしました。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' 'Smart Alignは含みません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
           uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)

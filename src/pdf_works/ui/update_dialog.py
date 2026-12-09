@@ -2,32 +2,19 @@
 from __future__ import annotations
 
 from queue import Empty, Queue
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore, Thread, Event, Lock
+from time import monotonic
 
-from PySide6.QtCore import QSettings, QThread, QTimer, Signal, Slot, Qt
+from PySide6.QtCore import QSettings, QTimer, Slot, Qt
 from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QProgressBar, QPushButton, QVBoxLayout, QHBoxLayout, QPlainTextEdit
 from .. import updater
-
-
-class _Job(QThread):
-    result = Signal(object, str)
-    progress = Signal(str, int, int)
-
-    def __init__(self, task, parent):
-        super().__init__(parent)
-        self.task = task
-
-    def run(self):
-        try:
-            self.result.emit(self.task(self.progress.emit), "")
-        except Exception as exc:
-            self.result.emit(None, str(exc)[:500] or type(exc).__name__)
 
 
 class _Progress(QDialog):
     def __init__(self, parent, text):
         super().__init__(parent)
         self.setWindowTitle("PDF Works | アップデート")
+        self.setObjectName("updateStageProgress")
         self.setMinimumWidth(400)
         layout = QVBoxLayout(self)
         self.status = QLabel(text)
@@ -38,8 +25,11 @@ class _Progress(QDialog):
         layout.addWidget(self.bar)
         self.amount = QLabel("")
         layout.addWidget(self.amount)
-        self.done = False
-        self.reply = None
+        self.elapsed = QLabel("経過時間：0秒")
+        layout.addWidget(self.elapsed)
+        cancel = QPushButton("中止")
+        cancel.clicked.connect(self.reject)
+        layout.addWidget(cancel)
 
     @Slot(str, int, int)
     def update_progress(self, phase, done, total):
@@ -63,33 +53,92 @@ class _Progress(QDialog):
 
     @Slot(object, str)
     def received(self, value, error):
-        self.reply = (value, error)
-        self.done = True
         self.accept()
 
-    def reject(self):
-        if self.done:
-            super().reject()
 
-    def closeEvent(self, event):
-        if self.done:
-            super().closeEvent(event)
-        else:
-            event.ignore()
+_STAGE_SLOTS = BoundedSemaphore(1)
+STAGE_IDLE_MS = 120_000
+STAGE_TOTAL_MS = 20 * 60_000
 
 
-def _run(parent, text, task):
+def _run(parent, text, task, *, idle_ms=STAGE_IDLE_MS, total_ms=STAGE_TOTAL_MS):
+    """Stage only. Only the UI can authorize activation after a successful reply.
+    No Qt references in worker; cancellation/timeout never waits for blocked I/O.
+    """
+    if not _STAGE_SLOTS.acquire(blocking=False):
+        error = "以前の更新処理が終了していません。少し時間をおいて再試行してください。"
+        _show_error(parent, "更新を保留", "現在のアプリを引き続き使用できます。", error)
+        return None, error
+    stop = Event()
+    lock = Lock()
+    inbox = Queue(maxsize=1)
+    started = monotonic()
+    latest = (None, 0, 0)
+    changed = started
+
+    def report(phase, done, total):
+        nonlocal latest, changed
+        if stop.is_set():
+            raise updater.UpdateCancelled("更新を中止しました")
+        with lock:
+            latest = (phase, done, total)
+            changed = monotonic()
+
+    def work():
+        try:
+            value = task(report)
+            if not stop.is_set():
+                inbox.put((value, ""))
+        except Exception as exc:
+            if not stop.is_set():
+                inbox.put((None, str(exc)[:500] or type(exc).__name__))
+        finally:
+            _STAGE_SLOTS.release()
+
     dialog = _Progress(parent, text)
-    job = _Job(task, dialog)
-    job.result.connect(dialog.received)
-    job.progress.connect(dialog.update_progress)
-    job.start()
-    dialog.exec()
-    job.wait()
-    value, error = dialog.reply or (None, "更新処理を完了できませんでした")
-    if error:
-        _show_error(parent, "更新できません", "更新を完了できませんでした。現在のアプリは引き続き使用できます。", error)
-    return value, error
+    result = None
+    shown = None
+    timer = QTimer(dialog)
+    timer.setInterval(50)
+
+    def poll():
+        nonlocal result, shown
+        now = monotonic()
+        with lock:
+            event, activity = latest, changed
+        if event[0] is not None and event != shown:
+            shown = event
+            dialog.update_progress(*event)
+        dialog.elapsed.setText(f"経過時間：{int(now-started)}秒")
+        try:
+            result = inbox.get_nowait()
+        except Empty:
+            if (now-activity)*1000 >= idle_ms or (now-started)*1000 >= total_ms:
+                stop.set()
+                result = (None, "更新処理が時間内に応答しませんでした。")
+                dialog.reject()
+        else:
+            dialog.accept()
+
+    timer.timeout.connect(poll)
+    try:
+        Thread(target=work, daemon=True, name="pdfworks-update-stage").start()
+    except Exception:
+        _STAGE_SLOTS.release()
+        raise
+    timer.start()
+    try:
+        dialog.exec()
+        if result is None:
+            return None, ""
+        value, error = result
+        if error:
+            _show_error(parent, "更新できません", "更新を完了できませんでした。現在のアプリは引き続き使用できます。", error)
+        return value, error
+    finally:
+        stop.set()
+        timer.stop()
+        dialog.deleteLater()
 
 
 # The read-only network check must never own a QThread tied to a dialog.
