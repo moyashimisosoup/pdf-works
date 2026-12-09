@@ -72,9 +72,8 @@ def main() -> int:
     if updater.available():
         try:
             base = updater.root()
-            here = Path(sys.executable).resolve().parent
-            if here.parent == base and updater.verified(here, updater.CURRENT):
-                managed = here
+            here = Path(sys.executable).absolute().parent
+            managed = updater.managed_location(base, here, updater.CURRENT)
             if args:
                 if len(args) != 2 or args[0] != "--update-activate" or managed is None:
                     raise ValueError("更新起動条件が不正です")
