@@ -103,3 +103,8 @@
 Windows CI artifact 16100078003 showed missing UI glyphs despite passing interaction tests. Keep OS standard regular as primary; only if Qt glyph shaping cannot render the Japanese UI probe, register the existing checksum-pinned Zen Maru Gothic Regular OFL fallback. Bundle only Regular and its OFL notice, no runtime downloads. Screenshot capture must fail on missing probe glyphs. This supersedes the no-bundled-font assumption only for the offline fallback. Native window chrome and user PC acceptance remain separate.
 
 - Follow-up: artifact 16105751191 on 85df0026 still displayed missing-glyph boxes despite a successful shaping probe. Do not accept that screenshot. Use the native Windows Qt platform for visual capture, retain offscreen tests for interaction, and compare actual QLabel glyph pixels (distinct Japanese and ASCII characters). Native capture and user-machine acceptance must still be verified.
+
+## 2026-12-09 Soft Outline 2.1・スクロールと個別画面
+- 利用者指摘：上下端の四角い矢印ボタンと細い操作領域の違和感。縦横共通で矢印ボタンを除去し、14px幅の操作レーン・角丸つまみ・控えめなhover/pressed色へ。ホイール、ドラッグ、トラッククリック、キーボードはQt標準操作のまま。OSのタイトルバー、標準ファイル/プリンターダイアログは維持。
+- 個別画面の第一段階：書き出し、画像取込、分割、トリミング/用紙、画質補正/透かし、印刷、切り出し一覧に共通余白、フォーム間隔、主操作色、日本語ボタン、SoftCombo、対応Windowsのネイティブタイトルバーを適用。プレビュー枠・タブ・グループの角を統一。配置の大改変はしない。表示倍率と実機受入は別。
+- ページ一覧の7枚程度で初期描画が止まる経路：従来はviewport角のindexAtが空白だとtop+5にフォールバックし、枠寸法も描画後に変化した。全ページの枠を先に確定、実セルと可視領域の交差で優先順位を決める。64ページ以下は可視優先で小サムネイルを順次充足、長文書は可視＋前後1行。1件ずつ別プロセスで描画、キュー満杯なら再試行、失敗ページの無限再試行を防ぐ。ユーザー端末で同じ原因だったかは未確認。

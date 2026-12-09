@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.page_partition import partition_page_specs
+from .dialog_theme import polish_dialog
+from .widgets.combo_box import SoftComboBox
 
 
 class SplitGroupsDialog(QDialog):
@@ -19,7 +21,7 @@ class SplitGroupsDialog(QDialog):
         self.resize(460, 230)
         layout = QVBoxLayout(self)
         form = QFormLayout()
-        self.mode = QComboBox(self)
+        self.mode = SoftComboBox(self)
         self.mode.addItem("指定ページ数ごと", "fixed")
         self.mode.addItem("指定位置で区切る", "boundaries")
         form.addRow("分割方法", self.mode)
@@ -45,6 +47,7 @@ class SplitGroupsDialog(QDialog):
         self.buttons.accepted.connect(self._accept_config)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+        polish_dialog(self, layout, form, buttons=self.buttons)
         self.mode.currentIndexChanged.connect(self._refresh)
         self.size.valueChanged.connect(self._refresh)
         self.boundaries.textChanged.connect(self._refresh)

@@ -1,10 +1,12 @@
 """Shared image output scope and ordered image-to-PDF dialogs."""
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QComboBox,
     QSpinBox,QDoubleSpinBox,QLabel,QDialogButtonBox,QListWidget,QPushButton,QFileDialog)
+from .dialog_theme import polish_dialog
+from .widgets.combo_box import SoftComboBox
 
 
 def choices(values):
-    box=QComboBox()
+    box=SoftComboBox()
     for label,value in values: box.addItem(label,value)
     return box
 
@@ -44,6 +46,8 @@ class ImageExportDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+        polish_dialog(self, layout, form, buttons=self.buttons, action="保存へ…")
+        self.setMinimumWidth(380)
         for widget in (self.scope,self.format,self.dpi):
             widget.currentIndexChanged.connect(self.sync)
         self.first.valueChanged.connect(self.sync)
@@ -104,6 +108,7 @@ class ImageImportDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+        polish_dialog(self, layout, form, buttons=self.buttons, action="PDFを作成…")
         self.paper.currentIndexChanged.connect(self.sync)
         self.sync()
 

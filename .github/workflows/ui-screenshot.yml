@@ -75,10 +75,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/test_gallery_ui.py -q
-      - name: Test Ctrl Shift page selection and batch editing
+      - name: Test full 40-page thumbnail sequence, long-document scroll and selection
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_editor_multiselect_ui.py -q
+        run: python -m pytest tests/test_editor_multiselect_ui.py tests/test_scrollbar_ui.py -q
       - name: Test page extraction and split dialogs
         env:
           QT_QPA_PLATFORM: offscreen
@@ -108,7 +108,7 @@ jobs:
       - name: Test complete Qt optimizer flow with real Windows worker
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/test_optimize_e2e_ui.py -q
+        run: python -m pytest tests/test_optimize_e2e_ui.py -q -s
       - name: Test local Windows beta acceptance preparation and verification
         run: python -m pytest tests/test_windows_beta_acceptance.py -q
       - name: Smoke-test Windows user launcher

@@ -37,3 +37,30 @@ QMenu::separator { height: 1px; background: #E8E3E8; margin: 4px 8px; }
 QMenuBar::item { padding: 4px 8px; }
 QMenuBar::item:selected { background: #EEEAF4; }
 """
+
+# Arrowless scrollbars: full-width quiet hit area, narrower rounded thumb.
+# Native wheel, drag, keyboard and track/page clicks remain available.
+SCROLL_STYLE = """
+QScrollBar:vertical { background: #F4F1F4; border: none; width: 14px; margin: 0; border-radius: 7px; }
+QScrollBar:horizontal { background: #F4F1F4; border: none; height: 14px; margin: 0; border-radius: 7px; }
+QScrollBar::handle:vertical { background: #BCB3C1; border: none; border-radius: 5px; min-height: 28px; margin: 2px; }
+QScrollBar::handle:horizontal { background: #BCB3C1; border: none; border-radius: 5px; min-width: 28px; margin: 2px; }
+QScrollBar::handle:hover { background: #A79AAD; }
+QScrollBar::handle:pressed { background: #82768D; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; border: none; background: transparent; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; border: none; background: transparent; }
+QScrollBar::up-arrow, QScrollBar::down-arrow, QScrollBar::left-arrow, QScrollBar::right-arrow { image: none; width: 0px; height: 0px; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; border: none; }
+QAbstractScrollArea::corner { background: #FCFBF7; border: none; }
+"""
+BUTTON_STYLE += SCROLL_STYLE
+
+DIALOG_STYLE = """
+QDialog { background:#FCFBF7; color:#351F39; }
+QGroupBox { border:1px solid #D8D1DC; border-radius:8px; margin-top:12px; padding:10px 7px 7px 7px; }
+QGroupBox::title { subcontrol-origin: margin; left:10px; padding:0 4px; color:#351F39; }
+QTabWidget::pane { border:1px solid #D8D1DC; border-radius:8px; background:#FCFBF7; }
+QTabBar::tab { background:#F3F0F4; color:#351F39; border:1px solid #D8D1DC; border-top-left-radius:6px; border-top-right-radius:6px; padding:6px 10px; margin-right:3px; }
+QTabBar::tab:selected { background:#FFFFFF; border-color:#A99AB2; }
+QLabel[previewSurface="true"] { background:#FFFFFF; border:1px solid #D8D1DC; border-radius:8px; }
+"""

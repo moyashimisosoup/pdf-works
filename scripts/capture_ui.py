@@ -70,6 +70,13 @@ def capture(output: Path, pdf_path: Path) -> None:
     window.filename.setText("sample_40.pdf")
     window._refresh_pages(0)
     window.viewer.show_image(rgb_to_pixmap(page_image), 0, 0, 1)
+    # Real small page images from synthetic input, not production PDFs.
+    from pdf_works.workers.renderer import render_thumbnail
+    from PySide6.QtGui import QIcon
+    with fitz.open(pdf_path) as pdf:
+        for row in range(len(sizes)):
+            window.page_list.item(row).setIcon(QIcon(rgb_to_pixmap(render_thumbnail(pdf, row))))
+            window._thumb_ready.add(row)
     window.statusBar().showMessage("40ページの人工PDFを表示中 · Qt / Windows CIプレビュー")
     window.show()
     app.processEvents()

@@ -16,6 +16,11 @@ from .typography import PRESETS, font_for_preset, font_status
 from ..workers.bridge import PdfBridge
 from ..core.file_size import format_file_size
 
+# Small thumbnails are bounded independently of full-page render cache.
+THUMB_PREFETCH_LIMIT = 64
+THUMB_CACHE_LIMIT = 192
+LIST_CELL = QSize(120, 119)
+
 STYLE="""
 QMainWindow,QWidget {background:#FCFBF7;color:#351F39;}
 QLabel {border:0px;}
@@ -24,8 +29,6 @@ QListWidget {background:#FCFBF7;border:0px;outline:none;}
 QListWidget::item {border-radius:7px;margin:2px;padding:3px;}
 QListWidget::item:selected {background:#F0EEF4;color:#351F39;}
 QStatusBar {background:#FCFBF7;color:#726A95;}
-QScrollBar:vertical {background:transparent;width:12px;}
-QScrollBar::handle:vertical {background:#D8D0D4;border-radius:5px;min-height:20px;margin:2px;}
 """
 
 def japanese_font()->QFont:
@@ -50,6 +53,8 @@ class MainWindow(QMainWindow):
         self._current_page=0
         self._latest_image_req=None
         self._thumb_ready=set()
+        self._thumb_failed=set()
+        self._thumb_visible=set()
         self._pending_thumbs=set()
         self._thumb_queue=deque()
         self._font_preset = "standard"
@@ -131,6 +136,8 @@ class MainWindow(QMainWindow):
         self.page_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.page_list.currentRowChanged.connect(self._select_page)
         self.page_list.verticalScrollBar().valueChanged.connect(self._schedule_thumbnails)
+        self.page_list.horizontalScrollBar().valueChanged.connect(self._schedule_thumbnails)
+        self.page_list.verticalScrollBar().rangeChanged.connect(self._schedule_thumbnails)
         v.addWidget(self.page_list)
         self.splitter.addWidget(left)
         right=QFrame()
@@ -192,6 +199,8 @@ class MainWindow(QMainWindow):
         self._sizes=[]
         self._latest_image_req=None
         self._thumb_ready.clear()
+        self._thumb_failed.clear()
+        self._thumb_visible.clear()
         self._pending_thumbs.clear()
         self._thumb_queue.clear()
         self.page_list.blockSignals(True)
@@ -211,7 +220,11 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("PDFを開けませんでした。")
                 QMessageBox.warning(self,"PDF読み込みエラー",response.get("message","不明なエラー"))
             elif op=="thumb":
-                self._pending_thumbs.discard(response.get("page"))
+                failed = response.get("page")
+                self._pending_thumbs.discard(failed)
+                if isinstance(failed, int) and 0 <= failed < self.page_list.count():
+                    self._thumb_failed.add(failed)
+                    self.page_list.item(failed).setToolTip("プレビューを表示できませんでした。ページ自体は選択できます。")
                 self._send_next_thumbnail()
             else: self.statusBar().showMessage("PDF描画に失敗しました。")
             return
@@ -225,7 +238,7 @@ class MainWindow(QMainWindow):
             self._sizes=[tuple(p) for p in response["sizes"]]
             self.page_list.blockSignals(True)
             for i in range(len(self._sizes)):
-                self.page_list.addItem(QListWidgetItem(f"{i+1} ページ"))
+                self.page_list.addItem(self._page_item(f"{i+1} ページ"))
             self.page_list.blockSignals(False)
             if self._sizes:
                 self._select_page(0)
@@ -238,11 +251,12 @@ class MainWindow(QMainWindow):
         elif op=="thumb":
             self._pending_thumbs.discard(response["page"])
             idx=response["page"]
-            if idx not in self._thumb_ready and idx<self.page_list.count():
+            if isinstance(idx, int) and 0 <= idx < self.page_list.count() and idx not in self._thumb_ready:
                 item=self.page_list.item(idx)
                 item.setIcon(QIcon(rgb_to_pixmap(response["image"])))
-                item.setSizeHint(QSize(120,119))
+                item.setToolTip("")
                 self._thumb_ready.add(idx)
+                self._trim_thumbnails()
             self._send_next_thumbnail()
 
     def _on_worker_failed(self,message):
@@ -276,25 +290,66 @@ class MainWindow(QMainWindow):
             page=self._current_page,clip=region,scale=scale)
         if rid is not None: self._latest_image_req=rid
 
+    def _page_item(self, text):
+        item = QListWidgetItem(text)
+        grid = self.page_list.gridSize()
+        item.setSizeHint(grid if grid.isValid() and not grid.isEmpty() else LIST_CELL)
+        return item
+
     def _schedule_thumbnails(self,*args):
-        if self._sizes: self._thumb_timer.start()
+        if self._sizes and hasattr(self, "_thumb_timer"):
+            self._thumb_timer.start()
 
     def _queue_visible_thumbnails(self):
-        if not self._sizes: return
-        top=self.page_list.indexAt(self.page_list.viewport().rect().topLeft()).row()
-        bottom=self.page_list.indexAt(self.page_list.viewport().rect().bottomLeft()).row()
-        if top<0: top=0
-        if bottom<0: bottom=min(top+5,len(self._sizes)-1)
-        for i in range(max(0,top-1),min(len(self._sizes),bottom+2)):
-            if i not in self._thumb_ready and i not in self._pending_thumbs and i not in self._thumb_queue:
-                self._thumb_queue.append(i)
+        if not self._sizes or not self.page_list.isVisible():
+            return
+        view = self.page_list
+        rect = view.viewport().rect()
+        grid = view.gridSize()
+        margin = grid.height() if grid.isValid() and not grid.isEmpty() else LIST_CELL.height()
+        ahead = rect.adjusted(0, -margin, 0, margin)
+        visible, nearby = [], []
+        # visualItemRect works even when the corner of the viewport lies in
+        # spacing or an empty cell; indexAt(corner) does not.
+        for row in range(view.count()):
+            item_rect = view.visualItemRect(view.item(row))
+            if item_rect.isValid() and item_rect.intersects(rect):
+                visible.append(row)
+            elif item_rect.isValid() and item_rect.intersects(ahead):
+                nearby.append(row)
+        self._thumb_visible = set(visible)
+        priority = list(dict.fromkeys([self._current_page, *visible, *nearby]))
+        if view.count() <= THUMB_PREFETCH_LIMIT:
+            priority += [row for row in range(view.count()) if row not in priority]
+        self._thumb_queue.clear()
+        for row in priority:
+            if (0 <= row < view.count() and row not in self._thumb_ready
+                    and row not in self._pending_thumbs and row not in self._thumb_failed):
+                self._thumb_queue.append(row)
         self._send_next_thumbnail()
 
+    def _trim_thumbnails(self):
+        # Do not evict on-screen tiles. For ordinary desktop viewports the
+        # 192-entry bound is much larger than the visible cell count.
+        limit = max(THUMB_CACHE_LIMIT, len(self._thumb_visible))
+        while len(self._thumb_ready) > limit:
+            candidates = self._thumb_ready - self._thumb_visible
+            if not candidates:
+                break
+            row = max(candidates, key=lambda n: abs(n - self._current_page))
+            self._thumb_ready.discard(row)
+            self.page_list.item(row).setIcon(QIcon())
+
     def _send_next_thumbnail(self):
-        if self._pending_thumbs or not self._thumb_queue: return
-        page=self._thumb_queue.popleft()
-        rid=self._bridge.send("thumb",generation=self._generation,page=page)
-        if rid is not None: self._pending_thumbs.add(page)
+        if self._pending_thumbs or not self._thumb_queue:
+            return
+        page = self._thumb_queue.popleft()
+        rid = self._bridge.send("thumb", generation=self._generation, page=page)
+        if rid is not None:
+            self._pending_thumbs.add(page)
+        else:
+            self._thumb_queue.appendleft(page)
+            self._schedule_thumbnails()
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
