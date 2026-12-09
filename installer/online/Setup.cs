@@ -367,7 +367,7 @@ namespace PdfWorksSetup {
                     var token=CancellationToken.None;var offer=Installer.Find(token);
                     Installer.Install(offer,false,token,(s,n)=>{});
                     return 0;
-                }catch(Exception){return 2;}
+                }catch(Exception ex){Console.Error.WriteLine(ex.GetType().Name+": "+ex.Message);return 2;}
             }
             if(args.Length!=0)return 2;
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);

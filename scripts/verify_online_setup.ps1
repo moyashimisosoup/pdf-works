@@ -7,9 +7,10 @@ $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'PDF Works.lnk'
 if ((Test-Path $dest) -or (Test-Path $data) -or (Test-Path $link)) { throw 'Expected isolated runner' }
 New-Item -ItemType Directory -Path $data | Out-Null
 Set-Content (Join-Path $data 'canary.txt') 'keep'
-$p = Start-Process $setup -ArgumentList '--install' -PassThru
+$err = Join-Path $env:RUNNER_TEMP 'online-setup-errors.txt'
+$p = Start-Process $setup -ArgumentList '--install' -RedirectStandardError $err -PassThru
 if (!$p.WaitForExit(180000)) { throw 'Public online installation timed out' }
-if ($p.ExitCode -ne 0) { throw "Online installation failed: $($p.ExitCode)" }
+if ($p.ExitCode -ne 0) { Get-Content $err; throw "Online installation failed: $($p.ExitCode)" }
 if (!(Test-Path "$dest\PDFWorks.exe") -or !(Test-Path "$dest\_internal") -or !(Test-Path $link)) { throw 'Payload or link missing' }
 $shell = New-Object -ComObject WScript.Shell
 if ($shell.CreateShortcut($link).TargetPath -ne "$dest\PDFWorks.exe") { throw 'Incorrect shortcut' }
