@@ -10,6 +10,7 @@ on:
       - "scripts/collect_smart_align_notices.py"
       - "scripts/smart_align_constraints.txt"
       - "scripts/verify_integrated_smart_align.ps1"
+      - "start-pdf-works-local-preview.cmd"
       - "LICENSE"
       - "scripts/run_desktop.py"
       - "pyproject.toml"
@@ -33,6 +34,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Check local evaluation launcher inputs
+        shell: cmd
+        run: call start-pdf-works-local-preview.cmd --check
       - name: Build and smoke-test EXE locally on runner
         shell: pwsh
         run: ./scripts/build_windows_preview.ps1
