@@ -11,3 +11,6 @@
 - 実ファイルに numpy.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll を確認。Microsoftの再頒布条件はVisual Studioのライセンス条項に従う。ファイル名変更済みDLLの扱いはMicrosoft Learn Q&Aでも確定的な回答なし：https://learn.microsoft.com/en-us/answers/questions/5982007/is-renaming-an-unmodified-visual-c-runtime-dll-all 。配布条件：https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution 。禁止と断定するものではないが、当該ファイルの再配布根拠を確認できないため、公開マーカーは保留する。
 - NumPyの構成はOpenBLAS 0.3.34.237.2。追加依存の実際のネイティブ部品と告知の照合を続ける。通常の技術検証は成功している。
 - 本人用評価はソースZIPを取得・展開し、start-pdf-works-local-preview.cmd で同じビルド手順を自分のWindows上で実行する。Python 3.12 x64、初回ネット接続が必要。利用条件は各自確認。ローカル生成物は第三者へ再配布しない。既存の公開ZIPやインストーラーは変更しない。
+
+### 代替構成の検証
+PyPIの固定済みNumPy 2.5.5 sdistをハッシュ照合し、MSVCで外部BLAS/LAPACKなしの内部フォールバック構成をビルドする実験を追加。既定のホイール構成をまだ置換しない。公式のビルド選択肢 https://numpy.org/doc/stable/building/blas_lapack.html を使用。名称変更済みMSVCP DLLとOpenBLAS DLLの非同梱を確認し、通常EXE・公開モデル・40枚性能・回帰試験・AF監査を比較する。標準のVisual C++ランタイムの再配布条件は引き続き確認。モデルや実答案、実験EXEを公開しない。

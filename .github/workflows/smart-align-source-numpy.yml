@@ -1,0 +1,54 @@
+name: Smart Align source NumPy packaging experiment
+on:
+  pull_request:
+    paths:
+      - "scripts/build_numpy_source_candidate.py"
+      - ".github/workflows/smart-align-source-numpy.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-candidate:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Build exact NumPy source and ordinary PDF Works EXE
+        shell: pwsh
+        run: ./scripts/build_windows_preview.ps1 -SourceNumPy
+      - name: Verify exact extracted update package and public model
+        shell: pwsh
+        run: ./scripts/verify_integrated_smart_align.ps1
+      - name: Verify final archive size and audit
+        id: af_package
+        shell: pwsh
+        run: |
+          $zip = Get-Item -LiteralPath 'output/exe-package/pdf-works-windows-x64-preview.zip'
+          "sha=$((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "size=$($zip.Length)" >> $env:GITHUB_OUTPUT
+      - uses: moyashimisosoup/app-factory/.github/actions/windows-legacy-audit@a29c0b968759c5e8faa9371e560d384cc0357ef0
+        with:
+          app: pdf-works
+          archive: output/exe-package/pdf-works-windows-x64-preview.zip
+          checksum: output/exe-package/SHA256SUMS.txt
+          expected-sha256: ${{ steps.af_package.outputs.sha }}
+          expected-size: ${{ steps.af_package.outputs.size }}
+      - name: Benchmark 40 synthetic answers with source NumPy
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP 'smart-align-main-public'
+          .\.venv-build\Scripts\python.exe scripts/benchmark_smart_align_batch.py (Join-Path $f 'model.onnx') (Join-Path $f 'images.gz') (Join-Path $f 'labels.gz')
+          if ($LASTEXITCODE -ne 0) { throw 'Synthetic batch regression' }
+      - name: Run regression tests with source NumPy
+        env:
+          QT_QPA_PLATFORM: offscreen
+        shell: pwsh
+        run: |
+          .\.venv-build\Scripts\python.exe -m pip install pytest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m pytest -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # No binary upload/publication. Review the actual source-built native runtime.
