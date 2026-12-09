@@ -6,19 +6,104 @@ on:
       - "scripts/build_online_setup.ps1"
       - "scripts/verify_online_setup.ps1"
       - ".github/workflows/online-setup.yml"
+      - "release/approved-online-setup-v1.0.0.txt"
+  push:
+    branches: [main]
+    paths:
+      - "release/approved-online-setup-v1.0.0.txt"
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: pdfworks-online-setup-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   online-setup:
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Compile native Windows Setup and test package guards
         shell: pwsh
         run: ./scripts/build_online_setup.ps1
       - name: Install from public GitHub Release without credentials
         shell: pwsh
         run: ./scripts/verify_online_setup.ps1
-      # No distribution until runtime and actual installer acceptance are reviewed.
+      - name: Verify release approval and record source
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          if ((Get-Content release/approved-online-setup-v1.0.0.txt -Raw).Trim() -ne 'setup-online-v1.0.0') { throw 'Release approval mismatch' }
+          $exe = Get-Item output/online-setup/PDFWorks-Setup.exe
+          if ($exe.VersionInfo.FileVersion -ne '1.0.0.0') { throw 'Version mismatch' }
+          if ($exe.Length -gt 1000000) { throw 'Unexpected setup size' }
+          Copy-Item LICENSE output/online-setup/LICENSE.txt
+          $lines = @(
+            'PDF Works online Setup 1.0.0 (unsigned preview).'
+            "Exact source: https://github.com/moyashimisosoup/pdf-works/tree/$env:GITHUB_SHA"
+            "Source archive: https://github.com/moyashimisosoup/pdf-works/archive/$env:GITHUB_SHA.zip"
+            'Build: scripts/build_online_setup.ps1'
+            'Source files: installer/online/Setup.cs and SetupTests.cs'
+            'License: AGPL-3.0-only. See LICENSE.txt.'
+            'Uses Windows-installed .NET Framework 4.8; no framework runtime bundled.'
+            'Downloads only published compatible PDF Works application packages.'
+          )
+          $lines | Set-Content output/online-setup/SETUP-SOURCES.txt -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        with:
+          name: online-setup-release
+          path: |
+            output/online-setup/PDFWorks-Setup.exe
+            output/online-setup/SETUP-SHA256.txt
+            output/online-setup/SETUP-SOURCES.txt
+            output/online-setup/LICENSE.txt
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: online-setup
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: online-setup-release
+          path: package
+      - name: Publish verified Setup separately from application releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=setup-online-v1.0.0
+          test "$(cat release/approved-online-setup-v1.0.0.txt)" = "$tag"
+          cd package
+          tr -d '\r' < SETUP-SHA256.txt | sha256sum -c -
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 4
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Setup release already exists; do not overwrite."
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          PDF Works 用オンラインセットアップ 1.0.0（未署名評価版）
+          
+          PDFWorks-Setup.exe を取得して実行すると、公開済みの対応プレビュー版の最新版をダウンロード・検証・展開します。Python や GitHub アカウントは不要です。Windows 10/11 x64、.NET Framework 4.8、インターネット接続が必要です。
+          
+          初回導入専用。インストール先は %LOCALAPPDATA%\Programs\PDF Works 固定。既存の導入先は上書きしません。導入後の更新はアプリのヘルプ → 更新を確認から行います。任意配置・再インストール・Windowsのアンインストール登録は未対応です。既存設定・PDF・管理版は変更しません。署名未整備・ユーザーPC検収未実施。
+          
+          このSetup自体は本体と別バージョンです。Smart Alignなど、未公開の開発版は取得しません。ZIPは従来どおり予備配布に残ります。
+          EOF
+          printf '\n' >> notes.md
+          cat SETUP-SOURCES.txt >> notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works Online Setup 1.0.0" --prerelease --draft --notes-file notes.md PDFWorks-Setup.exe SETUP-SHA256.txt SETUP-SOURCES.txt LICENSE.txt
+          expected=$(printf '%s\n' LICENSE.txt PDFWorks-Setup.exe SETUP-SHA256.txt SETUP-SOURCES.txt | sort)
+          uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)
+          test "$uploaded" = "$expected"
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false

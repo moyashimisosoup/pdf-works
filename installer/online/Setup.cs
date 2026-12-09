@@ -16,6 +16,13 @@ using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Drawing;
 
+[assembly:System.Reflection.AssemblyTitle("PDF Works Setup")]
+[assembly:System.Reflection.AssemblyDescription("PDF Works online installer")]
+[assembly:System.Reflection.AssemblyProduct("PDF Works")]
+[assembly:System.Reflection.AssemblyCompany("PDF Works contributors")]
+[assembly:System.Reflection.AssemblyVersion("1.0.0.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.0.0")]
+
 namespace PdfWorksSetup {
     internal sealed class Offer {
         public string Tag, Hash;
@@ -270,7 +277,7 @@ namespace PdfWorksSetup {
                     throw new IOException("空き容量が不足しています。");
                 string stage=Path.Combine(parent,".pdfworks-stage-"+Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(stage);Guard.CheckExisting(stage);
-                bool installed=false;
+                bool installed=false, keepStage=false;
                 try {
                     progress("配布ファイルを確認しています…",0);
                     string checksum=Package.GetText(Package.Download+offer.Tag+"/SHA256SUMS.txt",4096,token).Trim();
@@ -290,7 +297,7 @@ namespace PdfWorksSetup {
                     psi.EnvironmentVariables["QT_QPA_PLATFORM"]="offscreen";
                     psi.EnvironmentVariables["PYINSTALLER_RESET_ENVIRONMENT"]="1";
                     using(var p=Process.Start(psi)) {
-                        if(!p.WaitForExit(45000))throw new TimeoutException("試験起動が時間内に終了しませんでした。");
+                        if(!p.WaitForExit(45000)){keepStage=true;throw new TimeoutException("試験起動が時間内に終了しませんでした。作業フォルダを保持しました。");}
                         if(p.ExitCode!=0)throw new InvalidDataException("本体の試験起動に失敗しました。");
                     }
                     token.ThrowIfCancellationRequested();
@@ -304,7 +311,7 @@ namespace PdfWorksSetup {
                     progress(result,100);
                     return result;
                 } finally {
-                    try {Guard.CleanStage(parent,stage);}catch(IOException){}catch(UnauthorizedAccessException){}
+                    try {if(!keepStage)Guard.CleanStage(parent,stage);}catch(IOException){}catch(UnauthorizedAccessException){}
                     if(installed)Debug.WriteLine("Installed without touching existing managed versions.");
                 }
             }
