@@ -17,7 +17,21 @@ def set_app_id():
     fn = shell.SetCurrentProcessExplicitAppUserModelID
     fn.argtypes = [ctypes.c_wchar_p]
     fn.restype = ctypes.c_long
-    return fn(APP_ID) == 0
+    if fn(APP_ID) != 0:
+        return False
+    get = shell.GetCurrentProcessExplicitAppUserModelID
+    get.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+    get.restype = ctypes.c_long
+    value = ctypes.c_void_p()
+    if get(ctypes.byref(value)) != 0 or not value.value:
+        return False
+    try:
+        return ctypes.wstring_at(value.value) == APP_ID
+    finally:
+        free = ctypes.WinDLL("ole32").CoTaskMemFree
+        free.argtypes = [ctypes.c_void_p]
+        free.restype = None
+        free(value)
 
 
 def _powershell(script, **values):
