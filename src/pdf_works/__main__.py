@@ -1,6 +1,7 @@
 """Windows desktop entry point; activate updates only after first UI event."""
 from __future__ import annotations
 import multiprocessing
+import subprocess
 import sys
 from pathlib import Path
 
@@ -21,7 +22,7 @@ def main() -> int:
     app.setStyle("Fusion")
     from PySide6.QtGui import QIcon
     icon = QIcon(str(Path(__file__).resolve().parent / "resources" / "icons" / "pdfworks.ico"))
-    if icon.isNull() and getattr(sys, "frozen", False):
+    if (icon.isNull() or icon.pixmap(32, 32).isNull()) and getattr(sys, "frozen", False):
         return 7
     app.setWindowIcon(icon)
     if args and args[0] == "--update-smoke":
@@ -133,7 +134,7 @@ def main() -> int:
             from .shell_identity import protected_targets
             base = updater.root()
             updater.clean_old(base, managed, keep=keep, protected=protected_targets(base))
-        except (OSError, ValueError, TypeError, __import__('subprocess').TimeoutExpired):
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
             pass
     return result
 
