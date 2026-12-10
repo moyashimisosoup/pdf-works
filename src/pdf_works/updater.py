@@ -23,7 +23,7 @@ from zipfile import ZipFile
 REPO = "moyashimisosoup/pdf-works"
 ASSET = "pdf-works-windows-x64-preview.zip"
 EXE = "PDFWorks.exe"
-CURRENT = "v5.0.15-preview"
+CURRENT = "v5.0.16-preview"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
 HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
@@ -300,11 +300,15 @@ def write_pointer(base, name, target):
         tmp.unlink(missing_ok=True)
 
 
-def clean_old(base, active, keep=1):
+def clean_old(base, active, keep=1, *, protected=()):
     """KOMU desk retention model: only exact, verified, older managed versions."""
     if keep not in (0, 1, 2) or read_pointer(base, "active.txt") != active:
         return 0
     current = version(MANAGED.fullmatch(active.name)[1])
+    protected = {name.casefold() for name in protected}
+    anchor = read_pointer(base, "shortcut-anchor.txt")
+    if anchor is not None:
+        protected.add(anchor.name.casefold())
     older = []
     for path in base.iterdir():
         match = MANAGED.fullmatch(path.name)
@@ -313,7 +317,7 @@ def clean_old(base, active, keep=1):
     retain = set(sorted({v for v, _ in older}, reverse=True)[:keep])
     count = 0
     for v, path in older:
-        if v in retain or read_pointer(base, "active.txt") != active or not verified(path):
+        if path.name.casefold() in protected or v in retain or read_pointer(base, "active.txt") != active or not verified(path):
             continue
         try:
             shutil.rmtree(path)

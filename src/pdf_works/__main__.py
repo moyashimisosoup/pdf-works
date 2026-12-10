@@ -1,6 +1,7 @@
 """Windows desktop entry point; activate updates only after first UI event."""
 from __future__ import annotations
 import multiprocessing
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,15 +12,22 @@ def main() -> int:
     from PySide6.QtWidgets import QApplication, QMessageBox, QLabel
     from PySide6.QtCore import QSettings, QTimer
 
+    from .shell_identity import set_app_id
     args = sys.argv[1:]
+    try:
+        identity_ok = set_app_id()
+    except (OSError, AttributeError):
+        identity_ok = False
     app = QApplication([sys.argv[0]])
     app.setStyle("Fusion")
     from PySide6.QtGui import QIcon
     icon = QIcon(str(Path(__file__).resolve().parent / "resources" / "icons" / "pdfworks.ico"))
-    if icon.isNull() and getattr(sys, "frozen", False):
+    if (icon.isNull() or icon.pixmap(32, 32).isNull()) and getattr(sys, "frozen", False):
         return 7
     app.setWindowIcon(icon)
     if args and args[0] == "--update-smoke":
+        if not identity_ok:
+            return 8
         if args != ["--update-smoke", updater.CURRENT]:
             return 2
         import fitz
@@ -123,8 +131,10 @@ def main() -> int:
         # No cleanup before the new version has completed a normal session.
         try:
             keep = int(settings.value("update_keep_previous", 1))
-            updater.clean_old(updater.root(), managed, keep=keep)
-        except (OSError, ValueError, TypeError):
+            from .shell_identity import protected_targets
+            base = updater.root()
+            updater.clean_old(base, managed, keep=keep, protected=protected_targets(base))
+        except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
             pass
     return result
 

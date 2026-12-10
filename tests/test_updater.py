@@ -136,3 +136,75 @@ def test_managed_location_requires_same_safe_verified_directory(tmp_path):
     assert u.managed_location(base, outside, "v5.0.13-preview") is None
     (target / "_internal" / "runtime.dll").write_bytes(b"tampered")
     assert u.managed_location(base, target, "v5.0.13-preview") is None
+
+
+def test_shortcut_anchor_and_linked_versions_survive_zero_retention(tmp_path):
+    active = managed(tmp_path, "v5.0.16-preview", "a")
+    anchor = managed(tmp_path, "v5.0.15-preview", "b")
+    linked = managed(tmp_path, "v5.0.14-preview", "c")
+    old = managed(tmp_path, "v5.0.13-preview", "d")
+    u.write_pointer(tmp_path, "active.txt", active)
+    u.write_pointer(tmp_path, "shortcut-anchor.txt", anchor)
+    assert u.clean_old(tmp_path, active, keep=0, protected={linked.name}) == 1
+    assert not old.exists()
+    assert u.verified(anchor) and u.verified(linked) and u.verified(active)
+
+
+def test_shell_target_scan_only_protects_managed_pdfworks(tmp_path, monkeypatch):
+    from pdf_works import shell_identity as si
+    import base64
+    linked = managed(tmp_path, "v5.0.14-preview", "c")
+    targets = [str(linked / u.EXE), str(tmp_path / "elsewhere" / u.EXE),
+               str(linked / "other.exe")]
+    monkeypatch.setattr(si, "_powershell", lambda *a, **kw:
+                        base64.b64encode(json.dumps(targets).encode()).decode())
+    assert si.protected_targets(tmp_path) == {linked.name.casefold()}
+
+
+def test_desktop_shortcut_reuses_verified_anchor(tmp_path, monkeypatch):
+    from pdf_works import shell_identity as si
+    active = managed(tmp_path, u.CURRENT, "a")
+    monkeypatch.setattr(u, "available", lambda: True)
+    monkeypatch.setattr(u, "root", lambda: tmp_path)
+    monkeypatch.setattr(si.sys, "executable", str(active / u.EXE))
+    calls = []
+    def create(script, **values):
+        calls.append(values["PDFWORKS_LINK_TARGET"])
+        return "created" if len(calls) == 1 else "exists"
+    monkeypatch.setattr(si, "_powershell", create)
+    assert si.create_desktop_shortcut() == "created"
+    assert u.read_pointer(tmp_path, "shortcut-anchor.txt") == active
+    assert si.create_desktop_shortcut() == "exists"
+    assert calls == [str(active / u.EXE)] * 2
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows shell COM")
+def test_windows_shortcut_creation_without_overwriting_existing(tmp_path):
+    from pdf_works import shell_identity as si
+    from pathlib import Path
+    import os
+    # This test redirects only the fixed script's DesktopDirectory lookup to
+    # an isolated temporary folder. It never touches the actual desktop.
+    desktop = tmp_path / "desktop"
+    desktop.mkdir()
+    other = desktop / "PDF Works.lnk"
+    other.write_bytes(b"unrelated existing file")
+    target = tmp_path / u.EXE
+    target.write_bytes(b"synthetic")
+    script = si._CREATE.replace("[Environment]::GetFolderPath('DesktopDirectory')",
+                                "$env:PDFWORKS_TEST_DESKTOP")
+    assert script != si._CREATE
+    # A real unrelated shortcut rather than an invalid shell link.
+    other.unlink()
+    foreign = tmp_path / "other.exe"
+    foreign.write_bytes(b"synthetic")
+    def call(exe):
+        return si._powershell(script, PDFWORKS_TEST_DESKTOP=str(desktop),
+                              PDFWORKS_LINK_TARGET=str(exe))
+    assert call(foreign) == "created"
+    original = other.read_bytes()
+    assert call(target) == "created"
+    created = desktop / "PDF Works (1).lnk"
+    assert created.is_file() and other.read_bytes() == original
+    assert call(target) == "exists"
+    assert len(list(desktop.glob("*.lnk"))) == 2

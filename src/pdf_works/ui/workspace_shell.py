@@ -10,7 +10,7 @@ from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QLabel, QListView, QMenu,
-    QScrollArea, QToolBar, QToolButton, QVBoxLayout, QHBoxLayout, QSizePolicy, QPushButton, QWidget,
+    QScrollArea, QToolBar, QToolButton, QVBoxLayout, QHBoxLayout, QSizePolicy, QPushButton, QWidget, QMessageBox,
 )
 from .workspace_icons import icon
 from .update_dialog import check_update, configure_retention
@@ -136,6 +136,19 @@ class WorkspaceShell(QObject):
         help_menu = menu.addMenu("ヘルプ")
         help_menu.addAction(self._action("update", "更新を確認…", lambda *_: check_update(w), glyph="update"))
         help_menu.addAction(self._action("retention", "旧版の保存数…", lambda *_: configure_retention(w)))
+        help_menu.addAction(self._action("desktop_shortcut", "デスクトップにショートカットを作成…", lambda *_: self._create_desktop_shortcut(), glyph="open"))
+
+    def _create_desktop_shortcut(self):
+        from ..shell_identity import create_desktop_shortcut
+        from subprocess import TimeoutExpired
+        try:
+            result = create_desktop_shortcut()
+        except (OSError, ValueError, TimeoutExpired) as exc:
+            QMessageBox.warning(self.window, "ショートカット", str(exc))
+            return
+        QMessageBox.information(self.window, "ショートカット",
+                                "デスクトップに作成しました。既存のショートカットは変更していません。"
+                                if result == "created" else "デスクトップに同じ起動用ショートカットがあります。")
 
     def _build_toolbar(self):
         w = self.window
@@ -462,6 +475,8 @@ class WorkspaceShell(QObject):
             self.actions["size_" + key].setEnabled(self.overview)
         self.actions["update"].setEnabled(not w._page_output_busy())
         self.actions["retention"].setEnabled(not w._page_output_busy())
+        from ..updater import available
+        self.actions["desktop_shortcut"].setEnabled(available() and not w._page_output_busy())
 
     def focus_tilt(self):
         self.set_overview(False)
