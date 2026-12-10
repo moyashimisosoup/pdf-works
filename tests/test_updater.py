@@ -176,3 +176,35 @@ def test_desktop_shortcut_reuses_verified_anchor(tmp_path, monkeypatch):
     assert u.read_pointer(tmp_path, "shortcut-anchor.txt") == active
     assert si.create_desktop_shortcut() == "exists"
     assert calls == [str(active / u.EXE)] * 2
+
+
+@pytest.mark.skipif(__import__("os").name != "nt", reason="Windows shell COM")
+def test_windows_shortcut_creation_without_overwriting_existing(tmp_path):
+    from pdf_works import shell_identity as si
+    from pathlib import Path
+    import os
+    # This test redirects only the fixed script's DesktopDirectory lookup to
+    # an isolated temporary folder. It never touches the actual desktop.
+    desktop = tmp_path / "desktop"
+    desktop.mkdir()
+    other = desktop / "PDF Works.lnk"
+    other.write_bytes(b"unrelated existing file")
+    target = tmp_path / u.EXE
+    target.write_bytes(b"synthetic")
+    script = si._CREATE.replace("[Environment]::GetFolderPath('DesktopDirectory')",
+                                "$env:PDFWORKS_TEST_DESKTOP")
+    assert script != si._CREATE
+    # A real unrelated shortcut rather than an invalid shell link.
+    other.unlink()
+    foreign = tmp_path / "other.exe"
+    foreign.write_bytes(b"synthetic")
+    def call(exe):
+        return si._powershell(script, PDFWORKS_TEST_DESKTOP=str(desktop),
+                              PDFWORKS_LINK_TARGET=str(exe))
+    assert call(foreign) == "created"
+    original = other.read_bytes()
+    assert call(target) == "created"
+    created = desktop / "PDF Works (1).lnk"
+    assert created.is_file() and other.read_bytes() == original
+    assert call(target) == "exists"
+    assert len(list(desktop.glob("*.lnk"))) == 2
