@@ -178,9 +178,17 @@ def test_compact_inspector_and_navigation(editor):
     assert editor.font().weight() == editor.font().Weight.Normal
     for key in ("left", "right", "up", "down", "undo", "delete"):
         button = editor._edit_buttons[key]
-        assert button.width() <= 40
+        if key in ("undo", "delete"):
+            assert button.text() and button.width() >= 80
+        else:
+            assert button.width() <= 40
         assert button.accessibleName()
         assert button.toolTip()
+    assert editor.roi_clear.icon().cacheKey() != editor._edit_buttons["undo"].icon().cacheKey()
+    for button in (editor.prev_button, editor.next_button):
+        assert not button.icon().isNull() and not button.text()
+        assert button.width() >= 30 and button.iconSize().width() == 18
+        assert "QPushButton:disabled { background-color:transparent" in button.styleSheet()
     assert editor.statusBar().isAncestorOf(editor.zoom_combo)
     assert editor.viewer.isVisible()
     assert not shell.welcome.isVisible()
