@@ -24,8 +24,34 @@ if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
 # Fetch the pinned OFL fallback at build time, never at application startup.
 & $python scripts/install_fonts.py
 if ($LASTEXITCODE -ne 0) { throw "Fallback font verification failed" }
+# Stamp owned PE metadata before any future signing or packaging.
+$tag = (& $python -c "from pdf_works.updater import CURRENT; print(CURRENT)").Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Application version lookup failed' }
+$match = [regex]::Match($tag, '^v([0-9]+)\.([0-9]+)\.([0-9]+)-preview$')
+if (-not $match.Success) { throw 'Invalid application version' }
+$major = [int]$match.Groups[1].Value; $minor = [int]$match.Groups[2].Value; $patch = [int]$match.Groups[3].Value
+if (@($major,$minor,$patch) | Where-Object { $_ -gt 65535 }) { throw 'PE version component exceeds 65535' }
+$peVersion = "$major.$minor.$patch.0"
+$versionFile = Join-Path $root 'output/pdfworks-version.txt'
+@"
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($major,$minor,$patch,0), prodvers=($major,$minor,$patch,0), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0,0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'PDF Works contributors'),
+      StringStruct('FileDescription', 'PDF Works'),
+      StringStruct('FileVersion', '$peVersion'),
+      StringStruct('InternalName', 'PDFWorks'),
+      StringStruct('OriginalFilename', 'PDFWorks.exe'),
+      StringStruct('ProductName', 'PDF Works'),
+      StringStruct('ProductVersion', '$peVersion')
+    ])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"@ | Set-Content -LiteralPath $versionFile -Encoding utf8
 # Never package local PDF files, caches or user settings.
-& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --collect-binaries onnxruntime --icon (Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') + ';pdf_works/resources/icons') --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
+& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --version-file $versionFile --collect-binaries onnxruntime --icon (Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') + ';pdf_works/resources/icons') --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
 if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
 # Still-image operations only. Preserve notices, omit unused video plugin.
 $video = Join-Path $root 'output/exe-dist/PDFWorks/_internal/cv2/opencv_videoio_ffmpeg4140_64.dll'
@@ -40,7 +66,11 @@ if ($SourceNumPy) {
     }
 }
 $exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
-$tag = (& $python -c "from pdf_works.updater import CURRENT; print(CURRENT)").Trim()
+$info = (Get-Item -LiteralPath $exe).VersionInfo
+if ($info.ProductName -cne 'PDF Works' -or $info.ProductVersion -cne $peVersion -or $info.FileVersion -cne $peVersion -or $info.OriginalFilename -cne 'PDFWorks.exe') {
+    throw 'PDF Works PE product/version metadata mismatch'
+}
+Write-Host "Owned EXE metadata verified: $($info.ProductName) $($info.ProductVersion)"
 $env:QT_QPA_PLATFORM = 'offscreen'
 try {
     $proc = Start-Process -FilePath $exe -ArgumentList '--update-smoke', $tag -PassThru
