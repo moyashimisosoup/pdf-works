@@ -145,7 +145,7 @@ def test_stage_cancel_returns_without_waiting(app):
     def close():
         for dialog in app.topLevelWidgets():
             if dialog.objectName() == "updateStageProgress" and dialog.isVisible():
-                dialog.reject()
+                assert dialog.close()
                 return
         QTimer.singleShot(20, close)
     QTimer.singleShot(100, close)
