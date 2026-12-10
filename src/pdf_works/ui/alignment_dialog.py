@@ -42,6 +42,7 @@ class AlignmentDialog(QDialog):
         self._details: dict | None = None
         self._images: dict[str, QImage] = {}
         self._preview_request: int | None = None
+        self._single_request: tuple[int, str] | None = None
         self._export_request: int | None = None
         self._exporting = False
         self._drag_origin = (0.0, 0.0)
@@ -195,7 +196,7 @@ class AlignmentDialog(QDialog):
         two.setSpacing(10)
         a_box = QVBoxLayout()
         a_box.addWidget(QLabel("A：調整後の配置"))
-        self.a_preview = self._preview_label("AとBのPDFを選択してください")
+        self.a_preview = self._preview_label("調整対象Aを選択してください")
         a_box.addWidget(self.a_preview, 1)
         b_box = QVBoxLayout()
         b_box.addWidget(QLabel("B：固定された見本"))
@@ -308,10 +309,24 @@ class AlignmentDialog(QDialog):
         signed = "signature" in issues
         needs_consent = bool(issues) and not signed
         self.visual_consent.setEnabled(ready and not self._exporting)
-        self.save_button.setEnabled(
-            ready and not self._exporting and not signed
-            and (not needs_consent or self.visual_consent.isChecked())
-        )
+        can_save = ready and not self._exporting and not signed and (not needs_consent or self.visual_consent.isChecked())
+        self.save_button.setEnabled(can_save)
+        if self._exporting:
+            reason = "書き出し中です"
+        elif signed:
+            reason = "電子署名付きAは比較のみ可能です"
+        elif needs_consent and not self.visual_consent.isChecked():
+            reason = "表示内容の固定に同意すると保存できます"
+        elif not self._source or not self._reference:
+            reason = "AとBの両方を選択すると保存できます"
+        elif not ready:
+            reason = "比較プレビューの読み込み完了後に保存できます"
+        else:
+            reason = "調整済みAを別名保存"
+        self.save_button.setToolTip(reason)
+        self.save_button.setAccessibleDescription(reason)
+        for widget in (self.scale, self.x_offset, self.y_offset, self.reset_button, self.mode):
+            widget.setStatusTip("AとBが揃うと調整できます" if not ready else "")
 
     def _choose(self, which: str):
         if self._exporting:
@@ -335,22 +350,38 @@ class AlignmentDialog(QDialog):
         self._detail_request = None
         self._detail_attempted = False
         self._preview_request = None
+        self._single_request = None
         self._details = None
-        self._images = {}
+        self._images.pop(which, None)
+        self.mode.setCurrentIndex(0)
         self.overlay_preview.clear_pages()
+        preview = self.a_preview if which == "a" else self.b_preview
+        preview.setText("読み込み中…")
+        self._redraw()
         self.visual_consent.setChecked(False)
         self.visual_consent.hide()
         self.visual_warning.hide()
         self._controls()
         if self._source is not None and self._reference is not None:
             self._request_preview()
+        else:
+            other = "B" if which == "a" else "A"
+            self.message.setText(f"読み込み中… 次に{other}を選択してください。")
+            rid = self._bridge.send("align_single", path=str(path))
+            if rid is None:
+                preview.setText("読み込み待ち：選び直してください")
+                self.message.setText("処理が混雑しています。ファイルを選び直してください。")
+            else:
+                self._single_request = (rid, which)
 
     def _request_preview(self):
         if self._exporting:
             return
         self.message.setText("プレビューを作成しています…")
-        self.a_preview.setText("読み込み中…")
-        self.b_preview.setText("読み込み中…")
+        if "a" not in self._images:
+            self.a_preview.setText("読み込み中…")
+        if "b" not in self._images:
+            self.b_preview.setText("読み込み中…")
         self.overlay_preview.clear_pages()
         rid = self._bridge.send(
             "align_preview", source=str(self._source),
@@ -373,12 +404,35 @@ class AlignmentDialog(QDialog):
 
     def _receive(self, reply: dict):
         op = reply.get("op")
-        if op == "align_preview":
+        if op == "align_single":
+            if not self._single_request or reply.get("id") != self._single_request[0]:
+                return
+            _, which = self._single_request
+            self._single_request = None
+            preview = self.a_preview if which == "a" else self.b_preview
+            other = "B" if which == "a" else "A"
+            try:
+                if reply.get("status") != "ok":
+                    raise ValueError("PDFを読み込めません")
+                self._images[which] = self._to_qimage(reply["image"])
+            except (ValueError, KeyError):
+                preview.setText("読み込めませんでした")
+                self.message.setText(f"{which.upper()}を読み込めません。PDFを選び直してください。")
+                self._controls()
+                return
+            self.message.setText(f"{which.upper()}を読み込みました。次に{other}を選択してください。")
+            self._controls()
+            self._redraw()
+        elif op == "align_preview":
             if reply.get("id") != self._preview_request:
                 return
             self._preview_request = None
             if reply.get("status") != "ok":
-                self.message.setText("読み込みに失敗しました")
+                self.message.setText("比較できませんでした。A・Bを確認して選び直してください。")
+                for key, preview in (("a", self.a_preview), ("b", self.b_preview)):
+                    if key not in self._images:
+                        preview.setText("比較用の読み込みに失敗")
+                self._controls()
                 QMessageBox.warning(
                     self, "PDFを比較できません", reply.get("message", "不明なエラー")
                 )
@@ -483,6 +537,9 @@ class AlignmentDialog(QDialog):
     def _worker_failed(self, message: str):
         self._exporting = False
         self._details = None
+        self._single_request = None
+        self._preview_request = None
+        self.message.setText("PDF処理エラー：画面を開き直してください。")
         self._controls()
         QMessageBox.warning(self, "PDF処理エラー", message)
 
@@ -641,7 +698,12 @@ class AlignmentDialog(QDialog):
         return canvas
 
     def _redraw(self):
-        if not self._details or not self._images:
+        if not self._details:
+            for key, preview in (("a", self.a_preview), ("b", self.b_preview)):
+                if key in self._images:
+                    self._fit(preview, self._images[key])
+            return
+        if not self._images:
             return
         rect = placement(
             self._details["source_size"], self._details["reference_size"],
