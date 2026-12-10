@@ -55,6 +55,7 @@ class EditWindow(MainWindow):
         self._geometry_dialog = None
         self._print_dialog = None
         self._process_dialog = None
+        self._smart_align_dialog = None
         self.update_target = None
         super().__init__()
         self.setWindowTitle("PDF Works " + CURRENT)
@@ -423,7 +424,7 @@ class EditWindow(MainWindow):
         super()._on_worker_failed(message)
 
     def _page_output_busy(self):
-        return (self._process_dialog is not None or self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
+        return (self._smart_align_dialog is not None or self._process_dialog is not None or self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
 
@@ -502,6 +503,35 @@ class EditWindow(MainWindow):
             self._print_dialog = None
             dialog.deleteLater()
             self._update_controls()
+
+    def _open_smart_align(self):
+        if self._page_output_busy():
+            return
+        try:
+            from .smart_align_dialog import SmartAlignDialog, current_source
+            import cv2
+            import numpy
+        except ImportError:
+            QMessageBox.information(self,"答案自動整列","この構成には答案自動整列の依存部品がありません。対応するPDF Works版を使用してください。")
+            return
+        try:
+            source=current_source(self)
+        except ValueError as exc:
+            QMessageBox.information(self,"答案自動整列",str(exc))
+            return
+        dialog=SmartAlignDialog(self,[source] if source else [])
+        self._smart_align_dialog=dialog
+        self._update_controls()
+        output=None
+        try:
+            if dialog.exec()==QDialog.DialogCode.Accepted:
+                output=dialog.output_path
+        finally:
+            self._smart_align_dialog=None
+            dialog.deleteLater()
+            self._update_controls()
+        if output:
+            self.open_pdf(output)
 
     def _open_processing(self,kind):
         if self._session is None or self._page_output_busy() or not self._pdf_path:

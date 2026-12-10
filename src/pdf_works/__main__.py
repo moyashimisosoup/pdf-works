@@ -12,6 +12,11 @@ def main() -> int:
     from PySide6.QtCore import QSettings, QTimer
 
     args = sys.argv[1:]
+    if args and args[0] == '--smart-align-smoke-model':
+        if len(args) != 4:
+            return 2
+        from .core.smart_align.packaged_smoke import smoke_model
+        return smoke_model(*args[1:])
     app = QApplication([sys.argv[0]])
     app.setStyle("Fusion")
     from PySide6.QtGui import QIcon
@@ -37,6 +42,11 @@ def main() -> int:
         from .ui.print_dialog import draw_print_page, layout_rects
         from .ui.output_dialog import OutputDialog
         from .ui.process_dialog import ProcessDialog
+        if getattr(sys, 'frozen', False):
+            import cv2, numpy, onnxruntime
+            from .ui.smart_align_dialog import SmartAlignDialog
+            trial = SmartAlignDialog(None)
+            trial.close()
         from .core.printing import placement
         with TemporaryDirectory(prefix="pdfworks-smoke-") as tmp:
             target = Path(tmp) / "print.pdf"

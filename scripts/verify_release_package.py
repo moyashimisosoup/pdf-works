@@ -40,4 +40,5 @@ with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     )
     if proc.returncode:
         raise SystemExit("Extracted EXE smoke failed")
+subprocess.run(["pwsh", "-NoProfile", "-File", str(root/"scripts/verify_integrated_smart_align.ps1")], cwd=root, check=True, timeout=240)
 print(f"Release package verified: {archive.stat().st_size:,} bytes; SHA-256 {sha}")

@@ -111,6 +111,7 @@ class WorkspaceShell(QObject):
         page.addAction(self._action("blank", "同じ用紙サイズの白紙を追加", lambda *_: w._add_blank()))
         page.addAction(self._action("reverse", "全ページを逆順にする", lambda *_: w._edit(("reverse",))))
         process = menu.addMenu("加工")
+        process.addAction(self._action("smart_align","答案自動整列（Smart Align）…",lambda *_: w._open_smart_align()))
         process.addAction(self._action("quality","スキャン画質補正…",lambda *_: w._open_processing("quality")))
         process.addAction(self._action("stamp","ページ番号・透かし…",lambda *_: w._open_processing("stamp")))
         process.addSeparator()
@@ -372,6 +373,7 @@ class WorkspaceShell(QObject):
         for key in ("quality","stamp"):
             self.actions[key].setEnabled(ready and bool(w._pdf_path))
         self.actions["geometry"].setEnabled(ready and bool(w._pdf_path))
+        self.actions["smart_align"].setEnabled(not w._page_output_busy())
         self.actions["replace"].setEnabled(ready)
         self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)
         self.actions["reverse"].setEnabled(ready and len(w._session.pages) > 1)
