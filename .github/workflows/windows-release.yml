@@ -3,6 +3,9 @@ on:
   pull_request:
     paths:
       - "scripts/release_source_notices.py"
+      - "scripts/build_numpy_source_candidate.py"
+      - "scripts/build_windows_preview.ps1"
+      - "scripts/smart_align_constraints.txt"
       - ".github/workflows/windows-release.yml"
       - "release/approved-v5.0.14-preview.txt"
   push:
@@ -23,7 +26,7 @@ concurrency:
 jobs:
   prepare:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,7 +34,7 @@ jobs:
           python-version: "3.12.10"
       - name: Build and smoke-test Windows EXE
         shell: pwsh
-        run: ./scripts/build_windows_preview.ps1
+        run: ./scripts/build_windows_preview.ps1 -SourceNumPy
       - name: Verify exact upstream sources and collect notices
         shell: pwsh
         run: |
@@ -40,6 +43,24 @@ jobs:
           .\.venv-build\Scripts\python.exe scripts/package_windows_preview.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content output/exe-package/corresponding-source.json
+      - name: Record exact native-file evidence for redistribution review
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path 'output/exe-dist/PDFWorks').Path
+          $rows = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.dll','.pyd','.exe' } | Sort-Object FullName | ForEach-Object {
+            $signature = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            [ordered]@{
+              path = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\','/')
+              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              size = $_.Length
+              version = $_.VersionInfo.FileVersion
+              company = $_.VersionInfo.CompanyName
+              signature = [string]$signature.Status
+              signer = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { $null }
+            }
+          })
+          if ($rows.Count -eq 0) { throw 'Empty native file inventory' }
+          $rows | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 output/native-review.json
       - name: Test runtime and updater using actual distribution dependencies
         timeout-minutes: 5
         shell: pwsh
@@ -82,6 +103,7 @@ jobs:
         with:
           name: source-review
           path: |
+            output/native-review.json
             output/exe-package/corresponding-source.json
             output/exe-package/SOURCE-AND-LICENSES.txt
             output/exe-dist/PDFWorks/_internal/legal/
