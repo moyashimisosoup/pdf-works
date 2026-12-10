@@ -240,3 +240,57 @@ def test_r2_replace_blank_reverse_actions(editor, monkeypatch):
     for _ in range(3):
         editor._workspace.actions["undo"].trigger()
     assert not editor._dirty()
+
+
+def test_40_page_thumbnails_fill_past_seven(editor, app, monkeypatch):
+    from PySide6.QtCore import QSize
+    from pdf_works.ui.main_window import THUMB_PREFETCH_LIMIT
+    editor._session = EditSession(40)
+    editor._source_sizes = [(595.,842.)] * 40
+    editor._saved_snapshot = editor._session.snapshot()
+    editor._refresh_pages(0)
+    app.processEvents()
+    editor._thumb_timer.stop()
+    editor._pending_thumbs.clear()
+    sent = []
+    def send(op, **kw):
+        if op == "thumb":
+            sent.append(kw["slot"])
+        return len(sent) + 1
+    monkeypatch.setattr(editor._bridge, "send", send)
+    editor._queue_visible_thumbnails()
+    assert THUMB_PREFETCH_LIMIT >= 40
+    assert editor.page_list.count() == 40
+    assert all(editor.page_list.item(n).sizeHint() == QSize(120,119) for n in range(40))
+    image = dict(width=2,height=2,stride=6,samples=bytes(12))
+    for _ in range(40):
+        assert len(editor._pending_thumbs) == 1
+        slot = next(iter(editor._pending_thumbs))
+        editor._on_worker_reply(dict(op="thumb",status="ok",page=slot,slot=slot,
+            generation=editor._generation,epoch=editor._edit_epoch,id=1,image=image))
+    assert editor._thumb_ready == set(range(40))
+    assert len(set(sent)) == 40
+    assert not editor.page_list.item(39).icon().isNull()
+    assert not editor._pending_thumbs and not editor._thumb_queue
+
+
+def test_large_document_scroll_priority_and_queue_retry(editor, app, monkeypatch):
+    editor._session = EditSession(250)
+    editor._source_sizes = [(595.,842.)] * 250
+    editor._saved_snapshot = editor._session.snapshot()
+    editor._refresh_pages(0)
+    editor.page_list.scrollToItem(editor.page_list.item(240))
+    app.processEvents()
+    editor._thumb_timer.stop()
+    editor._pending_thumbs.clear()
+    monkeypatch.setattr(editor._bridge, "send", lambda *args, **kw: None)
+    editor._queue_visible_thumbnails()
+    assert not editor._pending_thumbs
+    assert editor._thumb_queue
+    assert 240 in editor._thumb_queue
+    assert len(editor._thumb_queue) < 40
+    assert editor._thumb_timer.isActive()
+    editor._thumb_timer.stop()
+    monkeypatch.setattr(editor._bridge, "send", lambda *args, **kw: 42)
+    editor._send_next_thumbnail()
+    assert len(editor._pending_thumbs) == 1

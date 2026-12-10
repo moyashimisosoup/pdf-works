@@ -12,13 +12,18 @@ def main() -> int:
     from PySide6.QtCore import QSettings, QTimer
 
     args = sys.argv[1:]
-    if args and args[0]=="--smart-align-smoke-model":
-        if len(args)!=4:
+    if args and args[0] == '--smart-align-smoke-model':
+        if len(args) != 4:
             return 2
         from .core.smart_align.packaged_smoke import smoke_model
         return smoke_model(*args[1:])
     app = QApplication([sys.argv[0]])
     app.setStyle("Fusion")
+    from PySide6.QtGui import QIcon
+    icon = QIcon(str(Path(__file__).resolve().parent / "resources" / "icons" / "pdfworks.ico"))
+    if icon.isNull() and getattr(sys, "frozen", False):
+        return 7
+    app.setWindowIcon(icon)
     if args and args[0] == "--update-smoke":
         if args != ["--update-smoke", updater.CURRENT]:
             return 2
@@ -37,10 +42,10 @@ def main() -> int:
         from .ui.print_dialog import draw_print_page, layout_rects
         from .ui.output_dialog import OutputDialog
         from .ui.process_dialog import ProcessDialog
-        if getattr(sys,"frozen",False):
+        if getattr(sys, 'frozen', False):
             import cv2, numpy, onnxruntime
             from .ui.smart_align_dialog import SmartAlignDialog
-            trial=SmartAlignDialog(None)
+            trial = SmartAlignDialog(None)
             trial.close()
         from .core.printing import placement
         with TemporaryDirectory(prefix="pdfworks-smoke-") as tmp:
@@ -77,9 +82,8 @@ def main() -> int:
     if updater.available():
         try:
             base = updater.root()
-            here = Path(sys.executable).resolve().parent
-            if here.parent == base and updater.verified(here, updater.CURRENT):
-                managed = here
+            here = Path(sys.executable).absolute().parent
+            managed = updater.managed_location(base, here, updater.CURRENT)
             if args:
                 if len(args) != 2 or args[0] != "--update-activate" or managed is None:
                     raise ValueError("更新起動条件が不正です")
@@ -108,6 +112,7 @@ def main() -> int:
     load_local_fonts(chosen)
     app.setFont(font_for_preset(chosen))
     window = EditWindow()
+    window.setWindowIcon(icon)
     window.show()
     if activated:
         def commit():

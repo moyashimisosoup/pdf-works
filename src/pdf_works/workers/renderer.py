@@ -35,7 +35,9 @@ def render_thumbnail(document: Any, page_no: int, target_width: int=104) -> dict
     if not 40 <= target_width <= 200:
         raise ValueError("Thumbnail width out of range")
     page = document[page_no]
-    scale=min(MAX_SCALE,target_width/max(page.rect.width,1.0))
+    # Bound height as well as width for unusually tall scan pages.
+    scale=min(MAX_SCALE,target_width/max(page.rect.width,1.0),
+              (2*target_width)/max(page.rect.height,1.0))
     return render_region(document,page_no,tuple(page.rect),scale)
 
 def run_worker(requests: Any, results: Any) -> None:

@@ -31,6 +31,10 @@ def test_numeric_versions_and_digest():
                            {"name": "SHA256SUMS.txt"}]}
     assert u.select_offer([release("v5.0.2-preview"), release("v5.0.10-preview")], "v5.0.1-preview").tag == "v5.0.10-preview"
     assert u.select_offer([release(u.CURRENT)], u.CURRENT) is None
+    setup = release("setup-online-v1.0.1")
+    next_app = release("v5.0.11-preview")
+    assert u.select_offer([setup, next_app], "v5.0.10-preview").tag == "v5.0.11-preview"
+    assert u.select_offer([setup], "v5.0.10-preview") is None
     bad = release("v5.0.2-preview")
     bad["assets"][0]["digest"] = ""
     with pytest.raises(ValueError):
@@ -68,16 +72,67 @@ def test_stage_verifies_then_probes(tmp_path, monkeypatch):
     digest = hashlib.sha256(package).hexdigest()
     monkeypatch.setattr(u, "root", lambda: tmp_path)
     monkeypatch.setattr(u, "_get", lambda *args: (digest + "  " + u.ASSET).encode())
-    def download(url, target, size, sha):
+    events = []
+    def download(url, target, size, sha, progress=None):
         assert size == len(package) and sha == digest
         target.write_bytes(package)
+        progress("download", size, size)
+        progress("verify", 0, 0)
     monkeypatch.setattr(u, "_download", download)
     class Probe:
         returncode = 0
     monkeypatch.setattr(u.subprocess, "run", lambda *args, **kwargs: Probe())
-    path = u.stage(u.Offer("v5.0.2-preview", len(package), digest), "v5.0.1-preview")
+    path = u.stage(u.Offer("v5.0.2-preview", len(package), digest), "v5.0.1-preview", lambda *event: events.append(event))
+    assert list(dict.fromkeys(e[0] for e in events)) == ["metadata", "download", "verify", "extract", "probe", "manifest", "ready"]
+    assert events[-1] == ("ready", 1, 1)
+    assert [e for e in events if e[0] == "extract"][-1][1:] == (len(b"fake executable") + len(b"runtime"),) * 2
     assert u.verified(path, "v5.0.2-preview")
     assert u.read_pointer(tmp_path, "active.txt") is None
     assert not list(tmp_path.glob("download-*"))
     (path / "_internal" / "runtime.dll").write_bytes(b"tampered")
     assert not u.verified(path)
+
+
+def test_download_reports_actual_bytes_and_verifies(tmp_path, monkeypatch):
+    payload = b"x" * (1024 * 1024 + 37)
+    class Opener:
+        def open(self, *args, **kwargs):
+            return io.BytesIO(payload)
+    monkeypatch.setattr(u.urllib.request, "build_opener", lambda *args: Opener())
+    events = []
+    u._download("https://github.com/test", tmp_path / "file.zip", len(payload), hashlib.sha256(payload).hexdigest(), lambda *e: events.append(e))
+    assert events == [("download", 1024 * 1024, len(payload)), ("download", len(payload), len(payload)), ("verify", 0, 0)]
+    assert (tmp_path / "file.zip").read_bytes() == payload
+
+
+def test_stage_cancel_preserves_active_and_does_not_publish(tmp_path, monkeypatch):
+    old = managed(tmp_path, "v5.0.1-preview", "a")
+    u.write_pointer(tmp_path, "active.txt", old)
+    payload = fake_package()
+    digest = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setattr(u, "root", lambda: tmp_path)
+    monkeypatch.setattr(u, "_get", lambda *args: (digest + "  " + u.ASSET).encode())
+    def download(url, path, size, sha, progress):
+        path.write_bytes(payload)
+        progress("download", size, size)
+    monkeypatch.setattr(u, "_download", download)
+    def report(phase, done, total):
+        if phase == "extract":
+            raise u.UpdateCancelled("cancelled")
+    with pytest.raises(u.UpdateCancelled):
+        u.stage(u.Offer("v5.0.2-preview", len(payload), digest), "v5.0.1-preview", report)
+    assert u.read_pointer(tmp_path, "active.txt") == old
+    assert not list(tmp_path.glob("download-*"))
+    assert not list(tmp_path.glob("v5.0.2-preview-*"))
+
+
+def test_managed_location_requires_same_safe_verified_directory(tmp_path):
+    base = tmp_path / "versions"
+    base.mkdir()
+    target = managed(base, "v5.0.13-preview", "a")
+    assert u.managed_location(base, target, "v5.0.13-preview") == target
+    assert u.managed_location(base, target, "v5.0.12-preview") is None
+    outside = managed(tmp_path, "v5.0.13-preview", "b")
+    assert u.managed_location(base, outside, "v5.0.13-preview") is None
+    (target / "_internal" / "runtime.dll").write_bytes(b"tampered")
+    assert u.managed_location(base, target, "v5.0.13-preview") is None

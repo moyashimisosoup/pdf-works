@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - "scripts/build_numpy_source_candidate.py"
+      - "scripts/build_windows_preview.ps1"
+      - "scripts/smart_align_constraints.txt"
       - ".github/workflows/smart-align-source-numpy.yml"
   workflow_dispatch:
 permissions:

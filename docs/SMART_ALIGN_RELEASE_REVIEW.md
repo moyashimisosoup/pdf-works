@@ -14,3 +14,6 @@
 
 ### 代替構成の検証
 PyPIの固定済みNumPy 2.5.5 sdistをハッシュ照合し、MSVCで外部BLAS/LAPACKなしの内部フォールバック構成をビルドする実験を追加。既定のホイール構成をまだ置換しない。公式のビルド選択肢 https://numpy.org/doc/stable/building/blas_lapack.html を使用。名称変更済みMSVCP DLLとOpenBLAS DLLの非同梱を確認し、通常EXE・公開モデル・40枚性能・回帰試験・AF監査を比較する。標準のVisual C++ランタイムの再配布条件は引き続き確認。モデルや実答案、実験EXEを公開しない。
+
+## 2026-12-10 再統合候補 v5.0.14
+main 66eea65（v5.0.13 UI/更新改善およびPR #28受入統合）と旧Smart Align HEAD 2f0c1d9を統合する。前回3ジョブの失敗はbuild_windows_preview.ps1の正規表現末尾の置換による構文崩れ。mainの正常なビルドを土台に再構成。固定依存・アイコン・FFmpeg除外・SourceNumPy時の外部BLAS/改名MSVCP不在検査・モデル非同梱・最終ZIP実モデル・版間切替を維持。既存公開Setupは公開済み数値版を取得するため、新版は配布審査完了後のみ対象となる。公開承認マーカー無し、手動公開にも承認マーカー必須。AFのローカル署名adapterは本人用評価専用、正式provider未確定。署名済み公開を装わない。PR #23の最終ZIP監査と同等のピン固定ステップを候補に追加（PR #23自体は未変更）。

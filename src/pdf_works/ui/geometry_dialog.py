@@ -5,6 +5,8 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabe
     QComboBox,QDoubleSpinBox,QCheckBox,QPushButton,QFileDialog,QMessageBox,QGroupBox,QGridLayout,QTabWidget)
 from .geometry_canvas import GeometryCanvas
 from .main_window import rgb_to_pixmap
+from .dialog_theme import polish_dialog
+from .widgets.combo_box import SoftComboBox
 
 
 class GeometryDialog(QDialog):
@@ -30,7 +32,7 @@ class GeometryDialog(QDialog):
         left=QGroupBox("調整")
         form=QFormLayout(left)
         body.addWidget(left)
-        self.scope=QComboBox()
+        self.scope=SoftComboBox()
         self.scope.addItem(f"全ページ（{len(self._pages)}枚）","all")
         if self._selection:
             self.scope.addItem(f"選択ページ（{len(self._selection)}枚）","selected")
@@ -40,7 +42,7 @@ class GeometryDialog(QDialog):
             spin=self.number(0,1000,0," mm")
             self.crop.append(spin)
             form.addRow("切り落とし "+name,spin)
-        self.paper=QComboBox()
+        self.paper=SoftComboBox()
         for text,key in (("切り出し後のサイズ","cropped"),("A3","A3"),("A4","A4"),
                          ("A5","A5"),("B4 (JIS)","B4"),("B5 (JIS)","B5"),("任意","custom")):
             self.paper.addItem(text,key)
@@ -52,7 +54,7 @@ class GeometryDialog(QDialog):
         form.addRow("任意寸法 2",self.custom[1])
         self.margin=self.number(0,200,0," mm")
         form.addRow("余白（四辺）",self.margin)
-        self.mode=QComboBox()
+        self.mode=SoftComboBox()
         for text,key in (("全体に収める","fit"),("横幅に合わせる","width"),("原寸","actual"),("倍率指定","percent")):
             self.mode.addItem(text,key)
         form.addRow("拡大縮小",self.mode)
@@ -102,6 +104,8 @@ class GeometryDialog(QDialog):
         buttons.addWidget(self.apply_button)
         buttons.addWidget(self.close_button)
         outer.addLayout(buttons)
+        polish_dialog(self, outer, form, primary=self.apply_button)
+        body.setSpacing(14)
         self.preview_button.clicked.connect(self.preview)
         self.save_button.clicked.connect(self.save)
         self.apply_button.clicked.connect(self.apply)

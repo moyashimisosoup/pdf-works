@@ -96,3 +96,35 @@ def test_40page_gui_button_to_real_worker_and_output(app, tmp_path, monkeypatch)
         # Permit deterministic cleanup even if the assertion failed mid-worker.
         view._optimizing = False
         view.close()
+
+
+def test_40page_real_worker_progressively_fills_thumbnails(app, tmp_path, monkeypatch):
+    source = tmp_path / "preview_40.pdf"
+    with fitz.open() as doc:
+        for i in range(40):
+            page = doc.new_page(width=300, height=420)
+            page.insert_text((25,54), f"PAGE_{i+1}")
+        doc.save(source)
+    original = hashlib.sha256(source.read_bytes()).digest()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: warnings.append(a[1:]))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a[1:]))
+    view = EditWindow()
+    try:
+        view.show()
+        wait_for(app, lambda: view._bridge._process is not None and view._bridge._process.is_alive())
+        view.open_pdf(str(source))
+        wait_for(app, lambda: view.page_list.count() == 40)
+        start = time.monotonic()
+        wait_for(app, lambda: len(view._thumb_ready) == 40 or bool(warnings))
+        assert not warnings, warnings
+        assert view._thumb_ready == set(range(40))
+        assert all(not view.page_list.item(n).icon().isNull() for n in range(40))
+        assert not view._thumb_failed
+        print(f"40 real worker thumbnails filled in {time.monotonic()-start:.2f}s")
+        view.page_list.scrollToItem(view.page_list.item(39))
+        app.processEvents()
+        assert view.page_list.visualItemRect(view.page_list.item(39)).intersects(view.page_list.viewport().rect())
+        assert hashlib.sha256(source.read_bytes()).digest() == original
+    finally:
+        view.close()

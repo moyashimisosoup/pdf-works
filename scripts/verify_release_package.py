@@ -24,6 +24,10 @@ if (package / "SHA256SUMS.txt").read_text(encoding="ascii").strip() != f"{sha}  
 with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     target = Path(tmp) / (u.CURRENT + "-" + "a" * 32)
     u.extract(archive, target)
+    icon = target / "_internal" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
+    source_icon = root / "src" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
+    if not icon.is_file() or icon.read_bytes() != source_icon.read_bytes():
+        raise SystemExit("Packaged launch icon mismatch")
     record = {"tag": u.CURRENT, "files": u._files(target)}
     (target / u.MANIFEST).write_text(json.dumps(record), encoding="utf-8")
     if not u.verified(target, u.CURRENT):
@@ -36,6 +40,5 @@ with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     )
     if proc.returncode:
         raise SystemExit("Extracted EXE smoke failed")
-subprocess.run(["pwsh","-NoProfile","-File",str(root/"scripts/verify_integrated_smart_align.ps1")],
-               cwd=root,check=True,timeout=240)
+subprocess.run(["pwsh", "-NoProfile", "-File", str(root/"scripts/verify_integrated_smart_align.ps1")], cwd=root, check=True, timeout=240)
 print(f"Release package verified: {archive.stat().st_size:,} bytes; SHA-256 {sha}")

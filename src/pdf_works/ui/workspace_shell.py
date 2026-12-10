@@ -482,7 +482,7 @@ class WorkspaceShell(QObject):
         if obj is self.window and event.type() == QEvent.Type.Show:
             from .window_chrome import apply_native_chrome
             apply_native_chrome(self.window)
-        if event.type() == QEvent.Type.Resize and obj is self._page_viewport and self.overview:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show) and obj is self._page_viewport:
             self.window._schedule_thumbnails()
         if obj is self.window and event.type() == QEvent.Type.WindowStateChange:
             self.actions["fullscreen"].setChecked(self.window.isFullScreen())
