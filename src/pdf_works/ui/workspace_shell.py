@@ -152,6 +152,7 @@ class WorkspaceShell(QObject):
             QToolButton:hover { background:#F0EEF4; }
             QToolButton:checked { background:#E7E3EF; border-color:#726A95; }
             QToolButton:pressed { background:#E7E1EF; border-color:#A89ABB; }
+            QToolButton:disabled { color:#99939D; background:transparent; border-color:transparent; }
         """)
         w.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
         self.toolbar = bar
@@ -203,18 +204,22 @@ class WorkspaceShell(QObject):
         area.setMaximumWidth(360)
         content = QWidget()
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 10, 10, 10)
+        layout.setSpacing(13)
         heading = QLabel("ページ調整")
         heading.setStyleSheet("font-weight:600;")
         layout.addWidget(heading)
+        self.inspector_hint = QLabel("PDFを開くとページ調整ができます")
+        self.inspector_hint.setWordWrap(True)
+        self.inspector_hint.setStyleSheet("color:#726A95;")
+        layout.addWidget(self.inspector_hint)
 
-        def card(title):
+        def section(title):
             frame = QFrame()
-            frame.setObjectName("adjustCard")
-            frame.setStyleSheet("QFrame#adjustCard { background:#FFFFFF; border:1px solid #E4DFE5; border-radius:10px; } QLabel { background:transparent; }")
+            frame.setObjectName("adjustSection")
+            frame.setFrameShape(QFrame.Shape.NoFrame)
             inner = QVBoxLayout(frame)
-            inner.setContentsMargins(8, 8, 8, 8)
+            inner.setContentsMargins(0, 0, 0, 0)
             inner.setSpacing(6)
             label = QLabel(title)
             label.setStyleSheet("font-weight:600;")
@@ -238,7 +243,7 @@ class WorkspaceShell(QObject):
         for column, (title, keys) in enumerate((
             ("回転", ("left", "right")), ("順序", ("up", "down"))
         )):
-            frame, inner = card(title)
+            frame, inner = section(title)
             row = QHBoxLayout()
             row.setSpacing(4)
             for key in keys:
@@ -249,7 +254,7 @@ class WorkspaceShell(QObject):
             pairs.addWidget(frame, 0, column)
         layout.addLayout(pairs)
 
-        frame, inner = card("傾き微調整")
+        frame, inner = section("傾き微調整")
         row = QHBoxLayout()
         row.setSpacing(4)
         row.addWidget(compact(w.fine_left, "反時計回りへ0.1°", text="−"))
@@ -257,13 +262,19 @@ class WorkspaceShell(QObject):
         w.fine_spin.setFixedHeight(34)
         w.fine_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
         w.fine_spin.setButtonSymbols(w.fine_spin.ButtonSymbols.NoButtons)
+        w.fine_spin.setProperty("externalSteps", True)
         row.addWidget(w.fine_spin, 1)
         w.fine_spin.show()
         row.addWidget(compact(w.fine_right, "時計回りへ0.1°", text="+"))
         inner.addLayout(row)
         layout.addWidget(frame)
 
-        frame, inner = card("共通範囲切り出し")
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setStyleSheet("color:#E4DFE5; border:0; background:#E4DFE5;")
+        separator.setFixedHeight(1)
+        layout.addWidget(separator)
+        frame, inner = section("共通範囲切り出し")
         w.roi_info.setWordWrap(True)
         inner.addWidget(w.roi_info)
         w.roi_info.show()
@@ -361,10 +372,25 @@ class WorkspaceShell(QObject):
             action = self.actions[key]
             action.setEnabled(button.isEnabled())
             action.setToolTip(button.toolTip() or action.text())
+            action.setStatusTip(button.toolTip() or action.text())
             if button.isCheckable():
                 action.setChecked(button.isChecked())
         ready = bool(w._session) and not w._page_output_busy()
         selected = len(w._selected_rows()) if ready else 0
+        if hasattr(self, "inspector_hint"):
+            if w._page_output_busy():
+                hint = "処理中です。完了すると操作できます。"
+            elif not w._session:
+                hint = "PDFを開くとページ調整ができます。"
+            elif not selected:
+                hint = "左のページ一覧で対象を選択してください。"
+            elif any(w._session.pages[i].geometry_json is not None for i in w._selected_rows()):
+                hint = "用紙加工済み：回転・傾きは加工を解除すると変更できます。"
+            elif selected > 1:
+                hint = f"{selected}ページ選択中。順序の移動は1ページずつ。"
+            else:
+                hint = "選択した1ページを調整できます。"
+            self.inspector_hint.setText(hint)
         self.actions["add"].setEnabled(ready)
         self.actions["image_import"].setEnabled(not w._page_output_busy())
         self.actions["image_export"].setEnabled(ready and bool(w._pdf_path))

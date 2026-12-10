@@ -1372,10 +1372,45 @@ class EditWindow(MainWindow):
             if key == "undo":
                 active = ready and self._session.can_undo
             button.setEnabled(active)
+            labels = {"left": "左へ90°回転", "right": "右へ90°回転", "up": "上へ移動",
+                      "down": "下へ移動", "delete": "選択ページを削除", "undo": "元に戻す"}
+            reason = labels.get(key, key)
+            if not active:
+                if self._page_output_busy():
+                    reason = "処理中です。完了後に操作できます"
+                elif not self._session:
+                    reason = "PDFを開いてください"
+                elif key == "undo":
+                    reason = "元に戻せる編集がありません"
+                elif not rows:
+                    reason = "対象ページを選択してください"
+                elif key in ("left", "right") and locked:
+                    reason = "用紙加工を解除すると回転できます"
+                elif key == "delete":
+                    reason = "PDFには最低1ページ必要です"
+                elif key in ("up", "down"):
+                    reason = ("1ページだけ選択してください" if len(rows) != 1 else
+                              "すでに先頭ページです" if key == "up" else "すでに末尾ページです")
+            button.setToolTip(reason)
+            button.setAccessibleDescription(reason)
         self.save_button.setEnabled(ready)
+        save_reason = "別名保存" if ready else ("処理中です" if self._page_output_busy() else "PDFを開いてください")
+        self.save_button.setToolTip(save_reason)
+        self.save_button.setAccessibleDescription(save_reason)
         self.align_button.setEnabled(not self._page_output_busy())
         for item in (self.fine_left, self.fine_right, self.fine_spin):
             item.setEnabled(ready and bool(rows) and not locked)
+            reason = ("傾き微調整（0.1度単位）" if item.isEnabled() else
+                      "処理中です" if self._page_output_busy() else
+                      "PDFを開いてください" if not self._session else
+                      "対象ページを選択してください" if not rows else
+                      "用紙加工を解除すると傾きを変更できます")
+            if item.isEnabled() and item is self.fine_left:
+                reason = "反時計回りへ0.1°"
+            elif item.isEnabled() and item is self.fine_right:
+                reason = "時計回りへ0.1°"
+            item.setToolTip(reason)
+            item.setAccessibleDescription(reason)
         self._sync_fine_controls()
         has_tilt = bool(self._session and any(self._session.fine_snapshot()))
         self.extract_button.setToolTip(
@@ -1399,6 +1434,24 @@ class EditWindow(MainWindow):
             self.roi_clear.setEnabled(ready and self.viewer.roi is not None)
             self.roi_export.setEnabled(ready and self.viewer.roi is not None and not has_tilt and not self._complex_pages())
             self.gallery_button.setEnabled(bool(self._gallery_files))
+            for button, title in ((self.roi_toggle, "PDF上で範囲を指定"),
+                                  (self.roi_clear, "指定範囲を解除"),
+                                  (self.roi_export, "指定範囲を書き出す"),
+                                  (self.gallery_button, "書き出し画像を一覧表示")):
+                reason = title
+                if not button.isEnabled():
+                    if button is self.gallery_button:
+                        reason = "範囲の書き出し後に一覧を表示できます"
+                    elif self._page_output_busy():
+                        reason = "処理中です"
+                    elif not self._session:
+                        reason = "PDFを開いてください"
+                    elif button is not self.roi_clear and (has_tilt or self._complex_pages()):
+                        reason = "別名保存して開き直すと切り出しできます"
+                    else:
+                        reason = "先にPDF上で範囲を指定してください"
+                button.setToolTip(reason)
+                button.setAccessibleDescription(reason)
         if hasattr(self, "_workspace"):
             self._workspace.sync()
 

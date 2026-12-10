@@ -15,6 +15,7 @@ from pdf_works.core.smart_align.task import child
 from pdf_works.core.smart_align.manual import centered_matrix, parameters
 from pdf_works.core.smart_align.ordering import AnswerGroup, plan_order
 from pdf_works.core.smart_align.templates import load_template, save_template
+from pdf_works.ui.button_theme import BUTTON_STYLE
 
 
 class Job(QThread):
@@ -150,6 +151,7 @@ class Trial(QWidget):
         self.integrated=integrated
         self.output_path=None
         self.setWindowTitle("PDF Works | 答案自動整列・試験版")
+        self.setStyleSheet(BUTTON_STYLE)
         self.resize(1100,760)
         self.reference=None
         self.reference_sha=None
