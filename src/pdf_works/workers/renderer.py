@@ -73,7 +73,15 @@ def run_worker(requests: Any, results: Any) -> None:
         response={"id":req.get("id"),"op":op,"generation":req.get("generation"),
                   "slot":req.get("slot"),"epoch":req.get("epoch")}
         try:
-            if op in ("align_preview", "align_detail"):
+            if op == "align_single":
+                from ..core.alignment import _check_pdf
+                with fitz.open(req["path"]) as single:
+                    _check_pdf(single)
+                    page = single[0]
+                    w, h = max(page.rect.width, 1.0), max(page.rect.height, 1.0)
+                    scale = min(MAX_SCALE, 1050 / w, 1600 / h, (3_900_000 / (w * h)) ** .5)
+                    response.update(status="ok", image=render_region(single, 0, tuple(page.rect), scale))
+            elif op in ("align_preview", "align_detail"):
                 from ..core.alignment import render_pair
                 response.update(
                     status="ok",
