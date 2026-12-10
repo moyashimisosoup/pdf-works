@@ -243,3 +243,48 @@ def test_precision_keys_continuous_zoom_and_detail_refresh(app, tmp_path, monkey
     finally:
         dialog.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+def test_single_file_preview_and_stale_response(app, tmp_path, monkeypatch, first):
+    monkeypatch.setattr(PdfBridge, "start", lambda self: None)
+    dialog = AlignmentDialog()
+    dialog.show()
+    app.processEvents()
+    try:
+        requests = []
+        monkeypatch.setattr(dialog._bridge, "send",
+                            lambda op, **kw: requests.append((op, kw)) or len(requests))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                            lambda *args: (str(tmp_path / (first + ".pdf")), "PDF (*.pdf)"))
+        dialog._choose(first)
+        assert requests[0][0] == "align_single"
+        assert not dialog.save_button.isEnabled()
+        assert not dialog.scale.isEnabled()
+        image = {"width": 4, "height": 5, "stride": 12, "samples": bytes([140, 140, 140]) * 20}
+        preview = dialog.a_preview if first == "a" else dialog.b_preview
+        other = dialog.b_preview if first == "a" else dialog.a_preview
+        dialog._receive({"op": "align_single", "id": 99, "status": "ok", "image": image})
+        assert first not in dialog._images
+        dialog._receive({"op": "align_single", "id": 1, "status": "ok", "image": image})
+        assert first in dialog._images
+        assert preview.pixmap() is not None and not preview.pixmap().isNull()
+        assert other.text()
+        assert not dialog.save_button.isEnabled()
+        assert "次に" in dialog.message.text()
+        second = "b" if first == "a" else "a"
+        monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                            lambda *args: (str(tmp_path / (second + ".pdf")), "PDF (*.pdf)"))
+        dialog._choose(second)
+        assert requests[-1][0] == "align_preview"
+        assert not preview.pixmap().isNull()
+        assert not dialog.save_button.isEnabled()
+        dialog._receive({"op": "align_preview", "id": 2, "status": "ok",
+                         "source_pages": 1, "reference_pages": 1,
+                         "source_size": (300, 400), "reference_size": (300, 400),
+                         "images": {"a": image, "b": image}})
+        assert dialog.save_button.isEnabled()
+        assert dialog.scale.isEnabled()
+    finally:
+        dialog.close()
+        app.processEvents()
