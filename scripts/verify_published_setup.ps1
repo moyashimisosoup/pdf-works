@@ -33,4 +33,4 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 $probe = Start-Process (Join-Path $dest 'PDFWorks.exe') -ArgumentList '--update-smoke',$appTag -PassThru
 if (!$probe.WaitForExit(45000)) { throw 'Installed app version probe timed out' }
 if ($probe.ExitCode -ne 0) { throw "Installed app version probe failed: $($probe.ExitCode)" }
-Write-Host "Exact public Setup $setupTag -> $appTag: $($files.Count) installed payload files identical; smoke, shortcut and occupied-target rejection passed."
+Write-Host "Exact public Setup $setupTag -> $($appTag): $($files.Count) installed payload files identical; smoke, shortcut and occupied-target rejection passed."
