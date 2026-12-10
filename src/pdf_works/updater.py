@@ -23,7 +23,7 @@ from zipfile import ZipFile
 REPO = "moyashimisosoup/pdf-works"
 ASSET = "pdf-works-windows-x64-preview.zip"
 EXE = "PDFWorks.exe"
-CURRENT = "v5.0.12-preview"
+CURRENT = "v5.0.13-preview"
 API = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download/"
 HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
@@ -327,6 +327,21 @@ def available():
     return os.name == "nt" and bool(getattr(sys, "frozen", False)) and bool(os.environ.get("LOCALAPPDATA"))
 
 
+def managed_location(base, executable_dir, tag):
+    """Match canonical Windows locations without resolving away reparse points."""
+    try:
+        if not _safe_ancestors(base) or not _safe_ancestors(executable_dir):
+            return None
+        if not executable_dir.parent.samefile(base):
+            return None
+        candidate = base / executable_dir.name
+        if not candidate.samefile(executable_dir) or not verified(candidate, tag):
+            return None
+        return candidate
+    except (OSError, ValueError):
+        return None
+
+
 def launch(target, *, activate=False):
     if not available() or target.parent != root() or not verified(target):
         raise ValueError("更新先が不正です")
@@ -366,6 +381,7 @@ def acquire_instance():
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.CreateMutexW.restype = wintypes.HANDLE
+    ctypes.set_last_error(0)
     handle = kernel.CreateMutexW(None, False, "Local\\PDFWorks-APP005")
     if not handle:
         raise OSError("起動排他を作成できません")

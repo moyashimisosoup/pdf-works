@@ -47,6 +47,17 @@ def window_for(proc, tag, timeout=60):
                 title = ctypes.create_unicode_buffer(512)
                 user.GetWindowTextW(hwnd, title, len(title))
                 titles.add(title.value)
+                if title.value in ("更新起動エラー", "更新切替エラー", "PDF Works"):
+                    # Capture only the isolated test application's own dialog text.
+                    @callback
+                    def child(control, _):
+                        text = ctypes.create_unicode_buffer(1024)
+                        user.GetWindowTextW(control, text, len(text))
+                        if text.value:
+                            titles.add("dialog: " + text.value)
+                        return True
+                    user.EnumChildWindows.argtypes = [wintypes.HWND, callback, wintypes.LPARAM]
+                    user.EnumChildWindows(hwnd, child, 0)
                 if "PDF Works " + tag in title.value:
                     found.append(hwnd)
             return True

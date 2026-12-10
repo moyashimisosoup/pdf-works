@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabe
     QPushButton,QSpinBox,QLineEdit,QCheckBox,QWidget)
 from .image_io_dialog import choices
 from .print_dialog import raster_image
+from .dialog_theme import polish_dialog
 
 
 class ProcessDialog(QDialog):
@@ -98,7 +99,8 @@ class ProcessDialog(QDialog):
             column.addWidget(QLabel(title))
             label=QLabel("未表示")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label.setMinimumSize(280,390)
+            label.setMinimumSize(220,320)
+            label.setProperty("previewSurface", True)
             column.addWidget(label,1)
             body.addLayout(column,1)
             setattr(self,attr,label)
@@ -117,6 +119,8 @@ class ProcessDialog(QDialog):
         for widget in (self.preview_button,self.save_button,close):
             row.addWidget(widget)
         outer.addLayout(row)
+        polish_dialog(self, outer, form, primary=self.save_button)
+        body.setSpacing(12)
         self.scope.currentIndexChanged.connect(self.invalidate)
         self.first.valueChanged.connect(self.invalidate)
         self.last.valueChanged.connect(self.invalidate)
