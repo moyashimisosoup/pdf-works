@@ -28,6 +28,16 @@ with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     source_icon = root / "src" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
     if not icon.is_file() or icon.read_bytes() != source_icon.read_bytes():
         raise SystemExit("Packaged launch icon mismatch")
+    # Validate the actual executable's icon resource, not only the bundled ICO.
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        extract_icon = ctypes.WinDLL("shell32").ExtractIconExW
+        extract_icon.argtypes = [wintypes.LPCWSTR, ctypes.c_int, ctypes.c_void_p,
+                                 ctypes.c_void_p, wintypes.UINT]
+        extract_icon.restype = wintypes.UINT
+        if not extract_icon(str(target / u.EXE), -1, None, None, 0):
+            raise SystemExit("EXE has no shell icon resource")
     record = {"tag": u.CURRENT, "files": u._files(target)}
     (target / u.MANIFEST).write_text(json.dumps(record), encoding="utf-8")
     if not u.verified(target, u.CURRENT):
