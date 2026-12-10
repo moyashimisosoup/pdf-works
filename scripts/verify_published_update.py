@@ -82,7 +82,14 @@ def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Run only in the isolated Windows GitHub Actions runner")
     with tempfile.TemporaryDirectory(prefix="pdfworks-update-accept-") as work:
-        root = Path(work)
+        # The immutable 5.0.12 executable compares Path.resolve().parent
+        # with its LocalAppData-derived root using lexical equality. Use the
+        # canonical spelling of this isolated test directory from the outset.
+        # The previous run exposed an activation error; do not modify either
+        # released executable or relax the activation assertions.
+        raw_root = Path(work)
+        root = raw_root.resolve(strict=True)
+        print(f"CI temporary root: canonical spelling differs={raw_root != root}", flush=True)
         local = root / "local"
         local.mkdir()
         os.environ["LOCALAPPDATA"] = str(local)
@@ -115,6 +122,10 @@ def main():
             staged = u.stage(new_offer, OLD, report)
             assert phases == ["metadata", "download", "verify", "extract", "probe", "manifest", "ready"]
             assert u.verified(staged, NEW)
+            legacy_base = u.root()
+            resolved_parent = (staged / u.EXE).resolve(strict=True).parent.parent
+            print(f"Historical activation precondition: lexical_match={resolved_parent == legacy_base}, same_directory={resolved_parent.samefile(legacy_base)}", flush=True)
+            assert resolved_parent == legacy_base, "Canonical fixture path does not satisfy the historical EXE path precondition"
             assert u.read_pointer(u.root(), "active.txt") is None
             assert u._files(old) == original
             assert sentinel.read_text(encoding="ascii") == "preserve"
