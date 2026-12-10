@@ -224,6 +224,10 @@ def capture(output: Path, pdf_path: Path) -> None:
     for f in (regular, pressed, roi_screenshot, selected_capture,
               dropdown_path, gallery_capture):
         print(f"  {f} ({f.stat().st_size} bytes)")
+    if not window.statusBar().grab().save(str(output / "pdf-works-qt-navigation-active.png")):
+        raise RuntimeError("Failed to capture active navigation")
+    if not window._workspace.inspector.grab().save(str(output / "pdf-works-qt-inspector-active.png")):
+        raise RuntimeError("Failed to capture active inspector")
     window.close()
     app.processEvents()
     empty = EditWindow()
@@ -234,6 +238,12 @@ def capture(output: Path, pdf_path: Path) -> None:
     assert not empty.viewer.isVisible()
     if not empty.grab().save(str(output / "pdf-works-qt-welcome.png")):
         raise RuntimeError("Failed to capture empty state")
+    if not empty.statusBar().grab().save(str(output / "pdf-works-qt-navigation-empty.png")):
+        raise RuntimeError("Failed to capture empty navigation")
+    if not empty._workspace.welcome.grab().save(str(output / "pdf-works-qt-welcome-detail.png")):
+        raise RuntimeError("Failed to capture folder and welcome copy")
+    if not empty._workspace.inspector.grab().save(str(output / "pdf-works-qt-inspector-empty.png")):
+        raise RuntimeError("Failed to capture inspector")
     empty.close()
     app.processEvents()
 

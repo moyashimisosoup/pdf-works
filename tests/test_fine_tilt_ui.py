@@ -147,7 +147,9 @@ def test_drop_accepts_only_single_local_pdf(app, tmp_path, monkeypatch):
 def test_all_workspace_icons_are_nonempty_and_distinct(app):
     from pdf_works.ui.workspace_icons import ICON_NAMES, icon
 
-    assert len(ICON_NAMES) == 16
+    assert len(ICON_NAMES) == 19
+    assert len(set(ICON_NAMES)) == 19
+    assert {"crop_clear", "chevron_left", "chevron_right"} <= set(ICON_NAMES)
     images = []
     for name in ICON_NAMES:
         image = icon(name).pixmap(24, 24).toImage()
@@ -156,7 +158,7 @@ def test_all_workspace_icons_are_nonempty_and_distinct(app):
                        for x in range(image.width()))
         assert any(pixel >> 24 for pixel in pixels), name
         images.append(pixels)
-    assert len(set(images)) == 16
+    assert len(set(images)) == len(ICON_NAMES)
 
 
 def test_rotation_icons_mirror_geometry(app):

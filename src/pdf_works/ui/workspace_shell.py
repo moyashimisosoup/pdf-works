@@ -118,7 +118,7 @@ class WorkspaceShell(QObject):
         process.addAction(self._action("tilt", "傾き微調整", lambda *_: self.focus_tilt(), glyph="tilt"))
         process.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
-        process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "undo"))
+        process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "crop_clear"))
         out = menu.addMenu("出力")
         out.addAction(self._action("output", "書き出し・印刷…", lambda *_: w._open_output(), shortcut="Ctrl+Shift+E"))
         out.addAction(self.actions["print"])
@@ -279,18 +279,35 @@ class WorkspaceShell(QObject):
         w.roi_info.show()
         row = QHBoxLayout()
         row.setSpacing(4)
-        for key, button in (("crop", w.roi_toggle), ("crop_clear", w.roi_clear),
-                            ("png", w.roi_export), ("gallery", w.gallery_button)):
-            row.addWidget(compact(button, self.actions[key].text()))
-        row.addStretch()
+        for key, button, label in (("crop", w.roi_toggle, "範囲指定"),
+                                   ("crop_clear", w.roi_clear, "範囲解除"),
+                                   ("png", w.roi_export, "書き出し"),
+                                   ("gallery", w.gallery_button, "一覧")):
+            column = QVBoxLayout()
+            column.setSpacing(3)
+            column.addWidget(compact(button, self.actions[key].text()), 0, Qt.AlignmentFlag.AlignHCenter)
+            caption = QLabel(label)
+            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            caption.setStyleSheet("color:#726A95; font-size:11px;")
+            column.addWidget(caption)
+            row.addLayout(column, 1)
         inner.addLayout(row)
         layout.addWidget(frame)
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet("background:#E4DFE5; border:none;")
+        layout.addWidget(divider)
+        frame, inner = section("ページ編集")
         row = QHBoxLayout()
         row.setSpacing(6)
-        row.addStretch()
-        for key in ("undo", "delete"):
-            row.addWidget(compact(w._edit_buttons[key], self.actions[key].text()))
-        layout.addLayout(row)
+        for key, label in (("undo", "元に戻す"), ("delete", "削除")):
+            button = compact(w._edit_buttons[key], self.actions[key].text(), size=96, text=label)
+            button.setMinimumWidth(80)
+            button.setMaximumWidth(16777215)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            row.addWidget(button, 1)
+        inner.addLayout(row)
+        layout.addWidget(frame)
         layout.addStretch(1)
         area.setWidget(content)
         self.inspector = area
@@ -312,17 +329,10 @@ class WorkspaceShell(QObject):
         root.removeItem(nav)
         host = QWidget(w)
         host.setObjectName("pageNavigation")
-        host.setStyleSheet("""
-            QWidget#pageNavigation { background:transparent; }
-            QPushButton#pageNav { background:transparent; border:1px solid transparent; font-size:21px; font-weight:500; padding:0; }
-            QPushButton#pageNav:hover { background:#F0EDF5; border-color:#E4DFE5; }
-            QPushButton#pageNav:pressed { background:#E7E1EF; }
-            QPushButton#pageNav:focus { border-color:#726A95; }
-            QPushButton#pageNav:disabled { color:#AAA3AD; background:transparent; border-color:transparent; }
-        """)
+        host.setStyleSheet("QWidget#pageNavigation { background:transparent; }")
         bottom = QHBoxLayout(host)
         bottom.setContentsMargins(4, 0, 8, 0)
-        bottom.setSpacing(3)
+        bottom.setSpacing(2)
         zoom_widgets = []
         while nav.count():
             item = nav.takeAt(0)
@@ -334,26 +344,40 @@ class WorkspaceShell(QObject):
                     zoom_widgets.append(widget)
         w.page_label.setMinimumWidth(64)
         w.page_label.setStyleSheet("color:#351F39; font-weight:500;")
-        bottom.addSpacing(12)
+        bottom.addSpacing(10)
         for widget in zoom_widgets:
+            if isinstance(widget, QLabel):
+                widget.setText("倍率")
             bottom.addWidget(widget)
         w.statusBar().addPermanentWidget(host, 0)
         w.statusBar().setStyleSheet("QStatusBar::item { border:none; }")
         for button, label in ((w.prev_button, "前のページ"), (w.next_button, "次のページ")):
-            button.setText("‹" if button is w.prev_button else "›")
+            button.setText("")
             button.setObjectName("pageNav")
             button.setProperty("compact", True)
+            button.setIcon(icon("chevron_left" if button is w.prev_button else "chevron_right"))
+            button.setIconSize(QSize(18, 18))
             button.setFixedSize(30, 32)
+            # Local stylesheet overrides the generic disabled fill.
+            button.setStyleSheet("""
+                QPushButton { background-color:transparent; border:1px solid transparent; padding:0; min-height:0; border-radius:7px; }
+                QPushButton:hover:enabled { background-color:#F0EDF5; }
+                QPushButton:pressed:enabled { background-color:#E7E1EF; }
+                QPushButton:focus:enabled { border-color:#726A95; }
+                QPushButton:disabled { background-color:transparent; border-color:transparent; }
+            """)
             button.setAccessibleName(label)
             button.setToolTip(label)
-        w.zoom_combo.setMaximumWidth(110)
+        w.zoom_combo.setMaximumWidth(100)
+        w.statusBar().setSizeGripEnabled(True)
 
     def _build_welcome(self):
         w = self.window
         welcome = QWidget(w.viewer.parentWidget())
         layout = QVBoxLayout(welcome)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
+        layout.setContentsMargins(4, 8, 4, 8)
         symbol = QLabel()
         symbol.setPixmap(icon("open").pixmap(48, 48))
         symbol.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -362,19 +386,19 @@ class WorkspaceShell(QObject):
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("font-size:20px;font-weight:600;")
         layout.addWidget(title)
-        hint = QLabel("ここにPDFをドラッグ＆ドロップ")
+        hint = QLabel("ここにドロップ")
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setWordWrap(True)
+        hint.setWordWrap(False)
+        hint.setStyleSheet("color:#726A95;")
         layout.addWidget(hint)
         button = QPushButton(icon("open"), "ファイルを選択")
         button.setObjectName("primary")
         button.clicked.connect(lambda: w.open_button.click())
         layout.addWidget(button, 0, Qt.AlignmentFlag.AlignCenter)
-        privacy = QLabel("Ctrl+O  ·  PDFの編集は端末内で行われます")
-        privacy.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        privacy.setWordWrap(True)
-        privacy.setStyleSheet("color:#726A95;")
-        layout.addWidget(privacy)
+        shortcut = QLabel("Ctrl + O")
+        shortcut.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        shortcut.setStyleSheet("color:#726A95;")
+        layout.addWidget(shortcut)
         w.viewer.parentWidget().layout().addWidget(welcome, 1)
         self.welcome = welcome
 
