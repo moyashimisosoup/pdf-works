@@ -4,11 +4,11 @@ on:
     paths:
       - "scripts/release_source_notices.py"
       - ".github/workflows/windows-release.yml"
-      - "release/approved-v5.0.15-preview.txt"
+      - "release/approved-v5.0.16-preview.txt"
   push:
     branches: [main]
     paths:
-      - "release/approved-v5.0.15-preview.txt"
+      - "release/approved-v5.0.16-preview.txt"
   workflow_dispatch:
     inputs:
       publish:
@@ -103,14 +103,14 @@ jobs:
           commit=$(python -c "import json; print(json.load(open('corresponding-source.json'))['application_commit'])")
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]
           test "$commit" = "$GITHUB_SHA"
-          test "$tag" = "v5.0.15-preview"
-          test "$(cat ../release/approved-v5.0.15-preview.txt)" = "$tag"
+          test "$tag" = "v5.0.16-preview"
+          test "$(cat ../release/approved-v5.0.16-preview.txt)" = "$tag"
           # Never overwrite an existing release; a new version requires a new tag.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' '【更新内容】' 'フォルダアイコンを新しくしました。' '範囲解除と元に戻す・削除を区別しました。' '初期画面とページ送り、余白を整理しました。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' 'Smart Alignは含みません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
+          printf '%s\n' '【更新内容】' 'ヘルプからデスクトップのショートカットを作成できます。' '更新後もショートカットが参照する起動版を保護します。' 'Windowsのアプリ識別とアイコン検査を改善しました。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' 'Smart Alignは含みません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
           uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)
