@@ -25,7 +25,7 @@ def public_offer(tag, current):
     return offer
 
 
-def window_for(proc, timeout=45):
+def window_for(proc, tag, timeout=60):
     user = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
@@ -33,6 +33,7 @@ def window_for(proc, timeout=45):
     user.IsWindowVisible.argtypes = [wintypes.HWND]
     user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     until = time.monotonic() + timeout
+    titles = set()
     while time.monotonic() < until:
         if proc.poll() is not None:
             raise RuntimeError(f"Editor exited early: {proc.returncode}")
@@ -45,7 +46,8 @@ def window_for(proc, timeout=45):
             if pid.value == proc.pid and user.IsWindowVisible(hwnd):
                 title = ctypes.create_unicode_buffer(512)
                 user.GetWindowTextW(hwnd, title, len(title))
-                if "PDF Works" in title.value:
+                titles.add(title.value)
+                if "PDF Works " + tag in title.value:
                     found.append(hwnd)
             return True
 
@@ -53,7 +55,7 @@ def window_for(proc, timeout=45):
         if found:
             return found[0]
         time.sleep(.1)
-    raise TimeoutError("Editor window not visible")
+    raise TimeoutError(f"Editor {tag} window not visible; own-process titles: {sorted(titles)!r}")
 
 
 def close_editor(proc, hwnd):
@@ -92,7 +94,7 @@ def main():
         try:
             previous = subprocess.Popen([str(old / u.EXE)], cwd=old, env=env)
             processes.append(previous)
-            hwnd = window_for(previous)
+            hwnd = window_for(previous, OLD)
             print("Frozen old editor visible", flush=True)
             phases = []
             def report(phase, done, total):
@@ -111,7 +113,7 @@ def main():
                                      cwd=staged, env=env)
             processes.append(newer)
             close_editor(previous, hwnd)
-            new_hwnd = window_for(newer)
+            new_hwnd = window_for(newer, NEW)
             until = time.monotonic() + 30
             while time.monotonic() < until:
                 if u.read_pointer(u.root(), "active.txt") == staged:
