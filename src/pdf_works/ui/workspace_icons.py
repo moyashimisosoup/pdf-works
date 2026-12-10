@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 ICON_NAMES = ("open", "save", "left", "right", "tilt", "delete", "undo",
               "up", "down", "align", "extract", "split", "crop", "grid",
-              "compress", "update")
+              "compress", "update", "crop_clear", "chevron_left", "chevron_right")
 
 
 def _render(name, size, color):
@@ -36,7 +36,28 @@ def _render(name, size, color):
         p.drawArc(QRectF(x, y, w, h), int(start * 16), int(span * 16))
 
     if name == "open":
-        line((3, 19), (3, 6), (9, 6), (11, 9), (21, 9), (18, 19), (3, 19))
+        # Approved A: one closed-folder silhouette, rounded corners.
+        path = QPainterPath(QPointF(3.4, 6.75))
+        path.quadTo(3.4, 4.9, 5.25, 4.9)
+        path.lineTo(9.4, 4.9)
+        path.lineTo(12.4, 7.9)
+        path.lineTo(18.75, 7.9)
+        path.quadTo(20.6, 7.9, 20.6, 9.75)
+        path.lineTo(20.6, 17.6)
+        path.quadTo(20.6, 19.5, 18.75, 19.5)
+        path.lineTo(5.25, 19.5)
+        path.quadTo(3.4, 19.5, 3.4, 17.6)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "crop_clear":
+        rect(4, 4, 16, 16)
+        line((9, 9), (15, 15))
+        line((15, 9), (9, 15))
+    elif name in ("chevron_left", "chevron_right"):
+        if name == "chevron_left":
+            line((14.5, 5.5), (8, 12), (14.5, 18.5))
+        else:
+            line((9.5, 5.5), (16, 12), (9.5, 18.5))
     elif name == "save":
         line((12, 3), (12, 14))
         line((8, 10), (12, 14), (16, 10))
