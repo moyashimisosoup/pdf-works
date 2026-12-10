@@ -1,0 +1,21 @@
+name: Published online Setup acceptance
+on:
+  pull_request:
+    paths:
+      - "scripts/verify_published_setup.ps1"
+      - ".github/workflows/published-setup-acceptance.yml"
+      - "scripts/verify_online_setup.ps1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  published-setup:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify immutable public Setup and latest public application
+        shell: pwsh
+        run: ./scripts/verify_published_setup.ps1
