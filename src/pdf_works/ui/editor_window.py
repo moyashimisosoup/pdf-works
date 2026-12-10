@@ -179,7 +179,7 @@ class EditWindow(MainWindow):
             button.setMinimumWidth(button.sizeHint().width() + 8)
         self.groups_button.setIcon(icon("split"))
         self.roi_export.setIcon(icon("save"))
-        self.roi_clear.setIcon(icon("undo"))
+        self.roi_clear.setIcon(icon("crop_clear"))
         # Keep labels for accessibility; no icon-only critical commands.
         self._edit_buttons["left"].setText("左90°")
         self._edit_buttons["right"].setText("右90°")
