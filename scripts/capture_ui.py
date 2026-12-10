@@ -235,6 +235,45 @@ def capture(output: Path, pdf_path: Path) -> None:
     if not empty.grab().save(str(output / "pdf-works-qt-welcome.png")):
         raise RuntimeError("Failed to capture empty state")
     empty.close()
+    app.processEvents()
+
+    # Inspect the actual A/B dialog's waiting/ready states and numeric arrows.
+    from pdf_works.ui.alignment_dialog import AlignmentDialog
+    from pdf_works.workers.bridge import PdfBridge
+    from pdf_works.core.alignment import render_pair
+    original_start = PdfBridge.start
+    PdfBridge.start = lambda self: None
+    dialog = None
+    try:
+        dialog = AlignmentDialog()
+        dialog.show()
+        app.processEvents()
+        dialog._source = pdf_path
+        dialog.a_filename.setText(pdf_path.name)
+        dialog._single_request = (1, "a")
+        dialog._receive({"op": "align_single", "id": 1, "status": "ok", "image": page_image})
+        app.processEvents()
+        if dialog.a_preview.pixmap().isNull() or dialog.save_button.isEnabled():
+            raise RuntimeError("Single A preview must be visible and saving disabled")
+        if not dialog.grab().save(str(output / "pdf-works-qt-ab-single.png")):
+            raise RuntimeError("Failed to capture A/B single preview")
+        dialog._reference = pdf_path
+        dialog.b_filename.setText(pdf_path.name)
+        dialog._preview_request = 2
+        dialog._receive({"op": "align_preview", "id": 2, "status": "ok",
+                         **render_pair(pdf_path, pdf_path)})
+        app.processEvents()
+        if not dialog.save_button.isEnabled():
+            raise RuntimeError("Pair must enable save for synthetic PDF")
+        if not dialog.grab().save(str(output / "pdf-works-qt-ab-ready.png")):
+            raise RuntimeError("Failed to capture A/B pair preview")
+        if not dialog.scale.grab().save(str(output / "pdf-works-qt-numeric-stepper.png")):
+            raise RuntimeError("Failed to capture numeric control")
+    finally:
+        if dialog is not None:
+            dialog.close()
+        PdfBridge.start = original_start
+        app.processEvents()
 
 
 if __name__ == "__main__":
