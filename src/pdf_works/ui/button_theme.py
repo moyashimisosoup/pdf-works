@@ -1,5 +1,9 @@
 """Soft Outline 2: flat, stable geometry and quiet interaction states."""
 
+from pathlib import Path
+
+_CHECK_IMAGE = (Path(__file__).resolve().parents[1] / "resources" / "icons" / "menu-check.png").as_posix()
+
 BUTTON_STYLE = """
 QPushButton {
     color: #351F39;
@@ -11,7 +15,9 @@ QPushButton {
 }
 QPushButton:hover { background-color: #F0EDF5; border-color: #C4B9D0; }
 QPushButton:pressed { background-color: #E7E1EF; border-color: #A89ABB; }
-QPushButton:checked { background-color: #E7E1EF; border-color: #726A95; }
+QPushButton:checked { background-color: #EEEAF4; border-color: #C9BED4; }
+QPushButton:checked:hover { background-color: #E9E3F0; border-color: #BBAEC9; }
+QPushButton:checked:focus { border-color: #726A95; }
 QPushButton:focus { border-color: #726A95; }
 QPushButton:disabled { color: #99939D; background-color: #EFEDF0; border-color: transparent; }
 QPushButton#primary { background-color: #E9F1F3; border-color: #9BB9C3; }
@@ -41,13 +47,17 @@ QAbstractSpinBox::up-button:disabled, QAbstractSpinBox::down-button:disabled { b
 QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow { width: 9px; height: 6px; }
 QAbstractSpinBox[externalSteps="true"] { padding-right: 7px; }
 QMenu { background: #FFFFFF; border: 1px solid #D8D1DC; padding: 4px; }
-QMenu::item { padding: 6px 24px 6px 12px; border-radius: 5px; }
+QMenu::item { padding: 6px 24px 6px 30px; border-radius: 7px; }
+QMenu::indicator { width: 16px; height: 16px; margin-left: 5px; }
+QMenu::indicator:checked { image: url("__CHECK_IMAGE__"); }
+QMenu::indicator:unchecked { image: none; }
+QMenu::indicator:checked:disabled { image: url("__CHECK_IMAGE__"); }
 QMenu::item:selected { background: #EEEAF4; color: #351F39; }
 QMenu::item:disabled { color: #89818E; }
 QMenu::separator { height: 1px; background: #E8E3E8; margin: 4px 8px; }
 QMenuBar::item { padding: 4px 8px; }
 QMenuBar::item:selected { background: #EEEAF4; }
-"""
+""".replace("__CHECK_IMAGE__", _CHECK_IMAGE)
 
 # Arrowless scrollbars: full-width quiet hit area, narrower rounded thumb.
 # Native wheel, drag, keyboard and track/page clicks remain available.

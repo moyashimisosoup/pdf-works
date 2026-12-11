@@ -163,9 +163,11 @@ class WorkspaceShell(QObject):
         bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         bar.setStyleSheet("""
             QToolBar { spacing:4px; padding:4px; border:0; background:#FCFBF7; }
-            QToolButton { padding:5px; border:1px solid transparent; border-radius:7px; }
+            QToolButton { padding:5px; border:1px solid transparent; border-radius:9px; }
             QToolButton:hover { background:#F0EEF4; }
-            QToolButton:checked { background:#E7E3EF; border-color:#726A95; }
+            QToolButton:checked { background:#EEEAF4; border-color:#D6CDDF; }
+            QToolButton:checked:hover { background:#E9E3F0; border-color:#C6BBD3; }
+            QToolButton:focus { border-color:#726A95; }
             QToolButton:pressed { background:#E7E1EF; border-color:#A89ABB; }
             QToolButton:disabled { color:#99939D; background:transparent; border-color:transparent; }
         """)

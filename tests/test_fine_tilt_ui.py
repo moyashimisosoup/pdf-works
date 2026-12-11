@@ -173,3 +173,16 @@ def test_rotation_icons_mirror_geometry(app):
                         (right.pixel(left.width() - 1 - x, y) >> 24))
                     for x in range(left.width()) for y in range(left.height()))
         assert error / (255 * left.width() * left.height()) < 0.025
+
+
+def test_menu_check_asset_and_selection_tokens(app):
+    from pathlib import Path
+    from PySide6.QtGui import QImage
+    from pdf_works.ui.button_theme import BUTTON_STYLE, _CHECK_IMAGE
+    image = QImage(_CHECK_IMAGE)
+    assert image.width() == 16 and image.height() == 16
+    high_dpi = QImage(str(Path(_CHECK_IMAGE).with_name("menu-check@2x.png")))
+    assert high_dpi.width() == 32 and high_dpi.height() == 32
+    assert any(0 < image.pixelColor(x, y).alpha() < 255 for y in range(16) for x in range(16))
+    assert "QMenu::indicator:checked" in BUTTON_STYLE and _CHECK_IMAGE in BUTTON_STYLE
+    assert "QPushButton:checked:focus" in BUTTON_STYLE
