@@ -124,7 +124,7 @@ def test_ctrl_shift_a_deselects_everything(editor):
 def test_workspace_menu_and_toolbar_reuse_edit_guards(editor):
     shell = editor._workspace
     assert [a.text() for a in editor.menuBar().actions()] == [
-        "ファイル", "編集", "表示", "ページ", "加工", "出力", "ヘルプ"]
+        "ファイル", "編集", "表示", "ページ", "加工", "答案整列", "出力", "ヘルプ"]
     assert shell.actions["right"] in shell.toolbar.actions()
     editor._select_page(1)
     shell.actions["right"].trigger()
