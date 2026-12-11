@@ -7,3 +7,6 @@
 - No training data, samples or user images bundled. No runtime download. The original model is not committed as a binary in this source repository.
 
 - Training-data provenance: Yann LeCun and Corinna Cortes, MNIST derived from NIST, CC BY-SA 3.0 per https://keras.io/api/datasets/mnist/. Training images are not bundled. Keep dataset and model licenses distinct; do not infer that weights automatically inherit the data license or that the data terms can be ignored.
+
+## Exact upstream identity verified (2026-12-11)
+Original onnx/models Git LFS pointer at commit c5cae0f1942c8d7727372c7b1f6b485aa39e4421, path validated/vision/classification/mnist/model/mnist-12.onnx, blob dd60a90ebfcb1afb61a46cf0a99081a0fd951bc8, declares the same SHA256 and size 26143. Model-specific MIT README describes CNTK tutorial training and names contributors; HF mirror states Apache-2.0. Exact identity independently corroborated; retain both notices. This does not establish a missing model copyright line or license the Microsoft runtime. No redistribution approval marker issued.

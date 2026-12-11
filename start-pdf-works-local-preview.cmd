@@ -7,10 +7,10 @@ if not exist "output\exe-dist\PDFWorks\PDFWorks.exe" goto build
 goto launch
 
 :build
-echo [PDF Works] Local evaluation build v5.0.11 (Smart Align).
+echo [PDF Works] Local evaluation build v5.0.18 (Smart Align, built-in digits).
 echo [PDF Works] Requires Python 3.12 x64 and internet for first build only.
 echo [PDF Works] Existing installed PDF Works and original PDFs are not overwritten.
-echo [PDF Works] Do not redistribute this locally built EXE. Runtime license review is pending.
+echo [PDF Works] Do not redistribute this locally built EXE. Model and runtime redistribution review is pending.
 choice /C YN /N /M "Build the local evaluation EXE now? [Y/N] "
 if errorlevel 2 exit /b 0
 if exist ".venv-build\Scripts\python.exe" goto validate
