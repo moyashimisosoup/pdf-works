@@ -504,7 +504,7 @@ class EditWindow(MainWindow):
             dialog.deleteLater()
             self._update_controls()
 
-    def _open_smart_align(self):
+    def _open_smart_align(self, *, position_only=False):
         if self._page_output_busy():
             return
         try:
@@ -520,6 +520,8 @@ class EditWindow(MainWindow):
             QMessageBox.information(self,"答案自動整列",str(exc))
             return
         dialog=SmartAlignDialog(self,[source] if source else [])
+        if position_only:
+            dialog.trial.sort_mode.setCurrentIndex(1)
         self._smart_align_dialog=dialog
         self._update_controls()
         output=None
