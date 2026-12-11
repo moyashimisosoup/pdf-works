@@ -302,3 +302,23 @@ def test_large_document_scroll_priority_and_queue_retry(editor, app, monkeypatch
     monkeypatch.setattr(editor._bridge, "send", lambda *args, **kw: 42)
     editor._send_next_thumbnail()
     assert len(editor._pending_thumbs) == 1
+
+
+def test_help_menu_about_and_offline_license(editor, tmp_path, monkeypatch):
+    from pdf_works.ui import about_dialog as info
+    from PySide6.QtWidgets import QLabel
+    assert "retention" not in editor._workspace.actions
+    assert {"about", "license", "update", "desktop_shortcut"} <= editor._workspace.actions.keys()
+    notice = tmp_path / "LICENSE.txt"
+    notice.write_text("offline notice", encoding="utf-8")
+    monkeypatch.setattr(info, "notice_files", lambda: [("license", notice)])
+    about = info.AboutDialog(editor)
+    licenses = info.LicenseDialog(editor)
+    try:
+        labels = [label.text() for label in about.findChildren(QLabel)]
+        assert "教員の仕事で使えそうなＰＤＦ編集アプリ" in labels
+        assert info.CURRENT.removeprefix("v") in labels
+        assert licenses.body.toPlainText() == "offline notice"
+    finally:
+        about.close()
+        licenses.close()

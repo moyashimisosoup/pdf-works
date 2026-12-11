@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 ICON_NAMES = ("open", "save", "left", "right", "tilt", "delete", "undo",
               "up", "down", "align", "extract", "split", "crop", "grid",
-              "compress", "update", "crop_clear", "chevron_left", "chevron_right")
+              "compress", "update", "crop_clear", "chevron_left", "chevron_right", "info", "license")
 
 
 def _render(name, size, color):
@@ -58,6 +58,15 @@ def _render(name, size, color):
             line((14.5, 5.5), (8, 12), (14.5, 18.5))
         else:
             line((9.5, 5.5), (16, 12), (9.5, 18.5))
+    elif name == "info":
+        p.drawEllipse(QRectF(3, 3, 18, 18))
+        line((12, 11), (12, 17))
+        p.drawEllipse(QPointF(12, 7.5), .65, .65)
+    elif name == "license":
+        rect(5, 3, 14, 18)
+        line((8, 8), (16, 8))
+        line((8, 12), (16, 12))
+        line((8, 16), (14, 16))
     elif name == "save":
         line((12, 3), (12, 14))
         line((8, 10), (12, 14), (16, 10))

@@ -12,7 +12,7 @@ import json
 
 from pdf_works import updater as u
 
-OLD = "v5.0.15-preview"
+OLD = "v5.0.16-preview"
 NEW = u.CURRENT
 
 
@@ -79,7 +79,7 @@ def main():
         user_data.mkdir()
         sentinel = user_data / "user-canary.txt"
         sentinel.write_text("preserve", encoding="ascii")
-        old_offer = public_offer(OLD, "v5.0.14-preview")
+        old_offer = public_offer(OLD, "v5.0.15-preview")
         archive = Path(__file__).resolve().parents[1] / "output" / "exe-package" / u.ASSET
         import hashlib
         with archive.open("rb") as handle:

@@ -147,8 +147,8 @@ def test_drop_accepts_only_single_local_pdf(app, tmp_path, monkeypatch):
 def test_all_workspace_icons_are_nonempty_and_distinct(app):
     from pdf_works.ui.workspace_icons import ICON_NAMES, icon
 
-    assert len(ICON_NAMES) == 19
-    assert len(set(ICON_NAMES)) == 19
+    assert len(ICON_NAMES) == 21
+    assert len(set(ICON_NAMES)) == 21
     assert {"crop_clear", "chevron_left", "chevron_right"} <= set(ICON_NAMES)
     images = []
     for name in ICON_NAMES:

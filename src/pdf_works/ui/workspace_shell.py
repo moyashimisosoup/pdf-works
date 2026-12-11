@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QScrollArea, QToolBar, QToolButton, QVBoxLayout, QHBoxLayout, QSizePolicy, QPushButton, QWidget, QMessageBox,
 )
 from .workspace_icons import icon
-from .update_dialog import check_update, configure_retention
+from .update_dialog import check_update
+from .about_dialog import AboutDialog, LicenseDialog
 
 
 class WorkspaceShell(QObject):
@@ -135,8 +136,10 @@ class WorkspaceShell(QObject):
             out.addAction(self._bind(key, label, button, glyph))
         help_menu = menu.addMenu("ヘルプ")
         help_menu.addAction(self._action("update", "更新を確認…", lambda *_: check_update(w), glyph="update"))
-        help_menu.addAction(self._action("retention", "旧版の保存数…", lambda *_: configure_retention(w)))
         help_menu.addAction(self._action("desktop_shortcut", "デスクトップにショートカットを作成…", lambda *_: self._create_desktop_shortcut(), glyph="open"))
+        help_menu.addSeparator()
+        help_menu.addAction(self._action("about", "PDF Worksについて", lambda *_: AboutDialog(w).exec(), glyph="info"))
+        help_menu.addAction(self._action("license", "ライセンス情報", lambda *_: LicenseDialog(w).exec(), glyph="license"))
 
     def _create_desktop_shortcut(self):
         from ..shell_identity import create_desktop_shortcut
@@ -474,7 +477,6 @@ class WorkspaceShell(QObject):
         for key in ("small", "medium", "large"):
             self.actions["size_" + key].setEnabled(self.overview)
         self.actions["update"].setEnabled(not w._page_output_busy())
-        self.actions["retention"].setEnabled(not w._page_output_busy())
         from ..updater import available
         self.actions["desktop_shortcut"].setEnabled(available() and not w._page_output_busy())
 

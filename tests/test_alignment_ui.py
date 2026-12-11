@@ -288,3 +288,43 @@ def test_single_file_preview_and_stale_response(app, tmp_path, monkeypatch, firs
     finally:
         dialog.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+def test_ab_drop_routes_single_local_pdf(app, tmp_path, monkeypatch, first):
+    from PySide6.QtCore import QMimeData, QUrl, QPoint, QPointF, Qt
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from pdf_works.ui.widgets.combo_box import SoftComboBox
+    monkeypatch.setattr(PdfBridge, "start", lambda self: None)
+    dialog = AlignmentDialog()
+    try:
+        assert isinstance(dialog.zoom_combo, SoftComboBox)
+        requests = []
+        monkeypatch.setattr(dialog._bridge, "send", lambda op, **kw: requests.append((op, kw)) or len(requests))
+        path = tmp_path / "test.pdf"
+        path.write_bytes(b"synthetic")
+        other = tmp_path / "other.txt"
+        other.write_text("not a PDF")
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(other))])
+        assert dialog._drop_pdf(mime) is None
+        mime.setUrls([QUrl.fromLocalFile(str(path)), QUrl.fromLocalFile(str(path))])
+        assert dialog._drop_pdf(mime) is None
+        mime.setUrls([QUrl.fromLocalFile(str(path))])
+        assert dialog._drop_pdf(mime) == path
+        target = dialog.a_preview if first == "a" else dialog.b_preview
+        enter = QDragEnterEvent(QPoint(5, 5), Qt.DropAction.CopyAction, mime,
+                               Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        assert dialog.eventFilter(target, enter) and enter.isAccepted()
+        drop = QDropEvent(QPointF(5, 5), Qt.DropAction.CopyAction, mime,
+                          Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        assert dialog.eventFilter(target, drop) and drop.isAccepted()
+        assert requests == [("align_single", {"path": str(path)})]
+        assert (dialog._source if first == "a" else dialog._reference) == path
+        assert (dialog._reference if first == "a" else dialog._source) is None
+        dialog._exporting = True
+        assert dialog._drop_pdf(mime) is None
+        dialog._exporting = False
+    finally:
+        dialog.close()
+        app.processEvents()
