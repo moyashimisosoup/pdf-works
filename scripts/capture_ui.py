@@ -90,6 +90,7 @@ def capture(output: Path, pdf_path: Path) -> None:
     if not window.grab().save(str(regular)):
         raise RuntimeError("Failed to save normal-state Qt screenshot")
 
+    toolbar = window._workspace.toolbar
     # Capture the actual View menu (including checked rows) and toolbar
     # selection before synthetic interaction.
     view_menu = next(a.menu() for a in window.menuBar().actions() if a.text() == "表示")
@@ -102,7 +103,6 @@ def capture(output: Path, pdf_path: Path) -> None:
     if not toolbar.grab().save(str(output / "pdf-works-qt-selected-toolbar.png")):
         raise RuntimeError("Failed to capture selected toolbar")
     # Depressed state without clicking or triggering actual file dialogs.
-    toolbar = window._workspace.toolbar
     pressed_buttons = [toolbar.widgetForAction(window._workspace.actions[key])
                        for key in ("open", "save", "right")]
     pressed_buttons = [button for button in pressed_buttons
