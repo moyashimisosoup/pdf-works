@@ -6,11 +6,13 @@ import threading
 from PySide6.QtCore import Qt, QRectF, QThread, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QMessageBox, QProgressBar, QPushButton, QSpinBox, QSplitter, QVBoxLayout, QWidget,
 )
 
+from pdf_works.ui.widgets.combo_box import SoftComboBox
+from pdf_works.ui.button_theme import BUTTON_STYLE
 from pdf_works.core.smart_align.task import child
 from pdf_works.core.smart_align.manual import centered_matrix, parameters
 from pdf_works.core.smart_align.ordering import AnswerGroup, plan_order
@@ -150,6 +152,7 @@ class Trial(QWidget):
         self.integrated=integrated
         self.output_path=None
         self.setWindowTitle("PDF Works | 答案自動整列・試験版")
+        self.setStyleSheet(BUTTON_STYLE)
         self.resize(1100,760)
         self.reference=None
         self.reference_sha=None
@@ -187,7 +190,7 @@ class Trial(QWidget):
         left=QWidget()
         l=QVBoxLayout(left)
         l.addWidget(QLabel("見本・番号欄／基準点"))
-        self.mode=QComboBox()
+        self.mode=SoftComboBox()
         self.mode.addItems(["番号欄を囲む","固定印刷部の基準点を追加"])
         l.addWidget(self.mode)
         self.reference_canvas=Canvas()
@@ -210,7 +213,7 @@ class Trial(QWidget):
         m.addWidget(self.review_count)
         self.list=QListWidget()
         m.addWidget(self.list,1)
-        self.sort_mode=QComboBox()
+        self.sort_mode=SoftComboBox()
         self.sort_mode.addItems(["番号順（1枚＝1人）","位置補正のみ（元順）"])
         m.addWidget(self.sort_mode)
         range_row=QHBoxLayout()
@@ -243,7 +246,7 @@ class Trial(QWidget):
         split.addWidget(mid)
         right=QWidget()
         r=QVBoxLayout(right)
-        self.view_mode=QComboBox()
+        self.view_mode=SoftComboBox()
         self.view_mode.addItems(["補正後","補正前","見本と重ねる","番号欄を拡大"])
         r.addWidget(self.view_mode)
         self.review_canvas=Canvas()

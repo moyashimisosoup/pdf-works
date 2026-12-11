@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 ICON_NAMES = ("open", "save", "left", "right", "tilt", "delete", "undo",
               "up", "down", "align", "extract", "split", "crop", "grid",
-              "compress", "update")
+              "compress", "update", "number_sort")
 
 
 def _render(name, size, color):
@@ -37,6 +37,16 @@ def _render(name, size, color):
 
     if name == "open":
         line((3, 19), (3, 6), (9, 6), (11, 9), (21, 9), (18, 19), (3, 19))
+    elif name == "number_sort":
+        # Three numeric rows and a downward ordering arrow.
+        line((3, 3), (5, 2), (5, 7))
+        line((3, 10), (6, 10), (6, 12), (3, 14), (6, 14))
+        line((3, 17), (6, 17), (6, 21), (3, 21))
+        line((4, 19), (6, 19))
+        for y in (4.5, 12, 19):
+            line((10, y), (15, y))
+        line((20, 3), (20, 21))
+        line((17, 18), (20, 21), (23, 18))
     elif name == "save":
         line((12, 3), (12, 14))
         line((8, 10), (12, 14), (16, 10))
