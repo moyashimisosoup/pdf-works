@@ -115,3 +115,6 @@ PDF Worksのアプリ本体と本リポジトリで制作したアイコンは [
 
 ### 次期候補 v5.0.14
 公開版 v5.0.13 は維持し、答案自動整列（Smart Align）を統合した候補を検証中。認識モデル非同梱。追加ネイティブ依存の再配布条件・本体更新・Setup互換性・正式署名を別々に確認し、未承認成果物は公開しない。
+
+### Smart Align v5.0.18 evaluation candidate
+The new integrated answer-sorting UI includes a hash-pinned built-in MNIST-12 model in evaluation builds. No runtime download or answer-image upload. All recognition suggestions require explicit review. Model and native runtime redistribution review are pending; the current public application is unchanged. See docs/SMART_ALIGN_NUMERAL_RESEARCH.md and third_party/smart_align/mnist-12/PROVENANCE.md.

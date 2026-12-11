@@ -23,3 +23,6 @@ main 66eea65（v5.0.13 UI/更新改善およびPR #28受入統合）と旧Smart 
 - 3a30e475f791f85ec280a14e6de88209d9515078 で通常の release prepare を -SourceNumPy に変更し、全ネイティブファイルの相対パス・SHA-256・サイズ・バージョン・署名状態・署名者を source-review artifact に追加。既存の対応ソース収集、最終ZIPの実モデル、更新受入、AF監査を維持。新HEADのCIと実際のinventoryは未確認。技術候補の選択であり配布承認ではない。
 - Microsoftの再頒布可能リスト https://learn.microsoft.com/ja-jp/visualstudio/releases/2026/redistribution とライセンス条件 https://learn.microsoft.com/ja-jp/cpp/windows/redistributing-visual-cpp-files に、実際の標準VCランタイムのファイル名・出所・版・適用ライセンスを照合する。署名・ハッシュだけでは再配布の許諾にならない。OpenCV/ONNX等も対応ソース、同梱物、告知を確認する。
 - SignPath Foundation https://signpath.org/terms はOSS候補だが全構成の適格性、公開実績、信頼できるビルド、MFA、担当・手動承認、署名ポリシー、アンインストール案内と製品メタデータが必要。申請・承認・証明書取得は未実施。自作PDFWorks.exeおよびSetup.exeのみを署名対象候補とし、第三者DLLを自分の証明書で署名しない。App Factory #36 と共有し、本人用自己署名は正式配布と分離する。署名後に再パッケージ、ハッシュ確定、署名/更新/Setup検証を行う。モデル非同梱・公開承認マーカー無しを維持。
+
+## 2026-12-11 モデル同梱の方針変更
+v5.0.18の統合PR #42 31643ea 全8CI成功（モデルなしの前候補）。新候補ではMNIST-12の固定bytesをビルド時だけ取得し、標準モデルとして同梱する。元README SPDX MITとHugging Face Apache-2.0表記を両方保全し、原本ライセンスと出所・ハッシュ・未解決の帰属をオフラインで閲覧可能にする。実公開は既存ゲートに加えモデル再配布レビュー専用マーカーを要求。モデルの権利範囲/帰属、MNIST学習データ由来、追加native runtimeの再配布根拠、正式署名の課題を隠さない。認識モデル付き新HEADはCIで再検証。漢数字OCRの調査は SMART_ALIGN_NUMERAL_RESEARCH.md。

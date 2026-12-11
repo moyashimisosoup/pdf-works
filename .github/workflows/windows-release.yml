@@ -6,6 +6,8 @@ on:
       - "tests/**"
       - "pyproject.toml"
       - "scripts/release_source_notices.py"
+      - "scripts/prepare_builtin_digit_model.py"
+      - "third_party/smart_align/mnist-12/**"
       - "scripts/build_numpy_source_candidate.py"
       - "scripts/build_windows_preview.ps1"
       - "scripts/smart_align_constraints.txt"
@@ -145,12 +147,14 @@ jobs:
           # Explicit approval required for every publication route.
           test "$tag" = "v5.0.18-preview"
           test "$(cat ../release/approved-v5.0.18-preview.txt)" = "$tag"
+          # Model redistribution review is separate from build acceptance.
+          test "$(cat ../release/approved-mnist-12-redistribution.txt)" = "5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd"
           # Never overwrite an existing release; a new version requires a new tag.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' '【更新内容】' '答案自動整列（Smart Align）を追加しました。' 'ページの向き・位置と番号候補を確認して別名保存できます。' '認識モデルは同梱されません。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' '元PDFは上書きしません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
+          printf '%s\n' '【更新内容】' '答案自動整列（Smart Align）を追加しました。' 'ページの向き・位置と番号候補を確認して別名保存できます。' '内蔵モデルで数字認識をすぐ使えます。漢数字は確認欄で入力できます。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' '元PDFは上書きしません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
           uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)
