@@ -86,11 +86,6 @@ try {
 }
 & $python scripts/collect_smart_align_notices.py --main
 if ($LASTEXITCODE -ne 0) { throw "License inventory collection failed" }
-$modelNotices = Join-Path $root 'output/exe-dist/PDFWorks/_internal/legal/mnist-12'
-New-Item -ItemType Directory -Force $modelNotices | Out-Null
-foreach ($name in @('LICENSE-Apache-2.0.txt','MIT-terms.txt','UPSTREAM-README.md','PROVENANCE.md','model-receipt.json')) {
-    Copy-Item -LiteralPath (Join-Path $root "output/builtin-digit-model/$name") -Destination $modelNotices
-}
 & $python scripts/package_windows_preview.py
 if ($LASTEXITCODE -ne 0) { throw "Package creation failed" }
 Write-Host "EXE: $exe"

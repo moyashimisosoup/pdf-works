@@ -52,6 +52,11 @@ def main(*, integrated=False):
         "No public distribution approval. Installed distributions with no collected notice: "
         +", ".join(missing)+"\nVerify exact bundled files, upstream notices, corresponding source and model terms.\n",
         encoding="utf-8")
+    if integrated:
+        model_notices = base.OUT / "mnist-12"
+        model_notices.mkdir(exist_ok=True)
+        for name in ("LICENSE-Apache-2.0.txt", "MIT-terms.txt", "UPSTREAM-README.md", "PROVENANCE.md", "model-receipt.json"):
+            shutil.copyfile(base.ROOT / "output/builtin-digit-model" / name, model_notices / name)
     (base.OUT/"bundle-files.txt").write_text("\n".join(sorted(
         p.relative_to(base.DIST).as_posix() for p in base.DIST.rglob("*") if p.is_file()))+"\n",
         encoding="utf-8")

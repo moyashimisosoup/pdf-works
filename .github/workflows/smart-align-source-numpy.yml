@@ -42,7 +42,7 @@ jobs:
         shell: pwsh
         run: |
           $f = Join-Path $env:RUNNER_TEMP 'smart-align-main-public'
-          .\.venv-build\Scripts\python.exe scripts/benchmark_smart_align_batch.py (Join-Path $f 'model.onnx') (Join-Path $f 'images.gz') (Join-Path $f 'labels.gz')
+          .\.venv-build\Scripts\python.exe scripts/benchmark_smart_align_batch.py (Join-Path $f 'extracted/_internal/pdf_works/resources/models/mnist-12.onnx') (Join-Path $f 'images.gz') (Join-Path $f 'labels.gz')
           if ($LASTEXITCODE -ne 0) { throw 'Synthetic batch regression' }
       - name: Run regression tests with source NumPy
         env:
