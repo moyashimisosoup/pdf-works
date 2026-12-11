@@ -1,0 +1,17 @@
+# Exact installed versions from successful Windows trial CI 47987778898.
+# Shared by the independent trial and integrated PDF Works build only.
+altgraph==0.17.5
+flatbuffers==25.12.19
+numpy==2.5.5
+onnxruntime==1.32.0
+opencv-python-headless==4.14.0.94
+packaging==26.4
+pefile==2024.8.26
+protobuf==7.36.2
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.10
+pymupdf-lite==2.2
+PySide6-Essentials==6.12.1
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+shiboken6==6.12.1
