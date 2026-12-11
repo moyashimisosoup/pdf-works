@@ -15,13 +15,14 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Drawing;
+using Microsoft.Win32;
 
 [assembly:System.Reflection.AssemblyTitle("PDF Works Setup")]
 [assembly:System.Reflection.AssemblyDescription("PDF Works online installer")]
 [assembly:System.Reflection.AssemblyProduct("PDF Works")]
 [assembly:System.Reflection.AssemblyCompany("PDF Works contributors")]
-[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.1.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.2.0")]
 
 namespace PdfWorksSetup {
     internal sealed class Offer {
@@ -234,19 +235,127 @@ namespace PdfWorksSetup {
         internal static string Link(bool desktop) {
             return Path.Combine(Environment.GetFolderPath(desktop?Environment.SpecialFolder.DesktopDirectory:Environment.SpecialFolder.Programs),"PDF Works.lnk");
         }
-        internal static void Preflight(bool desktop) {
+        const string Receipt = ".pdfworks-setup-owner.txt";
+        const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFWorks-APP005";
+        const string Owner = "PDFWorks-APP005-setup-v1";
+        internal static bool Existing {get {return Guard.Exists(Target);}}
+        static bool OwnLink(string path, string exe) {
+            Guard.CheckExisting(path);
+            if(!File.Exists(path))return false;
+            dynamic shell=null,link=null;
+            try {
+                shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+                link=shell.CreateShortcut(path);
+                return String.Equals((string)link.TargetPath,exe,StringComparison.OrdinalIgnoreCase)
+                    && String.IsNullOrEmpty((string)link.Arguments);
+            } finally {
+                if(link!=null)Marshal.FinalReleaseComObject(link);
+                if(shell!=null)Marshal.FinalReleaseComObject(shell);
+            }
+        }
+        internal static bool Registered() {
+            using(var key=Registry.CurrentUser.OpenSubKey(Key)) {
+                return key!=null && String.Equals(key.GetValue("InstallLocation") as string,Target,StringComparison.OrdinalIgnoreCase)
+                    && key.GetValue("PDFWorksOwner") as string==Owner;
+            }
+        }
+        static string[] SafeFiles(string root) {
+            Guard.CheckExisting(root);
+            var result=new List<string>();var pending=new Stack<string>();pending.Push(root);
+            int count=0;
+            while(pending.Count>0) {
+                string dir=pending.Pop();Guard.CheckExisting(dir);
+                foreach(string file in Directory.EnumerateFileSystemEntries(dir)) {
+                    if(++count>10000)throw new IOException("ファイル数が上限を超えました。");
+                    Guard.CheckExisting(file);
+                    if(Directory.Exists(file))pending.Push(file);else result.Add(file);
+                }
+            }
+            return result.ToArray();
+        }
+        static bool HasReceipt() {
+            string receipt=Path.Combine(Target,Receipt);
+            Guard.CheckExisting(receipt);
+            return Registered() && File.Exists(receipt) && new FileInfo(receipt).Length<1024
+                && File.ReadAllText(receipt)==Owner;
+        }
+        static bool Legacy() {
+            // Setup 1.0.1 had no ownership receipt. Require its stable
+            // Programs shortcut and installer-owned exact icon. Never delete
+            // legacy contents; preserve the entire directory during migration.
+            string ico=Path.Combine(Target,"PDFWorks.ico");
+            Guard.CheckExisting(ico);
+            if(!Directory.Exists(Path.Combine(Target,"_internal")) || !File.Exists(ico)
+               || new FileInfo(ico).Length>500000 || !OwnLink(Link(false),Path.Combine(Target,Package.Exe)))return false;
+            using(var stream=typeof(Installer).Assembly.GetManifestResourceStream("PdfWorksSetup.AppIcon"))
+            using(var hash=SHA256.Create()) {
+                string expected=BitConverter.ToString(hash.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
+                return Package.HashFile(ico)==expected;
+            }
+        }
+        static void VerifyOwned(bool allowLegacy) {
+            if(!Directory.Exists(Target))throw new IOException("既存の導入先がフォルダではありません。");
+            SafeFiles(Target);
+            if(!HasReceipt() && !(allowLegacy && Legacy()))
+                throw new IOException("PDF Worksの正規導入先と確認できません。既存ファイルは変更しません。ZIP版を別フォルダで使用してください。");
+        }
+        static void CheckVersion(Offer offer) {
+            var best=Package.VersionOf(offer.Tag);
+            string versions=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PDF Works","versions");
+            Guard.CheckExisting(versions);
+            if(Directory.Exists(versions)) {
+                foreach(string dir in Directory.EnumerateDirectories(versions)) {
+                    var m=Regex.Match(Path.GetFileName(dir),@"\A(v\d{1,5}\.\d{1,5}\.\d{1,5}-preview)-[a-f0-9]{32}\z");
+                    if(m.Success && Package.VersionOf(m.Groups[1].Value)>best)throw new IOException("より新しい管理版があります。降格は行いません。");
+                }
+            }
+            using(var key=Registry.CurrentUser.OpenSubKey(Key)) {
+                var installed=key==null?null:Package.VersionOf(key.GetValue("DisplayVersion") as string);
+                if(installed!=null && installed>best)throw new IOException("より新しい登録版があります。");
+            }
+        }
+        static string Register(Offer offer) {
+            // Separate maintenance executable remains callable when the app is damaged.
+            string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"PDF Works","maintenance");
+            Guard.CheckExisting(data);Directory.CreateDirectory(data);
+            string dir=Path.Combine(data,Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);Guard.CheckExisting(dir);
+            string setup=Path.Combine(dir,"PDFWorks-Setup.exe");
+            File.Copy(Application.ExecutablePath,setup,false);
+            if(Package.HashFile(setup)!=Package.HashFile(Application.ExecutablePath))throw new IOException("メンテナンス本体の検証失敗");
+            using(var key=Registry.CurrentUser.CreateSubKey(Key)) {
+                if(key==null)throw new IOException("Windowsへの登録に失敗しました。");
+                key.SetValue("PDFWorksOwner",Owner);
+                key.SetValue("DisplayName","PDF Works");
+                key.SetValue("DisplayVersion",offer.Tag);
+                key.SetValue("Publisher","PDF Works contributors");
+                key.SetValue("InstallLocation",Target);
+                key.SetValue("DisplayIcon",Path.Combine(Target,"PDFWorks.ico"));
+                key.SetValue("UninstallString","\""+setup+"\" --uninstall-ui");
+                key.SetValue("ModifyPath","\""+setup+"\"");
+                key.SetValue("NoModify",0,RegistryValueKind.DWord);
+                key.SetValue("NoRepair",1,RegistryValueKind.DWord);
+            }
+            return setup;
+        }
+        internal static void Preflight(bool desktop, bool repair=false) {
             if(!Environment.Is64BitOperatingSystem)throw new InvalidOperationException("Windows x64 が必要です。");
             string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if(String.IsNullOrWhiteSpace(local)||!Directory.Exists(local))throw new IOException("ユーザーフォルダが見つかりません。");
             Guard.CheckExisting(Target);
-            if(Guard.Exists(Target))throw new IOException("既存のインストール先があります。PDF Works本体の「ヘルプ→更新を確認」を使用してください。上書きしません。");
+            using(var key=Registry.CurrentUser.OpenSubKey(Key)) {
+                if(key!=null && !Registered())throw new IOException("異なるWindows登録を変更しません。");
+            }
+            if(Existing) { if(!repair)throw new IOException("既存の導入があります。修復・更新を選択してください。"); VerifyOwned(true); }
+            else if(repair)throw new IOException("既存導入が見つかりません。新規導入を選択してください。");
             foreach(var path in desktop?new[]{Link(false),Link(true)}:new[]{Link(false)}) {
                 Guard.CheckExisting(path);
-                if(!Directory.Exists(Path.GetDirectoryName(path))||Guard.Exists(path))throw new IOException("既存のショートカット、または登録先を確認してください。");
+                if(!Directory.Exists(Path.GetDirectoryName(path)) || (Guard.Exists(path)&&!OwnLink(path,Path.Combine(Target,Package.Exe))))throw new IOException("無関係のショートカットは変更しません。登録先を確認してください。");
             }
         }
         static void MakeLink(string link,string exe) {
             Guard.CheckExisting(link);
+            if(OwnLink(link,exe))return;
             if(Guard.Exists(link))throw new IOException("既存ショートカットは上書きしません。");
             string temp=Path.Combine(Path.GetDirectoryName(link),".pdfworks-"+Guid.NewGuid().ToString("N")+".lnk");
             dynamic shell=null,shortcut=null;
@@ -262,15 +371,35 @@ namespace PdfWorksSetup {
                 if(File.Exists(temp)){Guard.CheckExisting(temp);File.Delete(temp);}
             }
         }
+        internal static string Uninstall() {
+            bool created;
+            using(var gate=new Mutex(false,@"Local\PDFWorks-APP005",out created)) {
+                if(!created)throw new InvalidOperationException("PDF Worksを終了してから実行してください。");
+                VerifyOwned(false);
+                // Conservative uninstall: remove the installed entry from its
+                // active path, preserve all contents for recovery. No arbitrary
+                // deletion, including modified app files or user-created files.
+                string backup=Path.Combine(Path.GetDirectoryName(Target),".pdfworks-uninstalled-"+Guid.NewGuid().ToString("N"));
+                Directory.Move(Target,backup);
+                string exe=Path.Combine(Target,Package.Exe);
+                foreach(string link in new[]{Link(false),Link(true)}) {
+                    try {if(OwnLink(link,exe))File.Delete(link);}catch(IOException){}
+                    catch(UnauthorizedAccessException){}
+                }
+                Registry.CurrentUser.DeleteSubKeyTree(Key,false);
+                return "アンインストールしました。設定・管理版・メンテナンスツールは保持しました。旧本体の保全先："+backup;
+            }
+        }
         internal static Offer Find(CancellationToken token) {
             return Package.Select(Package.GetText(Package.Api,4000000,token));
         }
-        internal static string Install(Offer offer,bool desktop,CancellationToken token,Action<string,int> progress) {
+        internal static string Install(Offer offer,bool desktop,CancellationToken token,Action<string,int> progress,bool repair=false) {
             // Same mutex name as the existing application. Never terminate a running editor.
             bool created;
             using(var gate=new Mutex(false,@"Local\PDFWorks-APP005",out created)) {
                 if(!created)throw new InvalidOperationException("PDF Worksを終了してから実行してください。");
-                Preflight(desktop);
+                Preflight(desktop,repair);
+                CheckVersion(offer);
                 string parent=Path.GetDirectoryName(Target);
                 Directory.CreateDirectory(parent);Guard.CheckExisting(parent);
                 if(new DriveInfo(Path.GetPathRoot(parent)).AvailableFreeSpace < Package.MaxExpanded+offer.Size+100000000)
@@ -301,7 +430,8 @@ namespace PdfWorksSetup {
                         if(p.ExitCode!=0)throw new InvalidDataException("本体の試験起動に失敗しました。");
                     }
                     token.ThrowIfCancellationRequested();
-                    Preflight(desktop);
+                    Preflight(desktop,repair);
+                    CheckVersion(offer);
                     Guard.CheckExisting(payload);
                     // Dedicated installer-owned icon keeps shortcuts stable even
                     // while the original launcher redirects to a newer version.
@@ -309,9 +439,23 @@ namespace PdfWorksSetup {
                         if(icon==null || icon.Length>500000)throw new InvalidDataException("アイコンが不正です。");
                         using(var outIcon=new FileStream(Path.Combine(payload,"PDFWorks.ico"),FileMode.CreateNew,FileAccess.Write,FileShare.None))icon.CopyTo(outIcon);
                     }
-                    Directory.Move(payload,Target);installed=true;
+                    File.WriteAllText(Path.Combine(payload,Receipt),Owner,new UTF8Encoding(false));
+                    // Preserve old tree, including anything not owned by Setup.
+                    // No recursive deletion of an existing installation.
+                    string backup=null;
+                    if(repair) {
+                        backup=Path.Combine(parent,".pdfworks-backup-"+Guid.NewGuid().ToString("N"));
+                        Directory.Move(Target,backup);
+                    }
+                    try {Directory.Move(payload,Target);installed=true;}
+                    catch {
+                        if(backup!=null && !Guard.Exists(Target))Directory.Move(backup,Target);
+                        throw;
+                    }
                     string exe=Path.Combine(Target,Package.Exe);
-                    string result="インストールが完了しました。";
+                    string result=repair?"最新版で修復・再導入しました。":"インストールが完了しました。";
+                    if(backup!=null)result+=" 旧フォルダを保全しました："+backup;
+                    try {Register(offer);}catch(Exception){result+=" Windowsへの登録に失敗しました。Setupから再修復してください。";}
                     try {MakeLink(Link(false),exe);if(desktop)MakeLink(Link(true),exe);}
                     catch(Exception){result+=" ショートカット登録に失敗しました。本体フォルダから起動できます。";}
                     progress(result,100);
@@ -331,56 +475,74 @@ namespace PdfWorksSetup {
         readonly CheckBox desktop=new CheckBox {Text="デスクトップにショートカットを作成",Checked=true,AutoSize=true};
         readonly Button go=new Button {Text="インストール",Width=125,Height=34};
         readonly Button close=new Button {Text="閉じる",Width=90,Height=34};
+        readonly Button remove=new Button {Text="削除",Width=90,Height=34};
         CancellationTokenSource cancel;
         bool busy,done;
         internal SetupForm() {
             Text="PDF Works セットアップ";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;
-            ClientSize=new Size(500,305);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
+            ClientSize=new Size(560,345);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
             Font=new Font("Meiryo UI",10);AutoScaleMode=AutoScaleMode.Dpi;
             var root=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(22),ColumnCount=1,RowCount=6};
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));root.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));root.RowStyles.Add(new RowStyle(SizeType.Absolute,30));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));root.RowStyles.Add(new RowStyle(SizeType.Absolute,80));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,60));root.RowStyles.Add(new RowStyle(SizeType.Absolute,30));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,29));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             root.Controls.Add(new Label {Text="PDF Works",Font=new Font("Meiryo UI",19,FontStyle.Bold),AutoSize=true},0,0);
             root.Controls.Add(status,0,1);path.Text="インストール先：\r\n"+Installer.Target;root.Controls.Add(path,0,2);
             root.Controls.Add(desktop,0,3);root.Controls.Add(bar,0,4);
             var buttons=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};
-            buttons.Controls.Add(go);buttons.Controls.Add(close);root.Controls.Add(buttons,0,5);Controls.Add(root);
+            buttons.Controls.Add(go);buttons.Controls.Add(close);buttons.Controls.Add(remove);root.Controls.Add(buttons,0,5);Controls.Add(root);
+            bool existing=Installer.Existing;
+            go.Text=existing?"更新・修復":"インストール";
+            if(existing)status.Text="既存の導入を検出しました。設定・PDFを保持して最新版で修復できます。";
+            remove.Visible=existing && Installer.Registered();
+            remove.Click+=(s,e)=>Remove();
             go.Click+=Run;close.Click+=(s,e)=>{if(busy){cancel.Cancel();status.Text="中止しています…";}else Close();};
             FormClosing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();status.Text="中止しています…";}};
+        }
+        void Remove() {
+            if(busy)return;
+            if(MessageBox.Show(this,"PDF Worksの導入登録と起動先を解除します。設定・管理版・旧本体の保全コピーは残ります。続行しますか？","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+            try {MessageBox.Show(this,Installer.Uninstall(),"PDF Works");Close();}
+            catch(Exception ex){MessageBox.Show(this,ex.Message,"PDF Works",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
         }
         async void Run(object sender,EventArgs e) {
             if(done){Process.Start(new ProcessStartInfo(Path.Combine(Installer.Target,Package.Exe)){UseShellExecute=true});Close();return;}
             if(busy)return;
             busy=true;go.Enabled=false;desktop.Enabled=false;close.Text="中止";bar.Value=0;
-            cancel=new CancellationTokenSource();var token=cancel.Token;bool shortcut=desktop.Checked;
+            cancel=new CancellationTokenSource();var token=cancel.Token;bool shortcut=desktop.Checked;bool repair=Installer.Existing;remove.Enabled=false;
             var progress=new Progress<Tuple<string,int>>(x=>{status.Text=x.Item1;bar.Value=Math.Max(0,Math.Min(100,x.Item2));});
             Action<string,int> report=(s,n)=>((IProgress<Tuple<string,int>>)progress).Report(Tuple.Create(s,n));
             try {
-                Installer.Preflight(shortcut);status.Text="最新版を確認しています…";
+                Installer.Preflight(shortcut,repair);status.Text="最新版を確認しています…";
                 var offer=await Task.Run(()=>Installer.Find(token),token);
                 token.ThrowIfCancellationRequested();
-                if(MessageBox.Show(this,offer.Tag+"（約 "+Math.Ceiling(offer.Size/1000000.0)+" MB）を導入します。\r\n署名なしの評価版です。続行しますか？","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+                if(MessageBox.Show(this,offer.Tag+"（約 "+Math.Ceiling(offer.Size/1000000.0)+" MB）を導入します。"+(repair?"\r\n旧本体フォルダを別名で保持し、起動先を切り替えます。":"")+"\r\n署名なしの評価版です。続行しますか？","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                     {status.Text="インストールを中止しました。";return;}
-                var result=await Task.Run(()=>Installer.Install(offer,shortcut,token,report),token);
+                var result=await Task.Run(()=>Installer.Install(offer,shortcut,token,report,repair),token);
                 status.Text=result;done=true;go.Text="起動する";
             } catch(Exception ex) {
                 status.Text=token.IsCancellationRequested?"中止しました。既存の版は変更していません。":"インストールできませんでした。";
                 if(!token.IsCancellationRequested)MessageBox.Show(this,ex.Message,"PDF Works",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-            } finally {busy=false;go.Enabled=true;desktop.Enabled=!done;close.Text="閉じる";cancel.Dispose();}
+            } finally {busy=false;go.Enabled=true;desktop.Enabled=!done;remove.Enabled=!done;close.Text="閉じる";cancel.Dispose();}
         }
     }
 
     internal static class Program {
         [STAThread] static int Main(string[] args) {
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-            if(args.Length==1 && args[0]=="--install") {
+            if(args.Length==1 && (args[0]=="--install" || args[0]=="--repair" || args[0]=="--uninstall")) {
                 try {
-                    Installer.Preflight(false);
+                    if(args[0]=="--uninstall"){Console.WriteLine(Installer.Uninstall());return 0;}
+                    bool repair=args[0]=="--repair";
+                    Installer.Preflight(false,repair);
                     var token=CancellationToken.None;var offer=Installer.Find(token);
-                    Installer.Install(offer,false,token,(s,n)=>{});
+                    Installer.Install(offer,false,token,(s,n)=>{},repair);
                     return 0;
                 }catch(Exception ex){Console.Error.WriteLine(ex.GetType().Name+": "+ex.Message);return 2;}
+            }
+            if(args.Length==1 && args[0]=="--uninstall-ui") {
+                if(MessageBox.Show("PDF Worksの登録と起動先を解除します。設定・管理版・旧本体の保全コピーは残ります。","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return 0;
+                try {MessageBox.Show(Installer.Uninstall(),"PDF Works");return 0;}catch(Exception ex){MessageBox.Show(ex.Message,"PDF Works");return 2;}
             }
             if(args.Length!=0)return 2;
             Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
