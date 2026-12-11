@@ -12,6 +12,7 @@ namespace PdfWorksSetup {
         }
         static int Main(string[] args){
             if(args.Length==2 && args[0]=="--verify-runtime-payload" && Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true") {
+                Check(File.Exists(Path.Combine(args[1],"_internal","legal","system-runtime-required.txt")));
                 Installer.CheckRuntimeRequirement(args[1],Installer.InstalledRuntime);
                 Console.WriteLine("Actual extracted package runtime requirement accepted on this CI runner.");
                 return 0;
