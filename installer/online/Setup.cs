@@ -334,7 +334,7 @@ namespace PdfWorksSetup {
                 key.SetValue("UninstallString","\""+setup+"\" --uninstall-ui");
                 key.SetValue("ModifyPath","\""+setup+"\"");
                 key.SetValue("NoModify",0,RegistryValueKind.DWord);
-                key.SetValue("NoRepair",0,RegistryValueKind.DWord);
+                key.SetValue("NoRepair",1,RegistryValueKind.DWord);
             }
             return setup;
         }
@@ -343,6 +343,9 @@ namespace PdfWorksSetup {
             string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if(String.IsNullOrWhiteSpace(local)||!Directory.Exists(local))throw new IOException("ユーザーフォルダが見つかりません。");
             Guard.CheckExisting(Target);
+            using(var key=Registry.CurrentUser.OpenSubKey(Key)) {
+                if(key!=null && !Registered())throw new IOException("異なるWindows登録を変更しません。");
+            }
             if(Existing) { if(!repair)throw new IOException("既存の導入があります。修復・更新を選択してください。"); VerifyOwned(true); }
             else if(repair)throw new IOException("既存導入が見つかりません。新規導入を選択してください。");
             foreach(var path in desktop?new[]{Link(false),Link(true)}:new[]{Link(false)}) {
@@ -428,7 +431,7 @@ namespace PdfWorksSetup {
                     }
                     token.ThrowIfCancellationRequested();
                     Preflight(desktop,repair);
-                CheckVersion(offer);
+                    CheckVersion(offer);
                     Guard.CheckExisting(payload);
                     // Dedicated installer-owned icon keeps shortcuts stable even
                     // while the original launcher redirects to a newer version.
@@ -477,11 +480,11 @@ namespace PdfWorksSetup {
         bool busy,done;
         internal SetupForm() {
             Text="PDF Works セットアップ";Icon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);StartPosition=FormStartPosition.CenterScreen;
-            ClientSize=new Size(500,305);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
+            ClientSize=new Size(560,345);FormBorderStyle=FormBorderStyle.FixedDialog;MaximizeBox=false;
             Font=new Font("Meiryo UI",10);AutoScaleMode=AutoScaleMode.Dpi;
             var root=new TableLayoutPanel {Dock=DockStyle.Fill,Padding=new Padding(22),ColumnCount=1,RowCount=6};
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));root.RowStyles.Add(new RowStyle(SizeType.Absolute,64));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute,52));root.RowStyles.Add(new RowStyle(SizeType.Absolute,30));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,44));root.RowStyles.Add(new RowStyle(SizeType.Absolute,80));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute,60));root.RowStyles.Add(new RowStyle(SizeType.Absolute,30));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute,29));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             root.Controls.Add(new Label {Text="PDF Works",Font=new Font("Meiryo UI",19,FontStyle.Bold),AutoSize=true},0,0);
             root.Controls.Add(status,0,1);path.Text="インストール先：\r\n"+Installer.Target;root.Controls.Add(path,0,2);
@@ -513,7 +516,7 @@ namespace PdfWorksSetup {
                 Installer.Preflight(shortcut,repair);status.Text="最新版を確認しています…";
                 var offer=await Task.Run(()=>Installer.Find(token),token);
                 token.ThrowIfCancellationRequested();
-                if(MessageBox.Show(this,offer.Tag+"（約 "+Math.Ceiling(offer.Size/1000000.0)+" MB）を導入します。\r\n署名なしの評価版です。続行しますか？","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
+                if(MessageBox.Show(this,offer.Tag+"（約 "+Math.Ceiling(offer.Size/1000000.0)+" MB）を導入します。"+(repair?"\r\n旧本体フォルダを別名で保持し、起動先を切り替えます。":"")+"\r\n署名なしの評価版です。続行しますか？","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)
                     {status.Text="インストールを中止しました。";return;}
                 var result=await Task.Run(()=>Installer.Install(offer,shortcut,token,report,repair),token);
                 status.Text=result;done=true;go.Text="起動する";
