@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QVBoxLayout,
 )
 from ..updater import CURRENT
-from .button_theme import polish_dialog
+from .button_theme import BUTTON_STYLE, DIALOG_STYLE
 
 PRODUCT_DESCRIPTION = "教員の仕事で使えそうなＰＤＦ編集アプリ"
 REPOSITORY = "https://github.com/moyashimisosoup/pdf-works"
@@ -42,7 +42,7 @@ class LicenseDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("ライセンス情報 | PDF Works")
         self.resize(820, 560)
-        polish_dialog(self)
+        self.setStyleSheet(BUTTON_STYLE + DIALOG_STYLE)
         layout = QVBoxLayout(self)
         heading = QLabel("PDF Works：AGPL-3.0-only")
         heading.setStyleSheet("font-weight:600;")
@@ -88,7 +88,7 @@ class AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("PDF Worksについて")
-        polish_dialog(self)
+        self.setStyleSheet(BUTTON_STYLE + DIALOG_STYLE)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(10)
