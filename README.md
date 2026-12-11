@@ -112,3 +112,6 @@ Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利
 ## ライセンス
 
 PDF Worksのアプリ本体と本リポジトリで制作したアイコンは [GNU Affero General Public License version 3（AGPL-3.0-only）](LICENSE) で提供します。第三者ライブラリ・フォント等には各々のライセンスが適用されます。[配布方針と依存ライセンス](docs/LICENSING.md)を参照してください。
+
+### 次期候補 v5.0.14
+公開版 v5.0.13 は維持し、答案自動整列（Smart Align）を統合した候補を検証中。認識モデル非同梱。追加ネイティブ依存の再配布条件・本体更新・Setup互換性・正式署名を別々に確認し、未承認成果物は公開しない。
