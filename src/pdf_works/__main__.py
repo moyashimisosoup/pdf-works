@@ -59,6 +59,10 @@ def main() -> int:
                 return 9
             trial = SmartAlignDialog(None)
             trial.close()
+            import os
+            if os.environ.get('PDFWORKS_VERIFY_SYSTEM_RUNTIME') == '1':
+                from .core.smart_align.system_runtime_probe import verify_loaded_runtime
+                verify_loaded_runtime()
         with fitz.open() as document:
             document.new_page().insert_text((30, 30), "PDF Works smoke")
             if not document[0].get_text().strip():
