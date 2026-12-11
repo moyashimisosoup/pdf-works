@@ -28,6 +28,9 @@ with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     source_icon = root / "src" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
     if not icon.is_file() or icon.read_bytes() != source_icon.read_bytes():
         raise SystemExit("Packaged launch icon mismatch")
+    for name in ("menu-check.png", "menu-check@2x.png"):
+        if (icon.parent / name).read_bytes() != (source_icon.parent / name).read_bytes():
+            raise SystemExit("Packaged menu check asset mismatch")
     # Validate the actual executable's icon resource, not only the bundled ICO.
     if os.name == "nt":
         import ctypes
@@ -50,4 +53,5 @@ with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     )
     if proc.returncode:
         raise SystemExit("Extracted EXE smoke failed")
+subprocess.run(["pwsh", "-NoProfile", "-File", str(root / "scripts/verify_integrated_smart_align.ps1")], cwd=root, check=True, timeout=240)
 print(f"Release package verified: {archive.stat().st_size:,} bytes; SHA-256 {sha}")

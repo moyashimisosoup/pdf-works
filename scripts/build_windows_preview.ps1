@@ -1,3 +1,4 @@
+param([switch]$SourceNumPy)
 # Build locally, without publishing the application or uploading user files.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -14,16 +15,62 @@ if (-not (Test-Path $python)) {
 & $python -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
 if ($LASTEXITCODE -ne 0) { throw "Python 3.11 or newer is required" }
 New-Item -ItemType Directory -Force output | Out-Null
-& $python -m pip install -e '.[desktop]' 'pyinstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10'
+if ($SourceNumPy) {
+    & $python scripts/build_numpy_source_candidate.py
+    if ($LASTEXITCODE -ne 0) { throw 'NumPy source candidate build failed' }
+}
+& $python -m pip install --constraint scripts/smart_align_constraints.txt -e '.[desktop,smart-align-onnx]' 'pyinstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10'
 if ($LASTEXITCODE -ne 0) { throw "Dependency installation failed" }
 # Fetch the pinned OFL fallback at build time, never at application startup.
 & $python scripts/install_fonts.py
 if ($LASTEXITCODE -ne 0) { throw "Fallback font verification failed" }
-# Never package local PDF files, caches or user settings.
-& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --icon (Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check.png') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check@2x.png') + ';pdf_works/resources/icons') --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
-if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
-$exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
+# Stamp owned PE metadata before any future signing or packaging.
 $tag = (& $python -c "from pdf_works.updater import CURRENT; print(CURRENT)").Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Application version lookup failed' }
+$match = [regex]::Match($tag, '^v([0-9]+)\.([0-9]+)\.([0-9]+)-preview$')
+if (-not $match.Success) { throw 'Invalid application version' }
+$major = [int]$match.Groups[1].Value; $minor = [int]$match.Groups[2].Value; $patch = [int]$match.Groups[3].Value
+if (@($major,$minor,$patch) | Where-Object { $_ -gt 65535 }) { throw 'PE version component exceeds 65535' }
+$peVersion = "$major.$minor.$patch.0"
+$versionFile = Join-Path $root 'output/pdfworks-version.txt'
+@"
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=($major,$minor,$patch,0), prodvers=($major,$minor,$patch,0), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0,0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'PDF Works contributors'),
+      StringStruct('FileDescription', 'PDF Works'),
+      StringStruct('FileVersion', '$peVersion'),
+      StringStruct('InternalName', 'PDFWorks'),
+      StringStruct('OriginalFilename', 'PDFWorks.exe'),
+      StringStruct('ProductName', 'PDF Works'),
+      StringStruct('ProductVersion', '$peVersion')
+    ])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+"@ | Set-Content -LiteralPath $versionFile -Encoding utf8
+# Never package local PDF files, caches or user settings.
+& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --version-file $versionFile --collect-binaries onnxruntime --icon (Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check.png') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check@2x.png') + ';pdf_works/resources/icons') --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
+if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
+# Still-image operations only. Preserve notices, omit unused video plugin.
+$video = Join-Path $root 'output/exe-dist/PDFWorks/_internal/cv2/opencv_videoio_ffmpeg4140_64.dll'
+if (Test-Path -LiteralPath $video -PathType Leaf) { Remove-Item -LiteralPath $video }
+if (Get-ChildItem -LiteralPath (Join-Path $root 'output/exe-dist/PDFWorks') -Recurse -File -Filter '*ffmpeg*.dll') {
+    throw 'Unexpected video codec DLL: review before distribution'
+}
+if ($SourceNumPy) {
+    $files = Get-ChildItem -LiteralPath (Join-Path $root 'output/exe-dist/PDFWorks') -Recurse -File
+    if ($files | Where-Object { $_.Name -match '^msvcp140-[0-9a-f]+\.dll$|openblas.*\.dll$' }) {
+        throw 'Source NumPy candidate still contains unresolved runtime or external BLAS'
+    }
+}
+$exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
+$info = (Get-Item -LiteralPath $exe).VersionInfo
+if ($info.ProductName -cne 'PDF Works' -or $info.ProductVersion -cne $peVersion -or $info.FileVersion -cne $peVersion -or $info.OriginalFilename -cne 'PDFWorks.exe') {
+    throw 'PDF Works PE product/version metadata mismatch'
+}
+Write-Host "Owned EXE metadata verified: $($info.ProductName) $($info.ProductVersion)"
 $env:QT_QPA_PLATFORM = 'offscreen'
 try {
     $proc = Start-Process -FilePath $exe -ArgumentList '--update-smoke', $tag -PassThru
@@ -35,7 +82,7 @@ try {
 } finally {
     Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
 }
-& $python scripts/collect_release_notices.py
+& $python scripts/collect_smart_align_notices.py --main
 if ($LASTEXITCODE -ne 0) { throw "License inventory collection failed" }
 & $python scripts/package_windows_preview.py
 if ($LASTEXITCODE -ne 0) { throw "Package creation failed" }
