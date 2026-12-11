@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
+    QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QMessageBox, QPushButton, QSlider,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -61,6 +61,8 @@ class AlignmentDialog(QDialog):
         self._detail_timer.setSingleShot(True)
         self._detail_timer.setInterval(200)
         self._detail_timer.timeout.connect(self._request_detail)
+        self._drop_targets = {}
+        self._drop_styles = {}
         self._build()
         self._fullscreen_shortcut = QShortcut(QKeySequence('F11'), self)
         self._fullscreen_shortcut.activated.connect(self._toggle_fullscreen)
@@ -93,7 +95,7 @@ class AlignmentDialog(QDialog):
         heading.setStyleSheet("font-weight:600;")
         outer.addWidget(heading)
         line = QHBoxLayout()
-        name = QLabel("PDFを選択")
+        name = QLabel("PDFを選択／ドロップ")
         name.setStyleSheet("color:#726A95;")
         name.setMinimumWidth(0)
         name.setSizePolicy(
@@ -133,6 +135,8 @@ class AlignmentDialog(QDialog):
         b_card, self.b_filename, self.b_button = self._file_card(
             "B｜見本（固定）", "Bを開く"
         )
+        self._register_drop(a_card, "a")
+        self._register_drop(b_card, "b")
         self.a_button.clicked.connect(lambda: self._choose("a"))
         self.b_button.clicked.connect(lambda: self._choose("b"))
         file_row.addWidget(a_card, 1)
@@ -163,7 +167,7 @@ class AlignmentDialog(QDialog):
         display_row.addWidget(self.opacity_value)
         display_row.addStretch(1)
         display_row.addWidget(QLabel("表示拡大"))
-        self.zoom_combo = QComboBox()
+        self.zoom_combo = SoftComboBox()
         for percent in (50, 75, 100, 150, 200, 300, 400, 600):
             self.zoom_combo.addItem(f"{percent}%", percent)
         self.zoom_combo.setCurrentIndex(2)
@@ -202,6 +206,8 @@ class AlignmentDialog(QDialog):
         b_box.addWidget(QLabel("B：固定された見本"))
         self.b_preview = self._preview_label("見本Bを選択してください")
         b_box.addWidget(self.b_preview, 1)
+        self._register_drop(self.a_preview, "a")
+        self._register_drop(self.b_preview, "b")
         two.addLayout(a_box, 1)
         two.addLayout(b_box, 1)
         self.display.addWidget(side)
@@ -328,6 +334,49 @@ class AlignmentDialog(QDialog):
         for widget in (self.scale, self.x_offset, self.y_offset, self.reset_button, self.mode):
             widget.setStatusTip("AとBが揃うと調整できます" if not ready else "")
 
+    def _register_drop(self, widget, which):
+        self._drop_targets[widget] = which
+        self._drop_styles[widget] = widget.styleSheet()
+        widget.setAcceptDrops(True)
+        widget.installEventFilter(self)
+
+    def _drop_pdf(self, mime):
+        if self._exporting or not mime.hasUrls():
+            return None
+        urls = mime.urls()
+        if len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        path = Path(urls[0].toLocalFile())
+        try:
+            return path if path.suffix.lower() == ".pdf" and path.is_file() else None
+        except OSError:
+            return None
+
+    def eventFilter(self, watched, event):
+        if watched in self._drop_targets:
+            kind = event.type()
+            if kind in (QEvent.Type.DragEnter, QEvent.Type.DragMove, QEvent.Type.Drop, QEvent.Type.DragLeave):
+                original = self._drop_styles[watched]
+                if kind == QEvent.Type.DragLeave:
+                    watched.setStyleSheet(original)
+                    event.accept()
+                    return True
+                path = self._drop_pdf(event.mimeData())
+                if path is None:
+                    watched.setStyleSheet(original)
+                    event.ignore()
+                    return True
+                if kind == QEvent.Type.Drop:
+                    watched.setStyleSheet(original)
+                    self._set_file(self._drop_targets[watched], path)
+                elif kind == QEvent.Type.DragEnter:
+                    selector = "QFrame#panel" if isinstance(watched, QFrame) else "QLabel"
+                    watched.setStyleSheet(original + selector + " {background:#E9F1F3; border:2px solid #726A95; border-radius:10px;}")
+                event.setDropAction(Qt.DropAction.CopyAction)
+                event.accept()
+                return True
+        return super().eventFilter(watched, event)
+
     def _choose(self, which: str):
         if self._exporting:
             return
@@ -337,7 +386,11 @@ class AlignmentDialog(QDialog):
         )
         if not name:
             return
-        path = Path(name)
+        self._set_file(which, Path(name))
+
+    def _set_file(self, which: str, path: Path):
+        if self._exporting or which not in ("a", "b"):
+            return
         if which == "a":
             self._source = path
             label = self.a_filename
