@@ -1,3 +1,4 @@
+param([switch]$LegacySetup)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $setup = (Resolve-Path 'output/online-setup/PDFWorks-Setup.exe').Path
@@ -17,6 +18,15 @@ if ($shell.CreateShortcut($link).TargetPath -ne "$dest\PDFWorks.exe") { throw 'I
 if (!(Test-Path "$dest\PDFWorks.ico")) { throw 'Installed icon missing' }
 if ($shell.CreateShortcut($link).IconLocation -ne "$dest\PDFWorks.ico,0") { throw 'Incorrect shortcut icon' }
 if ((Get-FileHash "$dest\PDFWorks.ico").Hash -ne (Get-FileHash 'src/pdf_works/resources/icons/pdfworks.ico').Hash) { throw 'Installed icon digest mismatch' }
+if ($LegacySetup) {
+    $before = (Get-FileHash "$dest\PDFWorks.exe").Hash
+    Set-Content "$dest\unrelated.txt" 'keep'
+    $p = Start-Process $setup -ArgumentList '--install' -Wait -PassThru
+    if ($p.ExitCode -eq 0) { throw 'Legacy occupied target accepted' }
+    if ((Get-FileHash "$dest\PDFWorks.exe").Hash -ne $before -or (Get-Content "$dest\unrelated.txt") -ne 'keep' -or (Get-Content "$data\canary.txt") -ne 'keep') { throw 'Legacy existing files changed' }
+    Write-Host 'Legacy Setup public installation, shortcut and occupied rejection passed.'
+    return
+}
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PDFWorks-APP005'
 if (!(Test-Path $key)) { throw 'Uninstall registration missing' }
 $registered = Get-ItemProperty $key
