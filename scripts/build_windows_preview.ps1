@@ -50,8 +50,10 @@ VSVersionInfo(
   ]
 )
 "@ | Set-Content -LiteralPath $versionFile -Encoding utf8
+& $python scripts/prepare_builtin_digit_model.py
+if ($LASTEXITCODE -ne 0) { throw 'Built-in recognition model verification failed' }
 # Never package local PDF files, caches or user settings.
-& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --version-file $versionFile --collect-binaries onnxruntime --icon (Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check.png') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check@2x.png') + ';pdf_works/resources/icons') --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
+& $python -m PyInstaller --noconfirm --clean --onedir --windowed --name PDFWorks --version-file $versionFile --collect-binaries onnxruntime --icon (Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/pdfworks.ico') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check.png') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'src/pdf_works/resources/icons/menu-check@2x.png') + ';pdf_works/resources/icons') --add-data ((Join-Path $root 'output/builtin-digit-model/mnist-12.onnx') + ';pdf_works/resources/models') --distpath output/exe-dist --workpath output/exe-build --specpath output --paths (Join-Path $root 'src') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf') + ';pdf_works/resources/fonts') --add-data ((Join-Path $root 'src/pdf_works/resources/fonts/OFL.txt') + ';pdf_works/resources/fonts') (Join-Path $root 'scripts/run_desktop.py')
 if ($LASTEXITCODE -ne 0) { throw "EXE build failed" }
 # Still-image operations only. Preserve notices, omit unused video plugin.
 $video = Join-Path $root 'output/exe-dist/PDFWorks/_internal/cv2/opencv_videoio_ffmpeg4140_64.dll'
@@ -84,6 +86,11 @@ try {
 }
 & $python scripts/collect_smart_align_notices.py --main
 if ($LASTEXITCODE -ne 0) { throw "License inventory collection failed" }
+$modelNotices = Join-Path $root 'output/exe-dist/PDFWorks/_internal/legal/mnist-12'
+New-Item -ItemType Directory -Force $modelNotices | Out-Null
+foreach ($name in @('LICENSE-Apache-2.0.txt','MIT-terms.txt','UPSTREAM-README.md','PROVENANCE.md','model-receipt.json')) {
+    Copy-Item -LiteralPath (Join-Path $root "output/builtin-digit-model/$name") -Destination $modelNotices
+}
 & $python scripts/package_windows_preview.py
 if ($LASTEXITCODE -ne 0) { throw "Package creation failed" }
 Write-Host "EXE: $exe"

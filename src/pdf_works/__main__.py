@@ -14,6 +14,15 @@ def main() -> int:
 
     from .shell_identity import set_app_id
     args = sys.argv[1:]
+    if args and args[0] == '--smart-align-smoke-builtin':
+        if len(args) != 3:
+            return 2
+        from .core.smart_align.model_assets import bundled_model
+        from .core.smart_align.packaged_smoke import smoke_model
+        model = bundled_model()
+        if not model:
+            return 9
+        return smoke_model(model, *args[1:], require_builtin=True)
     if args and args[0] == '--smart-align-smoke-model':
         if len(args) != 4:
             return 2
@@ -40,6 +49,9 @@ def main() -> int:
         if getattr(sys, "frozen", False):
             import cv2, numpy, onnxruntime
             from .ui.smart_align_dialog import SmartAlignDialog
+            from .core.smart_align.model_assets import bundled_model
+            if not bundled_model():
+                return 9
             from .ui.button_theme import _CHECK_IMAGE
             from PySide6.QtGui import QImage
             check = QImage(_CHECK_IMAGE)

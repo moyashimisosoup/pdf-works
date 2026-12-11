@@ -1,6 +1,6 @@
 """Shared frozen EXE end-to-end public fixture smoke; never uses school data."""
 
-def smoke_model(model_path, image_path, label_path):
+def smoke_model(model_path, image_path, label_path, *, require_builtin=False):
     """Full frozen-process smoke using a checksum-verified public digit only."""
     import gzip
     from hashlib import sha256
@@ -26,6 +26,12 @@ def smoke_model(model_path, image_path, label_path):
     assert labels[8]==7
     glyph=np.frombuffer(images[16:16+784],np.uint8).reshape(28,28)
     app=QApplication([])
+    if require_builtin:
+        from pdf_works.ui.smart_align_trial import Trial
+        win = Trial()
+        assert win.model == model_path and win.model_button.isHidden()
+        model_path = win.model
+        win.close()
 
     def task(action,args):
         state={}

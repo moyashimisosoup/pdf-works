@@ -1,5 +1,5 @@
 """Spawn-safe, local Smart Align tasks. No network or GUI imports."""
-MODEL_SHA256="5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd"
+from .model_assets import MODEL_SHA256
 
 
 def execute(action, args, progress=lambda *_:None):

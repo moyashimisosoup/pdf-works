@@ -77,7 +77,7 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
         win.accept_anchors.setChecked(True)
         for n in (12,3):
             assert win.confirm_button.isEnabled(),win.status.text()
-            win.number.setText(str(n))
+            win.number.setText("十二" if n == 12 else "３")
             if win.clipping.isEnabled():
                 win.clipping.setChecked(True)
             win.confirm()

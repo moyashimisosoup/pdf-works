@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
 from pdf_works.ui.widgets.combo_box import SoftComboBox
 from pdf_works.ui.button_theme import BUTTON_STYLE
 from pdf_works.core.smart_align.task import child
+from pdf_works.core.smart_align.model_assets import bundled_model
+from pdf_works.core.smart_align.number_text import parse_answer_number
 from pdf_works.core.smart_align.manual import centered_matrix, parameters
 from pdf_works.core.smart_align.ordering import AnswerGroup, plan_order
 from pdf_works.core.smart_align.templates import load_template, save_template
@@ -157,7 +159,12 @@ class Trial(QWidget):
         self.reference=None
         self.reference_sha=None
         self.scans=list(initial_scans)
-        self.model=None
+        self.model_error = None
+        try:
+            self.model = bundled_model()
+        except ValueError as exc:
+            self.model = None
+            self.model_error = str(exc)
         self.roi=None
         self.anchors=[]
         self.report=None
@@ -176,10 +183,17 @@ class Trial(QWidget):
         self.cancel_button=QPushButton("中止")
         for b in (self.ref_button,self.scan_button,self.model_button,self.analyze_button,self.cancel_button):
             bar.addWidget(b)
+        if self.model:
+            self.model_button.hide()
+            model_label = QLabel("内蔵番号認識")
+            model_label.setToolTip("手書き数字（0〜9）をローカルで認識します。全件確認が必要です。")
+            bar.insertWidget(2, model_label)
         root.addLayout(bar)
         self.info=QLabel("答案PDFを引き継ぎました。未記入の見本PDFを選択してください。" if self.scans else "未記入の見本PDFを選択してください。")
         self.info.setTextFormat(Qt.TextFormat.PlainText)
         self.info.setWordWrap(True)
+        if self.model_error:
+            self.info.setText(self.model_error + "（位置補正・番号手入力は利用可能）")
         root.addWidget(self.info)
         self.progress=QProgressBar()
         self.progress.setTextVisible(True)
@@ -229,7 +243,7 @@ class Trial(QWidget):
         m.addWidget(QLabel("番号欄（補正後）"))
         m.addWidget(self.number_image)
         self.number=QLineEdit()
-        self.number.setPlaceholderText("出席番号")
+        self.number.setPlaceholderText("出席番号（12／十二）")
         m.addWidget(self.number)
         self.clipping=QCheckBox("用紙端の切落しを確認した")
         m.addWidget(self.clipping)
@@ -597,10 +611,11 @@ class Trial(QWidget):
         n=None
         if self.sort_mode.currentIndex()==0:
             value=self.number.text().strip()
-            if not value.isascii() or not value.isdecimal() or len(value)>4 or not 1<=int(value)<=self.maximum.value():
-                self.status.setText("有効な番号を入力してください。")
+            try:
+                n = parse_answer_number(value, maximum=self.maximum.value())
+            except ValueError:
+                self.status.setText("有効な番号を入力してください（例：12、十二、３）。")
                 return
-            n=int(value)
         p=self.report["pages"][index]
         self.reviews[index]={"source":p["source"],"page":p["page"],"confirmed":True,
                              "allow_paper_clipping":self.clipping.isChecked(),"number":n}

@@ -157,8 +157,18 @@ def main():
                           for part in p.relative_to(DIST).parts))
     if not native or any("ffmpeg" in name.lower() for name in native):
         raise ValueError("Unexpected native runtime inventory")
-    if any(p.suffix.lower()==".onnx" for p in DIST.rglob("*") if p.is_file()):
-        raise ValueError("Recognition model must not be bundled")
+    from pdf_works.core.smart_align.model_assets import MODEL_NAME, MODEL_RELATIVE, MODEL_SHA256, MODEL_URL
+    models = [p for p in DIST.rglob("*") if p.is_file() and p.suffix.lower() == ".onnx"]
+    model_path = DIST / "_internal" / MODEL_RELATIVE
+    if models != [model_path] or model_path.stat().st_size > 100_000 or hashlib.sha256(model_path.read_bytes()).hexdigest() != MODEL_SHA256:
+        raise ValueError("Unexpected built-in model or digest mismatch")
+    model_legal = LEGAL / "mnist-12"
+    for name in ("LICENSE-Apache-2.0.txt", "MIT-terms.txt", "UPSTREAM-README.md", "PROVENANCE.md"):
+        if (model_legal / name).read_bytes() != (ROOT / "third_party/smart_align/mnist-12" / name).read_bytes():
+            raise ValueError("Bundled model notice mismatch: " + name)
+    model_receipt = json.loads((model_legal / "model-receipt.json").read_text(encoding="utf-8"))
+    if model_receipt["sha256"] != MODEL_SHA256 or model_receipt["source"] != MODEL_URL:
+        raise ValueError("Model receipt mismatch")
     inventory=json.loads((LEGAL/"dependency-inventory.json").read_text(encoding="utf-8"))
     for name in smart_versions:
         found=[r for r in inventory["installed"] if r["name"].lower()==name]
@@ -185,7 +195,8 @@ def main():
               "smart_align_runtime": smart_versions,
               "smart_align_native_files": native,
               "numpy_build_config": numpy_config,
-              "recognition_model_bundled": False,
+              "recognition_model_bundled": True,
+              "recognition_model": model_receipt,
               "notes": "Exact upstream source archives downloaded for notice collection. "
                        "For complete corresponding source, use the sources and build scripts. "
                        "Installed dependency inventory is separate."}
@@ -199,7 +210,8 @@ def main():
                   "Pinned upstream: https://github.com/googlefonts/zen-marugothic/tree/553c872b216d1290e2902a466edcdc9682f0df6a",
                   "Font bytes and OFL notice verified by scripts/install_fonts.py; included in the EXE package.",
                   "See corresponding-source.json for source SHA-256 and upstream notices.",
-                  "Smart Align uses separately acquired models; no recognition model is bundled.",
+                  "Smart Align built-in model: " + MODEL_URL,
+                  "See legal/mnist-12 for exact model receipt, attribution and both upstream license statements; redistribution review pending.",
                   "Smart Align source links include the pinned Python distributions and core upstream archives.",
                   "Native wheel subdependencies and build provenance are subject to separate review.",
                   "Qt/PySide6 and other third-party components retain their own terms.",
