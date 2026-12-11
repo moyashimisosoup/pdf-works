@@ -76,7 +76,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv-build\Scripts\python.exe -m pytest tests/test_update_check_ui.py tests/test_updater.py -vv -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\.venv-build\Scripts\python.exe -m pytest -q -x -o faulthandler_timeout=30
+          # Isolate split-dialog Qt lifecycle after the observed process abort; run every test.
+          .\.venv-build\Scripts\python.exe -m pytest -q -x --ignore=tests/test_split_groups_ui.py -o faulthandler_timeout=30
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m pytest tests/test_split_groups_ui.py -vv -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify update archive by extracting it and starting the exact packaged EXE
         shell: pwsh

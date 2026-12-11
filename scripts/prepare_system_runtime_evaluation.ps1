@@ -21,3 +21,8 @@ foreach ($file in $files) { Remove-Item -LiteralPath $file.FullName }
 if (Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Name -match $pattern -or $_.Name -match '^(msvcp140|vcruntime140|concrt140|vcomp140|ucrtbase|api-ms-win-crt-).*\.dll$' }) { throw 'Unexpected remaining CRT copy' }
 $rows | ConvertTo-Json -Depth 3 | Set-Content -Encoding utf8 (Join-Path $root '../../system-runtime-removed.json')
 Write-Host "Removed $($files.Count) local CRT copies from disposable build; Windows system runtime required."
+
+# Conservative evaluated baseline, not a claim about the theoretical minimum.
+$requirement = Join-Path $root '_internal/legal/system-runtime-required.txt'
+New-Item -ItemType Directory -Force (Split-Path $requirement) | Out-Null
+Set-Content -LiteralPath $requirement -Encoding ascii -Value 'vc14-x64:14.52.37029.0'

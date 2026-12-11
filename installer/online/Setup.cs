@@ -393,6 +393,32 @@ namespace PdfWorksSetup {
         internal static Offer Find(CancellationToken token) {
             return Package.Select(Package.GetText(Package.Api,4000000,token));
         }
+        internal const string RuntimeHelp = "https://learn.microsoft.com/ja-jp/cpp/windows/latest-supported-vc-redist";
+        internal static void CheckRuntimeRequirement(string payload, Func<Version> installed) {
+            string marker=Path.Combine(payload,"_internal","legal","system-runtime-required.txt");
+            if(!File.Exists(marker))return;
+            if(new FileInfo(marker).Length>128)throw new InvalidDataException("ランタイム要件が不正です。");
+            // Only a known exact marker is accepted. This floor is the tested
+            // configuration, not a proven minimum for all native components.
+            if(File.ReadAllText(marker).Trim()!="vc14-x64:14.52.37029.0")
+                throw new InvalidDataException("未確認のランタイム要件です。");
+            var actual=installed();
+            if(actual==null || actual.CompareTo(new Version(14,52,37029,0))<0)
+                throw new InvalidDataException("Microsoft Visual C++ v14 x64 ランタイムが不足しています。既存版は変更しません。Microsoft公式ページから対応する最新版を導入し、再度修復してください。\r\n"+RuntimeHelp);
+        }
+        internal static Version InstalledRuntime() {
+            using(var hklm=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64))
+            using(var key=hklm.OpenSubKey(@"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64")) {
+                if(key==null || !Object.Equals(key.GetValue("Installed"),1))return null;
+                Version v;
+                string raw=(key.GetValue("Version") as string ?? "").TrimStart('v','V');
+                if(!Version.TryParse(raw,out v))return null;
+                string system=Environment.SystemDirectory;
+                foreach(string name in new[]{"msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll","ucrtbase.dll"})
+                    if(!File.Exists(Path.Combine(system,name)))return null;
+                return v;
+            }
+        }
         internal static string Install(Offer offer,bool desktop,CancellationToken token,Action<string,int> progress,bool repair=false) {
             // Same mutex name as the existing application. Never terminate a running editor.
             bool created;
@@ -421,13 +447,19 @@ namespace PdfWorksSetup {
                     token.ThrowIfCancellationRequested();progress("ファイルを展開しています…",82);
                     string payload=Path.Combine(stage,"payload");
                     Package.Extract(archive,payload,token);
+                    CheckRuntimeRequirement(payload,InstalledRuntime);
                     token.ThrowIfCancellationRequested();progress("試験起動を確認しています…",94);
                     var psi=new ProcessStartInfo(Path.Combine(payload,Package.Exe),"--update-smoke "+offer.Tag) {UseShellExecute=false,WorkingDirectory=payload,CreateNoWindow=true};
                     psi.EnvironmentVariables["QT_QPA_PLATFORM"]="offscreen";
                     psi.EnvironmentVariables["PYINSTALLER_RESET_ENVIRONMENT"]="1";
                     using(var p=Process.Start(psi)) {
                         if(!p.WaitForExit(45000)){keepStage=true;throw new TimeoutException("試験起動が時間内に終了しませんでした。作業フォルダを保持しました。");}
-                        if(p.ExitCode!=0)throw new InvalidDataException("本体の試験起動に失敗しました。");
+                        if(p.ExitCode!=0) {
+                            uint code=unchecked((uint)p.ExitCode);
+                            if(code==0xC0000135u || code==0xC0000139u || code==0xC000007Bu)
+                                throw new InvalidDataException("本体の起動に必要なランタイムが不足・不整合です。既存版は変更しません。Microsoft公式ページを確認してください。\r\n"+RuntimeHelp);
+                            throw new InvalidDataException("本体の試験起動に失敗しました。既存版は変更しません。終了コード: "+p.ExitCode);
+                        }
                     }
                     token.ThrowIfCancellationRequested();
                     Preflight(desktop,repair);
