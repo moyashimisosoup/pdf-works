@@ -244,6 +244,15 @@ def capture(output: Path, pdf_path: Path) -> None:
         raise RuntimeError("Failed to capture folder and welcome copy")
     if not empty._workspace.inspector.grab().save(str(output / "pdf-works-qt-inspector-empty.png")):
         raise RuntimeError("Failed to capture inspector")
+    from pdf_works.ui.about_dialog import AboutDialog, LicenseDialog
+    for cls, name in ((AboutDialog, "about"), (LicenseDialog, "license")):
+        pane = cls(empty)
+        pane.show()
+        app.processEvents()
+        if not pane.grab().save(str(output / f"pdf-works-qt-{name}.png")):
+            raise RuntimeError("Failed to capture " + name)
+        pane.close()
+        app.processEvents()
     empty.close()
     app.processEvents()
 
