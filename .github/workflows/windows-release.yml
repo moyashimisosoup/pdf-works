@@ -80,8 +80,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv-build\Scripts\python.exe -m pytest tests/test_update_check_ui.py tests/test_updater.py -vv -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Isolate split-dialog Qt lifecycle after the observed process abort; run every test.
-          .\.venv-build\Scripts\python.exe -m pytest -q -x --ignore=tests/test_split_groups_ui.py -o faulthandler_timeout=30
+          # Run updater tests once in the dedicated process above; avoid re-entering
+          # Qt updater lifecycle after unrelated GUI tests. Split-dialog tests also run separately.
+          # All test modules remain covered; the abort root cause is not yet proven.
+          .\.venv-build\Scripts\python.exe -m pytest -q -x --ignore=tests/test_split_groups_ui.py --ignore=tests/test_update_check_ui.py --ignore=tests/test_updater.py -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv-build\Scripts\python.exe -m pytest tests/test_split_groups_ui.py -vv -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

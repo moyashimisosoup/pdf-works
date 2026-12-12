@@ -139,3 +139,41 @@ def test_integrated_source_gate_and_output(tmp_path):
     d.trial.open_saved()
     assert d.output_path==output
     assert d.result()==int(d.DialogCode.Accepted)
+
+
+def test_experimental_numeral_controls_invalidate_and_require_model(monkeypatch,tmp_path):
+    app=QApplication.instance() or QApplication([])
+    win=Trial()
+    try:
+        win.reference="reference.pdf"
+        win.reference_sha="a"*64
+        win.scans=["scan.pdf"]
+        win.roi=(.1,.1,.2,.2)
+        win.update_controls()
+        assert win.number_mode.currentData()=="arabic"
+        assert win.analyze_button.isEnabled()
+        win.report={"pages":[{}]}
+        win.reviews={0:{"number":1}}
+        win.number_mode.setCurrentIndex(1)
+        assert win.report is None and not win.reviews
+        assert not win.analyze_button.isEnabled()
+        monkeypatch.setattr(QFileDialog,"getOpenFileName",lambda *_:(str(tmp_path/"ppocr.onnx"),"ONNX"))
+        win.choose_numeral_model()
+        assert win.analyze_button.isEnabled()
+        sent=[]
+        monkeypatch.setattr(win,"launch",lambda action,args,callback:sent.append((action,args)))
+        win.start_analysis()
+        assert sent[0][0]=="analyze"
+        assert sent[0][1]["number_mode"]=="kanji"
+        assert sent[0][1]["numeral_model"].endswith("ppocr.onnx")
+        assert sent[0][1]["number_maximum"]==40
+        win.model=None
+        win.number_mode.setCurrentIndex(2)
+        assert not win.analyze_button.isEnabled()
+        win.model="mnist.onnx"
+        win.update_controls()
+        assert win.analyze_button.isEnabled()
+        win.number_mode.setCurrentIndex(0)
+        assert win.analyze_button.isEnabled()
+    finally:
+        win.close()

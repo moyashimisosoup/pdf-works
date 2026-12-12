@@ -1,0 +1,221 @@
+"""Experimental local numeral proposals; no auto approval, downloads or UI.
+
+PP-OCRv5 model is external and hash-pinned for evaluation only.
+Default existing MNIST path is unchanged. Every proposal requires review.
+"""
+from dataclasses import dataclass
+from hashlib import sha256
+import math
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from .digits import DigitSuggestion, propose_with_reference
+from .number_text import parse_answer_number
+
+MODEL_SHA256 = "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5"
+MODEL_SIZE = 16631306
+KANJI = frozenset("〇零一二三四五六七八九十百千")
+ARABIC = frozenset("0123456789０１２３４５６７８９")
+
+
+@dataclass(frozen=True)
+class LineReading:
+    text: str
+    score: float
+
+
+class NumeralOnnx:
+    def __init__(self, path):
+        import onnxruntime as ort
+        path = Path(path)
+        if path.stat().st_size != MODEL_SIZE:
+            raise ValueError("unexpected numeral model size")
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != MODEL_SHA256:
+            raise ValueError("numeral model digest mismatch")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(data, sess_options=options,
+                                            providers=["CPUExecutionProvider"])
+        inputs, outputs = self.session.get_inputs(), self.session.get_outputs()
+        if len(inputs) != 1 or len(outputs) != 1 or inputs[0].shape[1:3] != [3,48]:
+            raise ValueError("unexpected numeral model signature")
+        self.name = inputs[0].name
+        self.alphabet = [""] + self.session.get_modelmeta().custom_metadata_map["character"].splitlines() + [" "]
+        if len(self.alphabet) != 18385 or not set("0123456789一二三四五六七八九十").issubset(self.alphabet):
+            raise ValueError("unexpected numeral alphabet")
+
+    def __call__(self, image):
+        _validate(image)
+        h,w = image.shape
+        width = max(320, math.ceil(48*w/h))
+        if width > 2048:
+            return LineReading("",0.0)
+        resized = cv2.resize(image,(max(1,math.ceil(48*w/h)),48))
+        data = np.zeros((1,3,48,width),np.float32)
+        data[0,:,:,:resized.shape[1]] = resized.astype(np.float32)[None,:,:]/127.5-1
+        p = np.asarray(self.session.run(None,{self.name:data})[0])
+        if (p.ndim != 3 or p.shape[0] != 1 or p.shape[2] != len(self.alphabet)
+                or not np.isfinite(p).all() or p.min() < -1e-5 or p.max() > 1.00001
+                or not np.allclose(p.sum(axis=2),1,atol=.005)):
+            raise ValueError("invalid numeral model output")
+        previous=-1
+        tokens,scores=[],[]
+        for row in p[0]:
+            i=int(np.argmax(row))
+            if i and i != previous:
+                tokens.append(self.alphabet[i])
+                scores.append(float(row[i]))
+            previous=i
+        return LineReading("".join(tokens),min(scores,default=0.0))
+
+
+def _validate(image):
+    if (not isinstance(image,np.ndarray) or image.ndim!=2
+            or image.dtype!=np.uint8 or not 1<=image.size<=500_000):
+        raise ValueError("invalid numeral ROI")
+
+
+def _tight_crop(image):
+    if image.std()<3:
+        return None
+    _, ink=cv2.threshold(image,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    points=cv2.findNonZero(ink)
+    if points is None or len(points)<10 or ink.mean()/255>.55:
+        return None
+    x,y,w,h=cv2.boundingRect(points)
+    if max(w,h)<5:
+        return None
+    # Normalize margin relative to glyph height; no symbol masking.
+    pad=max(4,round(h*.20))
+    crop=image[y:y+h,x:x+w]
+    return np.pad(crop,((pad,pad),(pad,pad)),constant_values=int(np.percentile(image,90)))
+
+
+def _value(reading, threshold, maximum):
+    text=reading.text.strip()
+    if not text or not math.isfinite(reading.score) or not threshold<=reading.score<=1:
+        return None
+    try:
+        n=parse_answer_number(text,maximum=maximum)
+    except ValueError:
+        return None
+    script="arabic" if all(c in ARABIC for c in text) else "kanji" if all(c in KANJI for c in text) else "within_id_mixed"
+    return n,script
+
+
+# The weaker line score is evidence only, never a standalone proposal.
+ARABIC_SUPPORT_FLOOR = .50
+FULLWIDTH_TO_ASCII = str.maketrans("０１２３４５６７８９", "0123456789")
+
+
+def _segmented_arabic(image, recognizer, expected, threshold):
+    """Corroborate an existing MNIST string using unrestricted OCR per ink span.
+
+    Do not split touching characters, mask the alphabet or reinterpret symbols.
+    """
+    _, ink = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    edges = np.diff(np.pad(np.any(ink>0, axis=0).astype(np.int8), (1,1)))
+    spans = list(zip(np.flatnonzero(edges==1), np.flatnonzero(edges==-1)))
+    if not 1<=len(spans)<=4 or len(spans)!=len(expected):
+        return False
+    for (a,b), digit in zip(spans, expected):
+        crop = _tight_crop(image[:,a:b])
+        if crop is None:
+            return False
+        reading = recognizer(crop)
+        text = reading.text.strip()
+        if (len(text)!=1 or text not in ARABIC or text.translate(FULLWIDTH_TO_ASCII)!=digit
+                or not math.isfinite(reading.score) or not threshold<=reading.score<=1):
+            return False
+    return True
+
+
+def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
+                    mode="mixed_pages", threshold=.85, maximum=9999):
+    """Explicit kanji or mixed-page experiment. Never change '+' into '十'.
+
+    In mixed-page mode, conflicting valid numeric proposals are held.
+    Kanji-only mode does not ask a digit classifier to interpret kanji.
+    A valid OCR proposal is still only a suggestion for mandatory review.
+    """
+    _validate(roi)
+    _validate(reference)
+    if roi.shape!=reference.shape or mode not in ("kanji","mixed_pages"):
+        raise ValueError("invalid numeral mode or reference")
+    if not 0<=threshold<=1 or type(maximum) is not int or not 1<=maximum<=9999:
+        raise ValueError("invalid numeral limits")
+    held=lambda reason: DigitSuggestion(None,(),reason)
+    paper=float(np.percentile(reference,90))
+    mask=cv2.dilate((reference.astype(np.float32)<paper-35).astype(np.uint8),
+                   np.ones((3,3),np.uint8)).astype(bool)
+    if mask.mean()>.4:
+        return held("printed_region_too_dense")
+    cleaned=roi.copy()
+    cleaned[mask]=np.uint8(np.percentile(roi,90))
+    crop=_tight_crop(cleaned)
+    if crop is None:
+        return held("blank_or_low_contrast")
+    reading=recognizer(crop)
+    value=_value(reading,threshold,maximum)
+    raw_reading = None
+    if mask.any():
+        raw_crop=_tight_crop(roi)
+        raw_reading=recognizer(raw_crop) if raw_crop is not None else None
+        raw=_value(raw_reading,threshold,maximum) if raw_reading is not None else None
+        if raw is not None and value is not None and raw[0]!=value[0]:
+            return held("reference_disagreement")
+    if mode=="kanji":
+        if value is None or value[1]!="kanji":
+            return held("kanji_uncertain")
+        return DigitSuggestion(reading.text.strip(),(reading.score,),"kanji_manual_review_required")
+    if value is not None and value[1]=="within_id_mixed":
+        return held("mixed_within_identifier_review")
+    mn=None
+    if digit_predictor is not None:
+        mn=propose_with_reference(roi,reference,digit_predictor,max_digits=4)
+    mnvalue=None
+    if mn is not None and mn.text is not None:
+        try:
+            mnvalue=parse_answer_number(mn.text,maximum=maximum)
+        except ValueError:
+            pass
+    if value is None:
+        # A closed-set MNIST classifier alone cannot distinguish kanji or junk.
+        # Permit rescue only with numeric evidence from unrestricted OCR.
+        if (mnvalue is None or mn is None or not mn.text or
+                not all(c in "0123456789" for c in mn.text) or
+                len(mn.scores)!=len(mn.text) or
+                not all(math.isfinite(x) and .85<=x<=1 for x in mn.scores)):
+            return held("mixed_page_uncertain")
+        weak_text=reading.text.strip()
+        if not math.isfinite(reading.score) or not 0<=reading.score<=1:
+            return held("mixed_page_uncertain")
+        if weak_text:
+            # A non-Arabic output, even a weak one, may signal kanji or an
+            # invalid expression. Never erase it to force a digit result.
+            if not all(c in ARABIC for c in weak_text):
+                return held("mixed_script_or_symbol_uncertain")
+            try:
+                weak_number=parse_answer_number(weak_text,maximum=maximum)
+            except ValueError:
+                return held("mixed_page_uncertain")
+            if weak_number!=mnvalue:
+                return held("numeral_model_disagreement")
+        if raw_reading is not None:
+            raw_support=_value(raw_reading,ARABIC_SUPPORT_FLOOR,maximum)
+            if raw_support is not None and (raw_support[0]!=mnvalue or raw_support[1]!="arabic"):
+                return held("reference_disagreement")
+        if weak_text and reading.score>=ARABIC_SUPPORT_FLOOR:
+            return DigitSuggestion(mn.text,mn.scores,"mixed_mnist_line_supported_review_required")
+        if _segmented_arabic(cleaned,recognizer,mn.text,threshold):
+            return DigitSuggestion(mn.text,mn.scores,"mixed_mnist_glyph_supported_review_required")
+        return held("mixed_page_uncertain")
+    if mnvalue is not None and mnvalue!=value[0]:
+        return held("numeral_model_disagreement")
+    if value[1]=="arabic" and mnvalue!=value[0]:
+        return held("arabic_unconfirmed_by_digit_model")
+    return DigitSuggestion(reading.text.strip(),(reading.score,),"mixed_page_manual_review_required")

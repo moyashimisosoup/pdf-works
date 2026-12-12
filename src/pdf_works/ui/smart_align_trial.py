@@ -1,5 +1,6 @@
 """Standalone experimental Qt answer-sheet review tool (not main editor)."""
 import multiprocessing as mp
+import sys
 from pathlib import Path
 import threading
 
@@ -165,6 +166,7 @@ class Trial(QWidget):
         except ValueError as exc:
             self.model = None
             self.model_error = str(exc)
+        self.numeral_model=None
         self.roi=None
         self.anchors=[]
         self.report=None
@@ -189,6 +191,22 @@ class Trial(QWidget):
             model_label.setToolTip("手書き数字（0〜9）をローカルで認識します。全件確認が必要です。")
             bar.insertWidget(2, model_label)
         root.addLayout(bar)
+        # Evaluation controls are source-only until the additional model is cleared
+        # for redistribution and the real handwriting acceptance gate passes.
+        self.number_mode=SoftComboBox()
+        for label,value in (("アラビア数字","arabic"),("漢数字（評価）","kanji"),
+                            ("答案ごとに混在（評価）","mixed_pages")):
+            self.number_mode.addItem(label,value)
+        self.numeral_model_button=QPushButton("漢数字モデルを指定")
+        self.numeral_row=QWidget()
+        nr=QHBoxLayout(self.numeral_row)
+        nr.setContentsMargins(0,0,0,0)
+        nr.addWidget(QLabel("番号認識"))
+        nr.addWidget(self.number_mode)
+        nr.addWidget(self.numeral_model_button)
+        nr.addStretch()
+        root.addWidget(self.numeral_row)
+        self.numeral_row.setVisible(not getattr(sys,"frozen",False))
         self.info=QLabel("答案PDFを引き継ぎました。未記入の見本PDFを選択してください。" if self.scans else "未記入の見本PDFを選択してください。")
         self.info.setTextFormat(Qt.TextFormat.PlainText)
         self.info.setWordWrap(True)
@@ -274,6 +292,8 @@ class Trial(QWidget):
         self.ref_button.clicked.connect(self.choose_reference)
         self.scan_button.clicked.connect(self.choose_scans)
         self.model_button.clicked.connect(self.choose_model)
+        self.numeral_model_button.clicked.connect(self.choose_numeral_model)
+        self.number_mode.currentIndexChanged.connect(self.number_mode_changed)
         self.analyze_button.clicked.connect(self.start_analysis)
         self.cancel_button.clicked.connect(self.cancel)
         self.reference_canvas.selected.connect(self.select_rect)
@@ -343,7 +363,11 @@ class Trial(QWidget):
                        self.reference_canvas,self.clear_anchors,self.list,self.sort_mode,
                        self.maximum,self.view_mode):
             widget.setEnabled(idle)
-        self.analyze_button.setEnabled(idle and bool(self.reference and self.reference_sha and self.scans)
+        mode=self.number_mode.currentData()
+        self.number_mode.setEnabled(idle)
+        self.numeral_model_button.setEnabled(idle and mode!="arabic")
+        available=(mode=="arabic" or bool(self.numeral_model and (mode!="mixed_pages" or self.model)))
+        self.analyze_button.setEnabled(idle and available and bool(self.reference and self.reference_sha and self.scans)
                                       and len(self.anchors) in (0,4,5,6,7,8,9,10,11,12)
                                       and (self.roi is not None or self.sort_mode.currentIndex()==1))
         self.cancel_button.setEnabled(not idle and self.job.action!="export")
@@ -412,6 +436,18 @@ class Trial(QWidget):
             self.invalidate()
             self.info.setText("認識モデル指定済み（解析時にハッシュ検証）")
 
+    def number_mode_changed(self,*_):
+        self.invalidate()
+        if self.number_mode.currentData()!="arabic":
+            self.info.setText("評価用：固定ハッシュのモデルを指定してください。全件の目視確認が必要です。")
+
+    def choose_numeral_model(self):
+        path,_=QFileDialog.getOpenFileName(self,"検証済みPP-OCRv5モデルを指定","","ONNX (*.onnx)")
+        if path:
+            self.numeral_model=path
+            self.invalidate()
+            self.info.setText("漢数字モデル指定済み（解析時にハッシュ検証）")
+
     def select_rect(self,rect):
         if self.mode.currentIndex()==0:
             self.roi=rect
@@ -459,7 +495,9 @@ class Trial(QWidget):
         self.invalidate()
         self.launch("analyze",dict(reference_path=self.reference,scan_paths=self.scans,
                     reference_sha256=self.reference_sha,anchors=self.anchors or None,
-                    number_roi=self.roi,model=self.model),self.analysis_loaded)
+                    number_roi=self.roi,model=self.model,
+                    number_mode=self.number_mode.currentData(),numeral_model=self.numeral_model,
+                    number_maximum=self.maximum.value()),self.analysis_loaded)
 
     def analysis_loaded(self,report):
         self.report=report
