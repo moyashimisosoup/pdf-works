@@ -126,3 +126,52 @@ def test_multiview_does_not_change_kanji_only(monkeypatch):
     readings=iter([DigitSuggestion("十",(.95,),"kanji_manual_review_required")])
     monkeypatch.setattr(numerals,"_propose_once",lambda *a,**k:next(readings))
     assert numerals.propose_numeral(a,b,object(),mode="kanji").text=="十"
+
+
+def test_trailing_ink_veto_and_disconnected_stroke(monkeypatch):
+    a=np.full((90,180),255,np.uint8)
+    for x in (12,65,120):
+        cv2.rectangle(a,(x,20),(x+15,65),0,3)
+    b=np.full_like(a,255)
+    assert numerals._unaccounted_trailing_ink(a,b,lambda _:LineReading("4",.36),"二十")
+    readings=iter([LineReading("十",.99),LineReading("八",.99)])
+    assert not numerals._unaccounted_trailing_ink(a,b,lambda _:next(readings),"八十")
+    readings=iter([LineReading("?",.10),LineReading("三十",.75)])
+    assert numerals._unaccounted_trailing_ink(a,b,lambda _:next(readings),"三十")
+
+
+def test_weak_symbol_retry_requires_digit_corroboration(monkeypatch):
+    a,b=roi()
+    _strong_mnist(monkeypatch)
+    assert numerals._propose_once(a,b,lambda _:LineReading("/",.25),object(),
+        retry_weak_symbol=True,maximum=40).reason=="mixed_weak_symbol_retry"
+    assert numerals._propose_once(a,b,lambda _:LineReading("二/",.25),object(),
+        retry_weak_symbol=True,maximum=40).reason=="mixed_script_or_symbol_uncertain"
+    hold=DigitSuggestion(None,(),"mixed_weak_symbol_retry")
+    good=DigitSuggestion("23",(.99,.99),"mixed_mnist_line_supported_review_required")
+    readings=iter([hold,good,good,hold])
+    def mock(*args,**kwargs):
+        if "permit_line_only" in kwargs:
+            assert kwargs["permit_line_only"] is False
+        return next(readings)
+    monkeypatch.setattr(numerals,"_propose_once",mock)
+    assert numerals.propose_numeral(a,b,object(),object(),maximum=40).text=="23"
+
+
+def test_offline_crop_evaluation_aggregates_only(tmp_path,monkeypatch):
+    import runpy
+    from pathlib import Path
+    env=runpy.run_path(str(Path(__file__).resolve().parents[1]/"scripts/evaluate_local_numeral_crops.py"))
+    evaluate=env["evaluate"]
+    a,b=roi()
+    assert cv2.imwrite(str(tmp_path/"sample.png"),a)
+    manifest=tmp_path/"manifest.csv"
+    manifest.write_text("image,expected,script\nsample.png,23,arabic\n",encoding="utf-8")
+    monkeypatch.setitem(evaluate.__globals__,"propose_numeral",
+                        lambda *a,**k:DigitSuggestion("23",(.99,.99),"manual_review_required"))
+    report=evaluate(manifest,object(),object(),40)
+    assert report["counts"]["arabic"]["correct"]==1
+    assert "sample.png" not in str(report) and "23" not in str(report)
+    manifest.write_text("image,expected,script\n../sample.png,23,arabic\n",encoding="utf-8")
+    with pytest.raises(ValueError):
+        evaluate(manifest,object(),object(),40)

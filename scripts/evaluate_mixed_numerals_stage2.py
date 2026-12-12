@@ -181,8 +181,8 @@ def main():
     for group,methods in stats["0.85"].items():
         print(group,json.dumps(methods,ensure_ascii=True))
     print("Stage 5 baseline:",json.dumps(baseline_stats,ensure_ascii=True))
-    print("Stage 6 routed results:",json.dumps(routed_stats,ensure_ascii=True))
-    print("Stage 6 hold reasons:",json.dumps(reasons,ensure_ascii=True))
+    print("Stage 7 routed results:",json.dumps(routed_stats,ensure_ascii=True))
+    print("Stage 7 hold reasons:",json.dumps(reasons,ensure_ascii=True))
     print("Mixed baseline raw predictions (escaped):")
     for row in rows:
         if row["group"]=="mixed_print":

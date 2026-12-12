@@ -94,7 +94,7 @@ def main():
     counts=stats["mixed_pages"]["counts"]
     assert counts["kanji"]["wrong"]+counts["arabic"]["wrong"]==0, "wrong mixed proposal"
     assert counts["kanji"]["correct"]>=17, "kanji coverage regressed"
-    assert counts["arabic"]["correct"]>3, "Arabic coverage not improved over stage 5"
+    assert counts["arabic"]["correct"]>=5, "Arabic coverage regressed from stage 6"
 
 
 if __name__=="__main__":

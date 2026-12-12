@@ -90,7 +90,7 @@ def _tight_crop(image, margin=.20):
     if max(w,h)<5:
         return None
     # Normalize margin relative to glyph height; no symbol masking.
-    pad=max(2,round(h*margin))
+    pad=max(4,round(h*margin))
     crop=image[y:y+h,x:x+w]
     return np.pad(crop,((pad,pad),(pad,pad)),constant_values=int(np.percentile(image,90)))
 
@@ -136,7 +136,7 @@ def _segmented_arabic(image, recognizer, expected, threshold):
 
 def _propose_once(roi, reference, recognizer, digit_predictor=None, *,
                   mode="mixed_pages", threshold=.85, maximum=9999,
-                  margin=.20, radius=1, permit_line_only=False):
+                  margin=.20, radius=1, permit_line_only=False, retry_weak_symbol=False):
     """Explicit kanji or mixed-page experiment. Never change '+' into '十'.
 
     In mixed-page mode, conflicting valid numeric proposals are held.
@@ -207,6 +207,11 @@ def _propose_once(roi, reference, recognizer, digit_predictor=None, *,
             # A non-Arabic output, even a weak one, may signal kanji or an
             # invalid expression. Never erase it to force a digit result.
             if not all(c in ARABIC for c in weak_text):
+                # Do not convert symbols or discard characters. A weak non-kanji
+                # reading may request two independent views with MNIST support.
+                if (retry_weak_symbol and reading.score<ARABIC_SUPPORT_FLOOR
+                        and not any(c in KANJI for c in weak_text)):
+                    return held("mixed_weak_symbol_retry")
                 return held("mixed_script_or_symbol_uncertain")
             try:
                 weak_number=parse_answer_number(weak_text,maximum=maximum)
@@ -235,6 +240,49 @@ def _propose_once(roi, reference, recognizer, digit_predictor=None, *,
     return DigitSuggestion(reading.text.strip(),(reading.score,),"mixed_page_manual_review_required")
 
 
+def _unaccounted_trailing_ink(roi,reference,recognizer,expected):
+    """Guard against omitted final glyphs, e.g. 二十4 -> 二十.
+
+    A separated extra span is not by itself proof: 八 may have two spans.
+    Independently inspect the rightmost substantial span and the preceding
+    ink. Veto, never invent the missing glyph or alter the recognized value.
+    """
+    paper=float(np.percentile(reference,90))
+    printed=(reference.astype(np.float32)<paper-35).astype(np.uint8)
+    mask=cv2.dilate(printed,np.ones((3,3),np.uint8)).astype(bool)
+    if mask.mean()>.4:
+        return False
+    clean=roi.copy()
+    clean[mask]=np.uint8(np.percentile(roi,90))
+    _,ink=cv2.threshold(clean,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    edges=np.diff(np.pad(np.any(ink>0,axis=0).astype(np.int8),(1,1)))
+    spans=list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+    if len(spans)<=len(expected) or len(spans)>8:
+        return False
+    left,right=spans[-1]
+    pts=cv2.findNonZero(ink[:,left:right])
+    all_pts=cv2.findNonZero(ink)
+    if pts is None or all_pts is None or len(pts)<10:
+        return False
+    _,_,width,height=cv2.boundingRect(pts)
+    _,_,_,line_height=cv2.boundingRect(all_pts)
+    if width<2 or height<max(5,.40*line_height):
+        return False
+    tail=np.pad(clean[:,left:right],((0,0),(8,8)),constant_values=int(np.percentile(clean,90)))
+    tail_reading=recognizer(tail)
+    tail_text=tail_reading.text.strip()
+    if (len(tail_text)==1 and tail_text in ARABIC and
+            math.isfinite(tail_reading.score) and .30<=tail_reading.score<=1):
+        return True
+    prefix=_tight_crop(clean[:,:left])
+    if prefix is not None:
+        prefix_reading=recognizer(prefix)
+        if (prefix_reading.text.strip()==expected and math.isfinite(prefix_reading.score)
+                and ARABIC_SUPPORT_FLOOR<=prefix_reading.score<=1):
+            return True
+    return False
+
+
 def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
                     mode="mixed_pages", threshold=.85, maximum=9999):
     """Stage 6 experiment: bounded image views; never auto-confirm.
@@ -245,7 +293,8 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
     No changes to the standard Arabic or kanji-only mode.
     """
     kwargs=dict(mode=mode,threshold=threshold,maximum=maximum)
-    first=_propose_once(roi,reference,recognizer,digit_predictor,**kwargs)
+    first=_propose_once(roi,reference,recognizer,digit_predictor,
+                        retry_weak_symbol=(mode=="mixed_pages"),**kwargs)
     if mode!="mixed_pages" or digit_predictor is None:
         return first
     conflict={"reference_disagreement","numeral_model_disagreement",
@@ -258,9 +307,11 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
     # Wider mask removes residual fixed-print edges after registration. Both
     # rescue views are bounded and every raw numeric disagreement still holds.
     views=[first]
+    weak_retry=first.reason=="mixed_weak_symbol_retry"
     for margin,radius in ((.08,1),(.35,2),(.20,3)):
         view=_propose_once(roi,reference,recognizer,digit_predictor,
-                           margin=margin,radius=radius,permit_line_only=True,**kwargs)
+                           margin=margin,radius=radius,permit_line_only=not weak_retry,
+                           retry_weak_symbol=True,**kwargs)
         if view.reason in conflict:
             return DigitSuggestion(None,(),"mixed_view_disagreement")
         views.append(view)
@@ -276,4 +327,8 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
     if len({key(v) for v in accepted})!=1 or key(accepted[0])[0]=="mixed":
         return DigitSuggestion(None,(),"mixed_view_disagreement")
     strongest=max(accepted,key=lambda v:min(v.scores,default=0.0))
+    if key(strongest)[0]=="kanji" and _unaccounted_trailing_ink(roi,reference,recognizer,strongest.text):
+        return DigitSuggestion(None,(),"mixed_unaccounted_trailing_ink")
+    if weak_retry and key(strongest)[0]!="arabic":
+        return DigitSuggestion(None,(),"mixed_view_disagreement")
     return DigitSuggestion(strongest.text,strongest.scores,"mixed_multi_view_review_required")
