@@ -211,3 +211,34 @@ def test_stage8_does_not_override_explicit_hold(monkeypatch):
         raise AssertionError("must not rescue trailing ink")
     monkeypatch.setattr(numerals,"_normalized_digit_rescue",forbidden)
     assert numerals.propose_numeral(a,b,object(),object()).text is None
+
+
+def test_reconstructed_line_requires_whole_string_and_glyph_support(monkeypatch):
+    a=np.full((80,140),255,np.uint8)
+    cv2.rectangle(a,(15,15),(32,55),0,3)
+    cv2.rectangle(a,(75,15),(92,55),0,3)
+    b=np.full_like(a,255)
+    _strong_mnist(monkeypatch)
+    readings=iter([LineReading("/",.60),LineReading("2",.35),LineReading("",.0),
+                   LineReading("3",.35),LineReading("",.0),
+                   LineReading("23",.95),LineReading("２３",.95)])
+    assert numerals._normalized_line_rescue(a,b,lambda _:next(readings),object(),40).text=="23"
+    readings=iter([LineReading("/",.60),LineReading("2",.35),LineReading("",.0),
+                   LineReading("3",.35),LineReading("",.0),
+                   LineReading("23",.95),LineReading("24",.95)])
+    assert numerals._normalized_line_rescue(a,b,lambda _:next(readings),object(),40).text is None
+    assert numerals._normalized_line_rescue(a,b,lambda _:LineReading("二十三",.1),object(),40).text is None
+    assert numerals._normalized_line_rescue(a,b,lambda _:LineReading("+",.99),object(),40).text is None
+    readings=iter([LineReading("/",.60),LineReading("2",.35),LineReading("二",.1)])
+    assert numerals._normalized_line_rescue(a,b,lambda _:next(readings),object(),40).text is None
+
+
+def test_stage9_never_overrides_conflict_or_tail(monkeypatch):
+    a,b=roi()
+    def forbidden(*args,**kwargs):
+        raise AssertionError("explicit hold must not be overridden")
+    monkeypatch.setattr(numerals,"_normalized_line_rescue",forbidden)
+    for reason in ("numeral_model_disagreement","reference_disagreement","mixed_unaccounted_trailing_ink",
+                   "mixed_within_identifier_review","mixed_view_disagreement","blank_or_low_contrast"):
+        monkeypatch.setattr(numerals,"_propose_stage8",lambda *a,**k:DigitSuggestion(None,(),reason))
+        assert numerals.propose_numeral(a,b,object(),object()).text is None

@@ -8,6 +8,8 @@ on:
       - 'scripts/evaluate_numeral_fresh_challenge.py'
       - 'scripts/audit_ppocr_alphabet.py'
       - 'scripts/evaluate_local_numeral_crops.py'
+      - 'scripts/check_numeral_quality_target.py'
+      - 'tests/test_numeral_quality_target.py'
       - 'src/pdf_works/core/smart_align/numerals.py'
       - 'src/pdf_works/core/smart_align/pdf_probe.py'
       - 'tests/test_smart_align_numerals.py'
@@ -90,7 +92,7 @@ jobs:
         run: |
           $env:PYTHONUTF8 = '1'
           $env:PYTHONPATH = (Join-Path $PWD 'src')
-          python -m pytest tests/test_smart_align_numerals.py -q
+          python -m pytest tests/test_smart_align_numerals.py tests/test_numeral_quality_target.py -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/evaluate_mixed_numerals_pdf.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') (Join-Path $env:RUNNER_TEMP 'numeral-mnist') numeral-pdf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -116,5 +118,12 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          python -c "import json; x=json.load(open('numeral-fresh.json',encoding='utf-8')); assert sum(v['wrong'] for v in x['counts']['stage8'].values())==0, 'Wrong proposals in fresh challenge'"
+          python -c "import json; x=json.load(open('numeral-fresh.json',encoding='utf-8')); assert sum(v['wrong'] for v in x['counts']['stage9'].values())==0, 'Wrong proposals in fresh challenge'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Report 90 percent development target (not release approval)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          python scripts/check_numeral_quality_target.py --synthetic-pdf numeral-pdf.json --synthetic-crops numeral-fresh.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

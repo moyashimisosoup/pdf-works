@@ -417,7 +417,7 @@ def _normalized_digit_rescue(roi,reference,recognizer,predictor,maximum):
     return DigitSuggestion(mn.text,mn.scores,"mixed_normalized_glyph_review_required")
 
 
-def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
+def _propose_stage8(roi, reference, recognizer, digit_predictor=None, *,
                     mode="mixed_pages", threshold=.85, maximum=9999):
     """Stage 8: retain Stage 7 and add bounded digit-normalized evidence.
 
@@ -431,3 +431,109 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
         return original
     extra=_normalized_digit_rescue(roi,reference,recognizer,digit_predictor,maximum)
     return extra if extra.text is not None else original
+
+
+def _normalized_line_rescue(roi,reference,recognizer,predictor,maximum):
+    """Stage 9 experiment: assemble every independently segmented glyph.
+
+    Keep the unrestricted alphabet. A high-confidence MNIST result is necessary
+    but insufficient; two reconstructed whole-line OCR views must agree, and
+    each glyph needs its own positive evidence. Never remove ink spans or infer
+    missing numbers from other pages.
+    """
+    held=lambda reason:DigitSuggestion(None,(),reason)
+    mn=propose_with_reference(roi,reference,predictor,max_digits=4)
+    if (not mn.text or not all(c in "0123456789" for c in mn.text)
+            or len(mn.scores)!=len(mn.text)
+            or not all(math.isfinite(x) and .85<=x<=1 for x in mn.scores)):
+        return held("reconstructed_line_unconfirmed")
+    try:
+        parse_answer_number(mn.text,maximum=maximum)
+    except ValueError:
+        return held("reconstructed_line_unconfirmed")
+    paper=float(np.percentile(reference,90))
+    mask=cv2.dilate((reference.astype(np.float32)<paper-35).astype(np.uint8),
+                    np.ones((3,3),np.uint8)).astype(bool)
+    if mask.mean()>.4:
+        return held("reconstructed_line_unconfirmed")
+    clean=roi.copy()
+    clean[mask]=np.uint8(np.percentile(roi,90))
+    crop=_tight_crop(clean)
+    if crop is None:
+        return held("reconstructed_line_unconfirmed")
+    def compatible(reading):
+        text=reading.text.strip()
+        if not math.isfinite(reading.score) or not 0<=reading.score<=1:
+            return False
+        if any(c in KANJI for c in text):
+            return False
+        if text and all(c in ARABIC for c in text):
+            return text.translate(FULLWIDTH_TO_ASCII)==mn.text
+        return not text or reading.score<.85
+    raw=_tight_crop(roi) if mask.any() else None
+    for image in (crop,raw):
+        if image is not None and not compatible(recognizer(image)):
+            return held("reconstructed_line_conflict")
+    _,ink=cv2.threshold(clean,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    edges=np.diff(np.pad(np.any(ink>0,axis=0).astype(np.int8),(1,1)))
+    spans=list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+    if len(spans)!=len(mn.text):
+        return held("reconstructed_line_unconfirmed")
+    tiles=[]
+    for (a,b),digit in zip(spans,mn.text):
+        glyph=clean[:,a:b]
+        background=float(np.percentile(glyph,90))
+        points=cv2.findNonZero(ink[:,a:b])
+        if points is None or len(points)<10:
+            return held("reconstructed_line_unconfirmed")
+        _,_,width,height=cv2.boundingRect(points)
+        if width>1.1*height or height<5:
+            return held("reconstructed_line_unconfirmed")
+        tensor=normalize_digit(np.clip(background-glyph.astype(np.float32),0,255).astype(np.uint8))
+        if tensor is None:
+            return held("reconstructed_line_unconfirmed")
+        tile=np.rint((1-tensor[0,0])*255).astype(np.uint8)
+        tiles.append(tile)
+        # Two aspect-preserving/normalized views; no class restriction.
+        views=(_tight_crop(glyph,.08),cv2.resize(tile,(56,56),interpolation=cv2.INTER_LINEAR))
+        evidence=False
+        for image in views:
+            if image is None:
+                return held("reconstructed_line_unconfirmed")
+            reading=recognizer(image)
+            text=reading.text.strip()
+            if not math.isfinite(reading.score) or not 0<=reading.score<=1:
+                return held("reconstructed_line_conflict")
+            if text and text.translate(FULLWIDTH_TO_ASCII)==digit:
+                evidence |= reading.score>=.30
+            elif text and (reading.score>=.50 or any(c in KANJI for c in text)):
+                return held("reconstructed_line_conflict")
+        if not evidence:
+            return held("reconstructed_line_unconfirmed")
+    # Do not stretch the glyph geometry. Only spacing and scale vary.
+    for gap in (1,5):
+        parts=[]
+        for tile in tiles:
+            if parts:
+                parts.append(np.full((28,gap),255,np.uint8))
+            parts.append(tile)
+        line=np.pad(np.concatenate(parts,axis=1),((3,3),(3,3)),constant_values=255)
+        line=cv2.resize(line,None,fx=2,fy=2,interpolation=cv2.INTER_LINEAR)
+        reading=recognizer(line)
+        if (reading.text.strip().translate(FULLWIDTH_TO_ASCII)!=mn.text
+                or not math.isfinite(reading.score) or not .85<=reading.score<=1):
+            return held("reconstructed_line_unconfirmed")
+    return DigitSuggestion(mn.text,mn.scores,"mixed_reconstructed_line_review_required")
+
+
+def propose_numeral(roi,reference,recognizer,digit_predictor=None, *,
+                    mode="mixed_pages",threshold=.85,maximum=9999):
+    """Experimental Stage 9, preserving all Stage 8 proposals and explicit vetoes."""
+    result=_propose_stage8(roi,reference,recognizer,digit_predictor,
+                          mode=mode,threshold=threshold,maximum=maximum)
+    if (mode!="mixed_pages" or digit_predictor is None or threshold!=.85
+            or result.text is not None or result.reason not in
+            ("mixed_script_or_symbol_uncertain","mixed_view_unconfirmed")):
+        return result
+    extra=_normalized_line_rescue(roi,reference,recognizer,digit_predictor,maximum)
+    return extra if extra.text is not None else result

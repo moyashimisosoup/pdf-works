@@ -19,7 +19,7 @@ from benchmark_smart_align_mnist import checked,IMAGE_SHA,LABEL_SHA,MODEL_SHA
 from evaluate_mixed_numerals import kanji,render
 from evaluate_mixed_numerals_stage2 import compose
 from pdf_works.core.smart_align.digits import MnistOnnx
-from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral,_propose_multiview
+from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral,_propose_stage8
 from pdf_works.core.smart_align.number_text import parse_answer_number
 
 
@@ -54,7 +54,7 @@ def main():
     for group,text,expected,img in samples:
         ref=np.full_like(img,255)
         row={"group":group,"truth":text,"expected":expected}
-        for name,fn in (("stage7",_propose_multiview),("stage8",propose_numeral)):
+        for name,fn in (("stage8",_propose_stage8),("stage9",propose_numeral)):
             x=fn(img,ref,model,mnist,maximum=40)
             got=parse_answer_number(x.text,maximum=40) if x.text else None
             c=counts.setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
@@ -66,7 +66,7 @@ def main():
     args.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     print("Fresh challenge:",json.dumps(counts,ensure_ascii=True))
     for row in rows:
-        got=row["stage8"]["text"]
+        got=row["stage9"]["text"]
         if got and (row["expected"] is None or parse_answer_number(got,maximum=40)!=row["expected"]):
             print("Fresh WRONG",json.dumps(row,ensure_ascii=True))
 

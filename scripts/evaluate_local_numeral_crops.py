@@ -9,6 +9,8 @@ from collections import Counter
 import csv
 import json
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 
 import cv2
 import numpy as np
@@ -68,12 +70,17 @@ def main():
     p.add_argument("model",type=Path)
     p.add_argument("mnist",type=Path)
     p.add_argument("--maximum",type=int,default=40)
+    p.add_argument("--aggregate-report",type=Path,help="Optional NEW local aggregate-only JSON; never overwrites")
     p.add_argument("--consented-numerals-only",action="store_true",required=True)
     args=p.parse_args()
     if not 1<=args.maximum<=9999:
         raise ValueError("invalid maximum")
-    print(json.dumps(evaluate(args.manifest,NumeralOnnx(args.model),
-                              MnistOnnx(args.mnist,MODEL_SHA256),args.maximum),indent=2))
+    report=evaluate(args.manifest,NumeralOnnx(args.model),
+                    MnistOnnx(args.mnist,MODEL_SHA256),args.maximum)
+    print(json.dumps(report,indent=2))
+    if args.aggregate_report:
+        with args.aggregate_report.open("x",encoding="utf-8") as output:
+            json.dump(report,output,indent=2)
 
 
 if __name__=="__main__":
