@@ -220,7 +220,7 @@ def main():
                   "Font bytes and OFL notice verified by scripts/install_fonts.py; included in the EXE package.",
                   "See corresponding-source.json for source SHA-256 and upstream notices.",
                   "Smart Align built-in model: " + MODEL_URL,
-                  "See legal/mnist-12 for exact model receipt, attribution and both upstream license statements; redistribution review pending.",
+                  "See legal/mnist-12 for exact model receipt, attribution and both upstream license statements; bounded redistribution review and remaining limitations documented in PROVENANCE.md.",
                   "Smart Align source links include the pinned Python distributions and core upstream archives.",
                   "Native wheel subdependencies and build provenance are subject to separate review.",
                   "Qt/PySide6 and other third-party components retain their own terms.",
