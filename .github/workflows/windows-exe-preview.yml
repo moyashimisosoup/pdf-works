@@ -5,6 +5,10 @@ on:
     paths:
       - "src/**"
       - "scripts/build_windows_preview.ps1"
+      - "scripts/collect_smart_align_notices.py"
+      - "scripts/smart_align_constraints.txt"
+      - "scripts/verify_integrated_smart_align.ps1"
+      - "start-pdf-works-local-preview.cmd"
       - "src/pdf_works/resources/icons/**"
       - "scripts/package_windows_preview.py"
       - "scripts/collect_release_notices.py"
@@ -34,6 +38,12 @@ jobs:
       - name: Build and smoke-test EXE locally on runner
         shell: pwsh
         run: ./scripts/build_windows_preview.ps1
+      - name: Check local evaluation launcher inputs
+        shell: cmd
+        run: call start-pdf-works-local-preview.cmd --check
+      - name: Verify model inference and PDF output in exact extracted update package
+        shell: pwsh
+        run: ./scripts/verify_integrated_smart_align.ps1
       - name: Compute exact local package audit inputs
         id: af_package
         shell: pwsh

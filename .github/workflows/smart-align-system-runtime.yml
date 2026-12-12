@@ -1,0 +1,49 @@
+name: Smart Align system runtime evaluation (no release)
+on:
+  pull_request:
+    paths:
+      - "scripts/prepare_system_runtime_evaluation.ps1"
+      - "installer/online/**"
+      - ".github/workflows/smart-align-system-runtime.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  system-runtime:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PDFWORKS_VERIFY_SYSTEM_RUNTIME: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Inspect preinstalled system runtime
+        shell: pwsh
+        run: |
+          Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64'
+          Get-Item "$env:WINDIR/System32/msvcp140.dll", "$env:WINDIR/System32/vcruntime140.dll" | Select-Object Name, @{n='Version';e={$_.VersionInfo.FileVersion}}
+      - name: Build without bundled Microsoft runtime copies
+        shell: pwsh
+        run: ./scripts/build_windows_preview.ps1 -SourceNumPy -SystemRuntime
+      - name: Verify extracted archive and built-in number recognition
+        shell: pwsh
+        run: .\.venv-build\Scripts\python.exe scripts/verify_release_package.py
+      - name: Verify old public release to isolated exact candidate
+        shell: pwsh
+        run: .\.venv-build\Scripts\python.exe scripts/verify_candidate_update.py
+      - name: Compile independent Setup and check exact extracted payload prerequisite
+        shell: pwsh
+        run: |
+          ./scripts/build_online_setup.ps1
+          $target = Join-Path $env:RUNNER_TEMP 'smart-align-main-public/extracted'
+          & output/online-setup/SetupTests.exe --verify-runtime-payload $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preserve removal inventory only
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-runtime-removal-evidence
+          path: output/system-runtime-removed.json
+          if-no-files-found: error
+      # Do not upload EXE or ZIP; do not publish any release.

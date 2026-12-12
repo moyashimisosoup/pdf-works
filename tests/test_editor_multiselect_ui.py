@@ -124,7 +124,7 @@ def test_ctrl_shift_a_deselects_everything(editor):
 def test_workspace_menu_and_toolbar_reuse_edit_guards(editor):
     shell = editor._workspace
     assert [a.text() for a in editor.menuBar().actions()] == [
-        "ファイル", "編集", "表示", "ページ", "加工", "出力", "ヘルプ"]
+        "ファイル", "編集", "表示", "ページ", "加工", "答案整列", "出力", "ヘルプ"]
     assert shell.actions["right"] in shell.toolbar.actions()
     editor._select_page(1)
     shell.actions["right"].trigger()
@@ -322,3 +322,23 @@ def test_help_menu_about_and_offline_license(editor, tmp_path, monkeypatch):
     finally:
         about.close()
         licenses.close()
+
+
+def test_answer_sort_menu_and_toolbar(editor, monkeypatch):
+    from PySide6.QtWidgets import QToolButton
+    shell = editor._workspace
+    calls = []
+    monkeypatch.setattr(editor, "_open_smart_align", lambda **kw: calls.append(kw))
+    menu = next(action.menu() for action in editor.menuBar().actions()
+                if action.text() == "答案整列")
+    assert shell.actions["smart_align"] in menu.actions()
+    assert shell.actions["smart_align_position"] in menu.actions()
+    assert shell.actions["align"] in menu.actions()
+    assert not shell.actions["smart_align"].icon().isNull()
+    button = next(button for button in shell.toolbar.findChildren(QToolButton)
+                  if button.text() == "答案整列")
+    assert not button.icon().isNull()
+    assert shell.actions["smart_align"] in button.menu().actions()
+    shell.actions["smart_align"].trigger()
+    shell.actions["smart_align_position"].trigger()
+    assert calls == [{}, {"position_only": True}]

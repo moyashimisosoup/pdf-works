@@ -24,10 +24,21 @@ if (package / "SHA256SUMS.txt").read_text(encoding="ascii").strip() != f"{sha}  
 with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     target = Path(tmp) / (u.CURRENT + "-" + "a" * 32)
     u.extract(archive, target)
+    if os.environ.get("PDFWORKS_VERIFY_SYSTEM_RUNTIME") == "1":
+        import re
+        marker = target / "_internal/legal/system-runtime-required.txt"
+        if marker.read_text(encoding="ascii").strip() != "vc14-x64:14.52.37029.0":
+            raise SystemExit("Missing exact system runtime requirement")
+        pattern = re.compile(r"^(msvcp140|vcruntime140|concrt140|vcomp140|ucrtbase|api-ms-win-crt-).*\.dll$", re.I)
+        if any(p.is_file() and pattern.match(p.name) for p in target.rglob("*")):
+            raise SystemExit("Unexpected bundled CRT in exact ZIP")
     icon = target / "_internal" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
     source_icon = root / "src" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
     if not icon.is_file() or icon.read_bytes() != source_icon.read_bytes():
         raise SystemExit("Packaged launch icon mismatch")
+    for name in ("menu-check.png", "menu-check@2x.png"):
+        if (icon.parent / name).read_bytes() != (source_icon.parent / name).read_bytes():
+            raise SystemExit("Packaged menu check asset mismatch")
     # Validate the actual executable's icon resource, not only the bundled ICO.
     if os.name == "nt":
         import ctypes
@@ -50,4 +61,5 @@ with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     )
     if proc.returncode:
         raise SystemExit("Extracted EXE smoke failed")
+subprocess.run(["pwsh", "-NoProfile", "-File", str(root / "scripts/verify_integrated_smart_align.ps1")], cwd=root, check=True, timeout=240)
 print(f"Release package verified: {archive.stat().st_size:,} bytes; SHA-256 {sha}")

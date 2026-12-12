@@ -17,3 +17,5 @@ Setup 1.0.1の公開EXEを固定SHA256で取得し、実公開v5.0.13を導入�
 
 ## 1.0.2 独立復旧候補
 初回専用制約を変更。正規1.0.1レイアウト（固定Programsリンク・同一ICO・runtimeフォルダ）または登録と所有receiptで既存導入を照合。最新版を別stageでハッシュ/試験起動検証後、旧本体をGUID付き別名フォルダへ保全して切替、移動失敗時に復元。既存アプリ本体を実行せず修復できる。同一版可。管理版名と登録版による降格防止。HKCUに独立メンテナンスEXEとアンインストール入口を登録。削除は保守的な隔離方式（旧本体・管理版・設定・メンテナンスEXEを保持、容量完全回収なし）。旧1.0.0未登録/独自配置、offline復旧、電源断復旧、実機は未対応/未検証。所有不明先・無関係リンク・異なる登録・reparse拒否。配布審査の追加条件は継続。
+## Setup 1.0.3 candidate (not released)
+Checks exact runtime requirement marker from verified archive before changing active installation. Requires the tested Microsoft VC v14 x64 14.52.37029.0 or newer if the marker is present. Official download guidance only; user installs prerequisite separately. Existing v5.0.17 packages without marker remain supported. Smoke failure preserves existing installation; no automatic elevation or download/execute of third-party runtime. See docs/SYSTEM_RUNTIME_EVALUATION.md. No claim of minimum compatible version or clean-PC test.

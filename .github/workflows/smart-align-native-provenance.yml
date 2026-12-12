@@ -1,0 +1,33 @@
+name: Smart Align exact native provenance review
+on:
+  pull_request:
+    paths:
+      - "scripts/review_native_provenance.ps1"
+      - ".github/workflows/smart-align-native-provenance.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  provenance:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-review
+          run-id: 48759120122
+          github-token: ${{ github.token }}
+          path: evidence
+      - name: Compare exact tested candidate to prior public and installed Microsoft redist
+        shell: pwsh
+        run: ./scripts/review_native_provenance.ps1 -Evidence evidence
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-provenance-comparison
+          path: output-native-comparison.json
+          if-no-files-found: error
+          retention-days: 7

@@ -57,7 +57,7 @@ def is_notice(name):
     p = PurePosixPath(name)
     return (
         any(part.lower() in ("licenses", "license") for part in p.parts[:-1])
-        or re.match(r"^(licen[cs]e|copying|copyright|notice|ofl|qt_attribution)([._-]|$)", p.name, re.I)
+        or re.match(r"^(licen[cs]e|copying|copyright|notice|ofl|qt_attribution|thirdpartynotices|thirdpartylicenses)([._-]|$)", p.name, re.I)
     )
 
 
@@ -133,6 +133,49 @@ def main():
         v = metadata.version(name)
         url, checksum = pypi_source(name, v)
         upstream.append((name, v, url, checksum))
+    # Additional pinned upstream sources for the integrated Smart Align runtime.
+    # These source archives and notices are evidence for review, not a
+    # certificate of exact correspondence of all native wheel subdependencies.
+    smart_versions={"numpy":"2.5.5","opencv-python-headless":"4.14.0.94",
+                    "onnxruntime":"1.32.0","protobuf":"7.36.2","flatbuffers":"25.12.19"}
+    for name, expected in smart_versions.items():
+        if metadata.version(name)!=expected:
+            raise ValueError("Unreviewed Smart Align runtime version: "+name)
+    for name in ("numpy","opencv-python-headless","protobuf"):
+        version=smart_versions[name]
+        url, checksum=pypi_source(name,version)
+        upstream.append((name,version,url,checksum))
+    for name,version,repo,sha in (
+        ("opencv-core","4.14.0","opencv/opencv","0654a42e19215ef25b1d367d822f3c630447e7c7"),
+        ("onnxruntime","1.32.0","microsoft/onnxruntime","fab30a46491a40f5e4c968b80e8a59acbbb91b53"),
+        ("flatbuffers","25.12.19","google/flatbuffers","7e163021e59cca4f8e1e35a7c828b5c6b7915953"),
+    ):
+        upstream.append((name,version,f"https://github.com/{repo}/archive/{sha}.tar.gz",None))
+    native=sorted(p.relative_to(DIST).as_posix() for p in DIST.rglob("*")
+                  if p.is_file() and p.suffix.lower() in (".dll",".pyd")
+                  and any(part in ("cv2","numpy","numpy.libs","onnxruntime","google","flatbuffers")
+                          for part in p.relative_to(DIST).parts))
+    if not native or any("ffmpeg" in name.lower() for name in native):
+        raise ValueError("Unexpected native runtime inventory")
+    from pdf_works.core.smart_align.model_assets import MODEL_NAME, MODEL_RELATIVE, MODEL_SHA256, MODEL_URL
+    models = [p for p in DIST.rglob("*") if p.is_file() and p.suffix.lower() == ".onnx"]
+    model_path = DIST / "_internal" / MODEL_RELATIVE
+    if models != [model_path] or model_path.stat().st_size > 100_000 or hashlib.sha256(model_path.read_bytes()).hexdigest() != MODEL_SHA256:
+        raise ValueError("Unexpected built-in model or digest mismatch")
+    model_legal = LEGAL / "mnist-12"
+    for name in ("LICENSE-Apache-2.0.txt", "MIT-terms.txt", "UPSTREAM-README.md", "PROVENANCE.md"):
+        if (model_legal / name).read_bytes() != (ROOT / "third_party/smart_align/mnist-12" / name).read_bytes():
+            raise ValueError("Bundled model notice mismatch: " + name)
+    model_receipt = json.loads((model_legal / "model-receipt.json").read_text(encoding="utf-8"))
+    if model_receipt["sha256"] != MODEL_SHA256 or model_receipt["source"] != MODEL_URL:
+        raise ValueError("Model receipt mismatch")
+    inventory=json.loads((LEGAL/"dependency-inventory.json").read_text(encoding="utf-8"))
+    for name in smart_versions:
+        found=[r for r in inventory["installed"] if r["name"].lower()==name]
+        if len(found)!=1 or not found[0]["notices"]:
+            raise ValueError("Missing reviewed dependency notice: "+name)
+    import numpy
+    numpy_config=numpy.show_config(mode="dicts")
     pv = sys.version.split()[0]
     upstream.append(("python", pv, f"https://www.python.org/ftp/python/{pv}/Python-{pv}.tgz", None))
     with tempfile.TemporaryDirectory() as tmp:
@@ -147,8 +190,22 @@ def main():
             print(name, ver, "upstream notices:", notice_count, flush=True)
             archive.unlink()
     PACKAGE.mkdir(parents=True, exist_ok=True)
-    record = {"version": CURRENT, "application_commit": commit, "qt_libraries": libs,
+    runtime_marker = LEGAL / "system-runtime-required.txt"
+    runtime_required = runtime_marker.read_text(encoding="ascii").strip() if runtime_marker.is_file() else None
+    if runtime_required is not None:
+        if runtime_required != "vc14-x64:14.52.37029.0":
+            raise ValueError("Unexpected system runtime requirement")
+        import re
+        crt = re.compile(r"^(msvcp140|vcruntime140|concrt140|vcomp140|ucrtbase|api-ms-win-crt-).*\.dll$", re.I)
+        if any(p.is_file() and crt.match(p.name) for p in DIST.rglob("*")):
+            raise ValueError("Unexpected local CRT files in system-runtime package")
+    record = {"system_runtime_required": runtime_required, "version": CURRENT, "application_commit": commit, "qt_libraries": libs,
               "sources": rows,
+              "smart_align_runtime": smart_versions,
+              "smart_align_native_files": native,
+              "numpy_build_config": numpy_config,
+              "recognition_model_bundled": True,
+              "recognition_model": model_receipt,
               "notes": "Exact upstream source archives downloaded for notice collection. "
                        "For complete corresponding source, use the sources and build scripts. "
                        "Installed dependency inventory is separate."}
@@ -162,10 +219,19 @@ def main():
                   "Pinned upstream: https://github.com/googlefonts/zen-marugothic/tree/553c872b216d1290e2902a466edcdc9682f0df6a",
                   "Font bytes and OFL notice verified by scripts/install_fonts.py; included in the EXE package.",
                   "See corresponding-source.json for source SHA-256 and upstream notices.",
+                  "Smart Align built-in model: " + MODEL_URL,
+                  "See legal/mnist-12 for exact model receipt, attribution and both upstream license statements; redistribution review pending.",
+                  "Smart Align source links include the pinned Python distributions and core upstream archives.",
+                  "Native wheel subdependencies and build provenance are subject to separate review.",
                   "Qt/PySide6 and other third-party components retain their own terms.",
                   "Qt/PySide6 source and build instructions are in the upstream archives.",
                   "No restrictions on replacing or modifying the program's libraries are imposed.",
                   "The update verifier covers downloaded packages, not the user's right to modify them."])
+    if runtime_required:
+        links.extend(["", "External system prerequisite: " + runtime_required,
+                      "Install the official Microsoft x64 redistributable separately:",
+                      "https://learn.microsoft.com/ja-jp/cpp/windows/latest-supported-vc-redist",
+                      "No app-local VC/UCRT runtime copies in this candidate."])
     (LEGAL / "SOURCE-AND-LICENSES.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
     (PACKAGE / "SOURCE-AND-LICENSES.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
 

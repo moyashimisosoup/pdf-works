@@ -117,9 +117,14 @@ class WorkspaceShell(QObject):
         process.addSeparator()
         process.addAction(self._action("geometry", "トリミング・用紙・配置…", lambda *_: w._open_geometry()))
         process.addAction(self._action("tilt", "傾き微調整", lambda *_: self.focus_tilt(), glyph="tilt"))
-        process.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
         process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "crop_clear"))
+        answers = menu.addMenu("答案整列")
+        answers.setIcon(icon("number_sort"))
+        answers.addAction(self._action("smart_align", "番号認識・並び替え…", lambda *_: w._open_smart_align(), glyph="number_sort"))
+        answers.addAction(self._action("smart_align_position", "答案の自動位置合わせ…", lambda *_: w._open_smart_align(position_only=True), glyph="align"))
+        answers.addSeparator()
+        answers.addAction(self._bind("align", "A/B 縮尺合わせ…", w.align_button, "align"))
         out = menu.addMenu("出力")
         out.addAction(self._action("output", "書き出し・印刷…", lambda *_: w._open_output(), shortcut="Ctrl+Shift+E"))
         out.addAction(self.actions["print"])
@@ -176,8 +181,18 @@ class WorkspaceShell(QObject):
         for key in ("open", "add", "save", "undo", "redo"):
             bar.addAction(self.actions[key])
         bar.addSeparator()
-        for key in ("left", "right", "overview", "align"):
+        for key in ("left", "right", "overview"):
             bar.addAction(self.actions[key])
+        answers = QToolButton(bar)
+        answers.setText("答案整列")
+        answers.setIcon(icon("number_sort"))
+        answers.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        answers.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        answer_popup = QMenu(answers)
+        for key in ("smart_align", "smart_align_position", "align"):
+            answer_popup.addAction(self.actions[key])
+        answers.setMenu(answer_popup)
+        bar.addWidget(answers)
         output = QToolButton(bar)
         output.setText("出力")
         output.setIcon(icon("extract"))
@@ -478,6 +493,8 @@ class WorkspaceShell(QObject):
         self.actions["pages"].setEnabled(not self.overview)
         for key in ("small", "medium", "large"):
             self.actions["size_" + key].setEnabled(self.overview)
+        self.actions["smart_align"].setEnabled(not w._page_output_busy())
+        self.actions["smart_align_position"].setEnabled(not w._page_output_busy())
         self.actions["update"].setEnabled(not w._page_output_busy())
         from ..updater import available
         self.actions["desktop_shortcut"].setEnabled(available() and not w._page_output_busy())

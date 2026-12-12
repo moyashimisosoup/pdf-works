@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pdf-works"
-version = "5.0.17b1"
+version = "5.0.18b1"
 description = "Native PDF editor and ROI workbench for Windows (beta)"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -14,7 +14,9 @@ dependencies = []
 
 [project.optional-dependencies]
 desktop = ["PySide6-Essentials==6.12.1", "pymupdf-lite==2.2"]
-dev = ["pytest>=8", "ruff>=0.6", "pymupdf-lite==2.2"]
+dev = ["pytest>=8", "ruff>=0.6", "pymupdf-lite==2.2", "numpy>=1.26,<3", "opencv-python-headless>=4.10,<5"]
+smart-align = ["numpy>=1.26,<3", "opencv-python-headless>=4.10,<5"]
+smart-align-onnx = ["numpy>=1.26,<3", "opencv-python-headless>=4.10,<5", "onnxruntime>=1.18,<2"]
 
 [project.scripts]
 pdf-works = "pdf_works.__main__:main"

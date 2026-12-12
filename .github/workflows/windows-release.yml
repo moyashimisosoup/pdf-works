@@ -2,13 +2,23 @@ name: Windows release package
 on:
   pull_request:
     paths:
+      - "src/**"
+      - "tests/**"
+      - "pyproject.toml"
       - "scripts/release_source_notices.py"
+      - "scripts/prepare_builtin_digit_model.py"
+      - "third_party/smart_align/mnist-12/**"
+      - "scripts/build_numpy_source_candidate.py"
+      - "scripts/build_windows_preview.ps1"
+      - "scripts/prepare_system_runtime_evaluation.ps1"
+      - "scripts/verify_release_package.py"
+      - "scripts/smart_align_constraints.txt"
       - ".github/workflows/windows-release.yml"
-      - "release/approved-v5.0.17-preview.txt"
+      - "release/approved-v5.0.18-preview.txt"
   push:
     branches: [main]
     paths:
-      - "release/approved-v5.0.17-preview.txt"
+      - "release/approved-v5.0.18-preview.txt"
   workflow_dispatch:
     inputs:
       publish:
@@ -23,7 +33,9 @@ concurrency:
 jobs:
   prepare:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
+    env:
+      PDFWORKS_VERIFY_SYSTEM_RUNTIME: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,7 +43,7 @@ jobs:
           python-version: "3.12.10"
       - name: Build and smoke-test Windows EXE
         shell: pwsh
-        run: ./scripts/build_windows_preview.ps1
+        run: ./scripts/build_windows_preview.ps1 -SourceNumPy -SystemRuntime
       - name: Verify exact upstream sources and collect notices
         shell: pwsh
         run: |
@@ -40,6 +52,24 @@ jobs:
           .\.venv-build\Scripts\python.exe scripts/package_windows_preview.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Content output/exe-package/corresponding-source.json
+      - name: Record exact native-file evidence for redistribution review
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path 'output/exe-dist/PDFWorks').Path
+          $rows = @(Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.dll','.pyd','.exe' } | Sort-Object FullName | ForEach-Object {
+            $signature = Get-AuthenticodeSignature -LiteralPath $_.FullName
+            [ordered]@{
+              path = [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\','/')
+              sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              size = $_.Length
+              version = $_.VersionInfo.FileVersion
+              company = $_.VersionInfo.CompanyName
+              signature = [string]$signature.Status
+              signer = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { $null }
+            }
+          })
+          if ($rows.Count -eq 0) { throw 'Empty native file inventory' }
+          $rows | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 output/native-review.json
       - name: Test runtime and updater using actual distribution dependencies
         timeout-minutes: 5
         shell: pwsh
@@ -50,7 +80,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\.venv-build\Scripts\python.exe -m pytest tests/test_update_check_ui.py tests/test_updater.py -vv -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\.venv-build\Scripts\python.exe -m pytest -q -x -o faulthandler_timeout=30
+          # Isolate split-dialog Qt lifecycle after the observed process abort; run every test.
+          .\.venv-build\Scripts\python.exe -m pytest -q -x --ignore=tests/test_split_groups_ui.py -o faulthandler_timeout=30
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv-build\Scripts\python.exe -m pytest tests/test_split_groups_ui.py -vv -x -o faulthandler_timeout=30
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify update archive by extracting it and starting the exact packaged EXE
         shell: pwsh
@@ -63,11 +96,27 @@ jobs:
         run: |
           .\.venv-build\Scripts\python.exe -u scripts/verify_candidate_update.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Audit exact final archive with pinned AF-Windows action
+        id: af_package
+        shell: pwsh
+        run: |
+          $zip = Get-Item -LiteralPath 'output/exe-package/pdf-works-windows-x64-preview.zip'
+          "sha=$((Get-FileHash -LiteralPath $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "size=$($zip.Length)" >> $env:GITHUB_OUTPUT
+      - uses: moyashimisosoup/app-factory/.github/actions/windows-legacy-audit@a29c0b968759c5e8faa9371e560d384cc0357ef0
+        with:
+          app: pdf-works
+          archive: output/exe-package/pdf-works-windows-x64-preview.zip
+          checksum: output/exe-package/SHA256SUMS.txt
+          expected-sha256: ${{ steps.af_package.outputs.sha }}
+          expected-size: ${{ steps.af_package.outputs.size }}
       - name: Upload source directions for review
         uses: actions/upload-artifact@v4
         with:
           name: source-review
           path: |
+            output/native-review.json
+            output/system-runtime-removed.json
             output/exe-package/corresponding-source.json
             output/exe-package/SOURCE-AND-LICENSES.txt
             output/exe-dist/PDFWorks/_internal/legal/
@@ -103,14 +152,18 @@ jobs:
           commit=$(python -c "import json; print(json.load(open('corresponding-source.json'))['application_commit'])")
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview$ ]]
           test "$commit" = "$GITHUB_SHA"
-          test "$tag" = "v5.0.17-preview"
-          test "$(cat ../release/approved-v5.0.17-preview.txt)" = "$tag"
+          python -c "import json; r=json.load(open('corresponding-source.json')); assert r['system_runtime_required']=='vc14-x64:14.52.37029.0'"
+          # Explicit approval required for every publication route.
+          test "$tag" = "v5.0.18-preview"
+          test "$(cat ../release/approved-v5.0.18-preview.txt)" = "$tag"
+          # Model redistribution review is separate from build acceptance.
+          test "$(cat ../release/approved-mnist-12-redistribution.txt)" = "5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd"
           # Never overwrite an existing release; a new version requires a new tag.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' '【更新内容】' 'A/Bの表示倍率を共通デザインに変更し、PDFのドラッグ＆ドロップに対応しました。' 'ヘルプにバージョン・ライセンス情報を追加しました。' '旧版の保存数は内部管理にしました。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' 'Smart Alignは含みません。' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
+          printf '%s\n' '【更新内容】' '答案自動整列（Smart Align）を追加しました。' 'ページの向き・位置と番号候補を確認して別名保存できます。' '内蔵モデルで数字認識をすぐ使えます。漢数字は確認欄で入力できます。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' '元PDFは上書きしません。' 'Microsoft Visual C++ v14 x64 ランタイム（14.52.37029.0以上）が必要です。未導入の場合はMicrosoft公式配布物を導入し、Setupで更新・修復してください。' 'https://learn.microsoft.com/ja-jp/cpp/windows/latest-supported-vc-redist' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
           uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)

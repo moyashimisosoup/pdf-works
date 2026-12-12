@@ -14,6 +14,20 @@ def main() -> int:
 
     from .shell_identity import set_app_id
     args = sys.argv[1:]
+    if args and args[0] == '--smart-align-smoke-builtin':
+        if len(args) != 3:
+            return 2
+        from .core.smart_align.model_assets import bundled_model
+        from .core.smart_align.packaged_smoke import smoke_model
+        model = bundled_model()
+        if not model:
+            return 9
+        return smoke_model(model, *args[1:], require_builtin=True)
+    if args and args[0] == '--smart-align-smoke-model':
+        if len(args) != 4:
+            return 2
+        from .core.smart_align.packaged_smoke import smoke_model
+        return smoke_model(*args[1:])
     try:
         identity_ok = set_app_id()
     except (OSError, AttributeError):
@@ -32,6 +46,23 @@ def main() -> int:
             return 2
         import fitz
         from .ui.editor_window import EditWindow
+        if getattr(sys, "frozen", False):
+            import cv2, numpy, onnxruntime
+            from .ui.smart_align_dialog import SmartAlignDialog
+            from .core.smart_align.model_assets import bundled_model
+            if not bundled_model():
+                return 9
+            from .ui.button_theme import _CHECK_IMAGE
+            from PySide6.QtGui import QImage
+            check = QImage(_CHECK_IMAGE)
+            if check.width() != 16 or check.height() != 16:
+                return 9
+            trial = SmartAlignDialog(None)
+            trial.close()
+            import os
+            if os.environ.get('PDFWORKS_VERIFY_SYSTEM_RUNTIME') == '1':
+                from .core.smart_align.system_runtime_probe import verify_loaded_runtime
+                verify_loaded_runtime()
         with fitz.open() as document:
             document.new_page().insert_text((30, 30), "PDF Works smoke")
             if not document[0].get_text().strip():
