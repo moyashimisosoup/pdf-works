@@ -47,12 +47,14 @@ def _rect(values, shape):
 
 
 def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
-            reference_page=1, dpi=144, predictor=None, progress=None):
+            reference_page=1, dpi=144, predictor=None, progress=None, number_reader=None):
     """Analyze paths locally; return proposals only. No filenames or images in report.
 
     Source and page numbers are one-based in the supplied order. Matrices are
     display-point coordinates, not raw PDF content coordinates; not export-ready.
     """
+    if predictor is not None and number_reader is not None:
+        raise ValueError("choose either the existing digit predictor or a local number reader")
     paths=tuple(scan_paths)
     if not 1<=len(paths)<=32 or type(dpi) is not int or not 72<=dpi<=200:
         raise ValueError("expected 1–32 PDFs and 72–200 dpi")
@@ -96,10 +98,13 @@ def analyze(reference_path, scan_paths, anchors=None, *, number_roi=None,
                     m=np.vstack([proposal.matrix,[0,0,1]])
                     physical=np.linalg.inv(ref_map)@m@scan_map
                     item["display_points_matrix"]=physical[:2].tolist()
-                    if roi and predictor is not None:
+                    if roi and (predictor is not None or number_reader is not None):
                         aligned=aligned_preview(gray,ref.shape,proposal)
                         x,y,xx,yy=roi
-                        item["number"]=asdict(propose_with_reference(aligned[y:yy,x:xx],ref[y:yy,x:xx],predictor))
+                        crop, reference_crop = aligned[y:yy,x:xx], ref[y:yy,x:xx]
+                        suggestion = (number_reader(crop, reference_crop) if number_reader is not None
+                                      else propose_with_reference(crop, reference_crop, predictor))
+                        item["number"]=asdict(suggestion)
                 results.append(item)
                 if progress:
                     progress(len(results),total)
