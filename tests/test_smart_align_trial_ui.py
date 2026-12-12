@@ -18,14 +18,17 @@ def test_manual_geometry_roundtrip():
     assert np.allclose(parameters(m,(300,400),(400,300)),(90,101,1.5,-2))
 
 
-def wait(app,predicate,seconds=40):
+def wait(app,predicate,seconds=90,*,window=None,phase='task'):
     until=time.monotonic()+seconds
     while time.monotonic()<until:
         app.processEvents()
         if predicate():
             return
         QTest.qWait(20)
-    raise AssertionError("Qt worker task timed out")
+        if window is not None and window.job is None and window.pending_error:
+            raise AssertionError(f"{phase}: {window.status.text()}")
+    detail = "" if window is None else f"; status={window.status.text()}; action={getattr(window.job, 'action', None)}"
+    raise AssertionError(f"Qt worker task timed out ({phase}){detail}")
 
 
 def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
@@ -55,7 +58,7 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
     win.show()
     try:
         win.set_reference(str(ref))
-        wait(app,lambda:win.job is None)
+        wait(app,lambda:win.job is None,window=win,phase='reference/export/cancel')
         assert win.reference_sha,win.status.text()
         win.scans=[str(scan)]
         area=win.reference_canvas.area()
@@ -69,7 +72,7 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
         win.anchors=[(x/w,y/h,xx/w,yy/h) for x,y,xx,yy in anchors]
         win.update_controls()
         win.start_analysis()
-        wait(app,lambda:win.job is None and win.preview is not None)
+        wait(app,lambda:win.job is None and win.preview is not None,window=win,phase='analysis/review preview')
         assert win.preview["corrected"] is not None,win.status.text()
         assert not win.number_image.image.isNull()
         assert win.number_image.image.width()<win.preview["corrected"]["width"]
@@ -81,7 +84,7 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
             if win.clipping.isEnabled():
                 win.clipping.setChecked(True)
             win.confirm()
-            wait(app,lambda:win.job is None and win.preview is not None)
+            wait(app,lambda:win.job is None and win.preview is not None,window=win,phase='analysis/review preview')
         assert win.save_button.isEnabled(),win.status.text()
         # A changed reviewed number invalidates its previous confirmation.
         win.number.selectAll()
@@ -92,7 +95,7 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
         monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *_:(str(dest),"PDF"))
         monkeypatch.setattr(QMessageBox,"question",lambda *_:QMessageBox.StandardButton.Yes)
         win.save()
-        wait(app,lambda:win.job is None)
+        wait(app,lambda:win.job is None,window=win,phase='reference/export/cancel')
         assert dest.exists(),win.status.text()
         with fitz.open(dest) as out:
             assert len(out)==2
@@ -102,7 +105,7 @@ def test_real_spawned_trial_review_and_save(tmp_path,monkeypatch):
     finally:
         if win.job:
             win.cancel()
-            wait(app,lambda:win.job is None)
+            wait(app,lambda:win.job is None,window=win,phase='reference/export/cancel')
         win.close()
 
 

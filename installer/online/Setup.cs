@@ -21,8 +21,8 @@ using Microsoft.Win32;
 [assembly:System.Reflection.AssemblyDescription("PDF Works online installer")]
 [assembly:System.Reflection.AssemblyProduct("PDF Works")]
 [assembly:System.Reflection.AssemblyCompany("PDF Works contributors")]
-[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
-[assembly:System.Reflection.AssemblyFileVersion("1.0.2.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly:System.Reflection.AssemblyFileVersion("1.0.3.0")]
 
 namespace PdfWorksSetup {
     internal sealed class Offer {

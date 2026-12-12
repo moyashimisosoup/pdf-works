@@ -190,7 +190,16 @@ def main():
             print(name, ver, "upstream notices:", notice_count, flush=True)
             archive.unlink()
     PACKAGE.mkdir(parents=True, exist_ok=True)
-    record = {"version": CURRENT, "application_commit": commit, "qt_libraries": libs,
+    runtime_marker = LEGAL / "system-runtime-required.txt"
+    runtime_required = runtime_marker.read_text(encoding="ascii").strip() if runtime_marker.is_file() else None
+    if runtime_required is not None:
+        if runtime_required != "vc14-x64:14.52.37029.0":
+            raise ValueError("Unexpected system runtime requirement")
+        import re
+        crt = re.compile(r"^(msvcp140|vcruntime140|concrt140|vcomp140|ucrtbase|api-ms-win-crt-).*\.dll$", re.I)
+        if any(p.is_file() and crt.match(p.name) for p in DIST.rglob("*")):
+            raise ValueError("Unexpected local CRT files in system-runtime package")
+    record = {"system_runtime_required": runtime_required, "version": CURRENT, "application_commit": commit, "qt_libraries": libs,
               "sources": rows,
               "smart_align_runtime": smart_versions,
               "smart_align_native_files": native,
@@ -218,6 +227,11 @@ def main():
                   "Qt/PySide6 source and build instructions are in the upstream archives.",
                   "No restrictions on replacing or modifying the program's libraries are imposed.",
                   "The update verifier covers downloaded packages, not the user's right to modify them."])
+    if runtime_required:
+        links.extend(["", "External system prerequisite: " + runtime_required,
+                      "Install the official Microsoft x64 redistributable separately:",
+                      "https://learn.microsoft.com/ja-jp/cpp/windows/latest-supported-vc-redist",
+                      "No app-local VC/UCRT runtime copies in this candidate."])
     (LEGAL / "SOURCE-AND-LICENSES.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
     (PACKAGE / "SOURCE-AND-LICENSES.txt").write_text("\n".join(links) + "\n", encoding="utf-8")
 
