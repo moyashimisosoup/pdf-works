@@ -25,6 +25,33 @@ from pdf_works.core.smart_align.pdf_probe import analyze
 
 EN_SHA="c3461add59bb4323ecba96a492ab75e06dda42467c9e3d0c18db5d1d21924be8"
 
+# PaddlePaddle/en_PP-OCRv5_mobile_rec inference.yml:
+# RecResizeImg [3, 48, 320], BGR, CTCLabelDecode.
+# RapidOCR multilingual ONNX exports can declare a dynamic height.
+def english_input_shape(shape):
+    def dynamic(dim):
+        return dim is None or isinstance(dim,str)
+    if len(shape)!=4 or shape[1]!=3 or not (shape[0]==1 or dynamic(shape[0])):
+        raise ValueError(f"unexpected English OCR NCHW signature: {shape}")
+    if not (shape[2]==48 or dynamic(shape[2])):
+        raise ValueError(f"unexpected English OCR height: {shape}")
+    if not (dynamic(shape[3]) or isinstance(shape[3],int) and 32<=shape[3]<=2048):
+        raise ValueError(f"unexpected English OCR width: {shape}")
+    return [1,3,48,shape[3]]
+
+
+def signature_self_test():
+    assert english_input_shape(["batch",3,"?","width"])==[1,3,48,"width"]
+    assert english_input_shape([None,3,None,None])==[1,3,48,None]
+    assert english_input_shape([1,3,48,320])==[1,3,48,320]
+    for bad in ([1,48,320,3],[1,3,32,320],[2,3,48,320],[1,3,48,4096],[1,3,48]):
+        try:
+            english_input_shape(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"invalid signature accepted: {bad}")
+
+
 class EnglishOnnx:
     def __init__(self,path):
         if not 1<=path.stat().st_size<=30_000_000:
@@ -37,14 +64,42 @@ class EnglishOnnx:
         opts.inter_op_num_threads=1
         self.session=ort.InferenceSession(data,sess_options=opts,providers=["CPUExecutionProvider"])
         inputs,outputs=self.session.get_inputs(),self.session.get_outputs()
-        if len(inputs)!=1 or len(outputs)!=1 or inputs[0].shape[1:3]!=[3,48]:
-            raise ValueError("unexpected English OCR signature")
+        self.signature=dict(inputs=[dict(name=x.name,shape=x.shape,type=x.type) for x in inputs],
+                            outputs=[dict(name=x.name,shape=x.shape,type=x.type) for x in outputs])
+        print("English ONNX signature:",json.dumps(self.signature),flush=True)
+        if len(inputs)!=1 or len(outputs)!=1 or inputs[0].type!="tensor(float)" or outputs[0].type!="tensor(float)":
+            raise ValueError("unexpected English OCR input/output count or dtype")
         self.input=inputs[0]
-        self.alphabet=[""]+self.session.get_modelmeta().custom_metadata_map["character"].splitlines()+[" "]
-        if not 60<=len(self.alphabet)<=2000 or not set("0123456789ABCabc").issubset(self.alphabet):
+        self.shape=english_input_shape(self.input.shape)
+        output_shape=outputs[0].shape
+        if len(output_shape)!=3 or isinstance(output_shape[0],int) and output_shape[0]!=1:
+            raise ValueError(f"unexpected English CTC output signature: {output_shape}")
+        chars=self.session.get_modelmeta().custom_metadata_map.get("character","").splitlines()
+        if not chars or any(not c for c in chars):
+            raise ValueError("missing or invalid English dictionary")
+        # RapidOCR CTC convention: blank at zero, space appended to dictionary.
+        self.alphabet=[""]+chars+[" "]
+        if not 60<=len(self.alphabet)<=2000 or not set("0123456789ABCabc+-/").issubset(self.alphabet):
             raise ValueError("unexpected English alphabet")
+        if isinstance(output_shape[-1],int) and output_shape[-1]!=len(self.alphabet):
+            raise ValueError(f"English dictionary/output mismatch: {len(self.alphabet)} vs {output_shape}")
+        # Exercise the actual pinned graph before running comparison cases.
+        probe=self._predict(np.full((48,80),255,np.uint8))
+        self.signature.update(preprocess_shape=self.shape,probe_output=list(probe.shape),
+                              alphabet_size=len(self.alphabet),blank_index=0)
+        print("English CTC contract:",json.dumps(self.signature),flush=True)
+
+    def _predict(self,img):
+        data=tensor(img,self.shape)
+        pred=self.session.run(None,{self.input.name:data})[0]
+        if pred.ndim!=3 or pred.shape[0]!=1 or pred.shape[1]<1 or pred.shape[2]!=len(self.alphabet):
+            raise ValueError(f"English CTC output/dictionary mismatch: {pred.shape}, {len(self.alphabet)}")
+        if not np.isfinite(pred).all() or pred.min() < -1e-5 or pred.max()>1.00001 or not np.allclose(pred.sum(axis=2),1,atol=1e-3):
+            raise ValueError("English CTC output is not a probability distribution")
+        return pred
+
     def __call__(self,img):
-        text,score=decode(self.session.run(None,{self.input.name:tensor(img,self.input.shape)})[0],self.alphabet)
+        text,score=decode(self._predict(img),self.alphabet)
         return LineReading(text,score)
 
 def numeric(text):
@@ -142,6 +197,7 @@ def main():
     for name in ("en","ch","font","mnist","report"):
         p.add_argument(name,type=Path)
     args=p.parse_args()
+    signature_self_test()
     en,ch=EnglishOnnx(args.en),NumeralOnnx(args.ch)
     mn=MnistOnnx(args.mnist/"model.onnx",MODEL_SHA)
     images=np.frombuffer(checked(args.mnist/"images.gz",IMAGE_SHA,2_000_000)[16:],np.uint8).reshape(10000,28,28)
@@ -209,7 +265,7 @@ def main():
         if index!=40 or any(x["display_points_matrix"] is None or not x["review_required"] for x in report["pages"]):
             raise ValueError("synthetic registration incomplete")
     result=dict(scope="331 synthetic crops including 40 registered PDF; no genuine handwritten kanji",
-                english_alphabet_size=len(en.alphabet),english_model_sha256=EN_SHA,stats=stats,registered_pdf_seconds=time.perf_counter()-start,rows=rows)
+                english_alphabet_size=len(en.alphabet),english_signature=en.signature,english_model_sha256=EN_SHA,stats=stats,registered_pdf_seconds=time.perf_counter()-start,rows=rows)
     args.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     print("English comparison:",json.dumps({k:v for k,v in result.items() if k!="rows"},ensure_ascii=True))
     for row in rows:
