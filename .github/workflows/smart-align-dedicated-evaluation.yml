@@ -1,0 +1,45 @@
+name: Smart Align isolated dedicated numeral training
+on:
+  pull_request:
+    paths:
+      - 'scripts/evaluate_dedicated_numerals.py'
+      - '.github/workflows/smart-align-dedicated-evaluation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+      PYTHONPATH: ${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Install isolated CPU evaluation dependencies
+        run: |
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==2.2.6 opencv-python-headless==4.11.0.86 onnxruntime==1.22.0 onnx==1.18.0 pillow pymupdf-lite==2.2 pytest
+      - name: Fetch pinned public models and data
+        run: |
+          python scripts/install_fonts.py
+          mkdir -p "$RUNNER_TEMP/numeral-data"
+          cd "$RUNNER_TEMP/numeral-data"
+          for name in train-images-idx3-ubyte.gz train-labels-idx1-ubyte.gz; do
+            curl -fL --retry 2 --max-time 120 -o "$name" "https://storage.googleapis.com/cvdf-datasets/mnist/$name"
+          done
+          curl -fL --retry 2 --max-time 120 -o images.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz
+          curl -fL --retry 2 --max-time 120 -o labels.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
+          curl -fL --retry 2 --max-time 120 -o model.onnx https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx
+          curl -fL --retry 2 --max-time 180 -o ch.onnx https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx
+      - name: Train, calibrate, verify ONNX and compare 331 cases
+        run: python scripts/evaluate_dedicated_numerals.py "$RUNNER_TEMP/numeral-data" "$RUNNER_TEMP/numeral-data/ch.onnx" src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf dedicated-metrics.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dedicated-numeral-metrics-only
+          path: dedicated-metrics.json
+          if-no-files-found: error
+          retention-days: 14

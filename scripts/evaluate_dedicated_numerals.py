@@ -1,0 +1,298 @@
+"""Stage 11a: isolated CNN training/comparison. Only public MNIST and synthetic font images."""
+import argparse
+from collections import Counter
+import gzip
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import time
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+import cv2
+import numpy as np
+import torch
+from torch import nn
+import onnxruntime as ort
+import fitz
+from PIL import ImageFont
+from benchmark_smart_align_mnist import checked, IMAGE_SHA, LABEL_SHA, MODEL_SHA
+from benchmark_smart_align_batch import W,H,DPI,ANCHORS,ROI,sheet,page
+from evaluate_mixed_numerals import kanji,render
+from evaluate_mixed_numerals_stage2 import compose
+from pdf_works.core.smart_align.digits import MnistOnnx
+from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
+from pdf_works.core.smart_align.number_text import parse_answer_number
+from pdf_works.core.smart_align.pdf_probe import analyze
+
+GLYPHS=list("0123456789一二三四五六七八九十")+["REJECT"]
+LINES=[str(n) for n in range(1,41)]+[kanji(n) for n in range(1,41)]+["REJECT"]
+NEG=("A","B","S","O","田","目","口","日","+","-","/","×","1.2","3+4","2/3","A3","3A","0","41","99","二十十","四一","")
+GLYPH_NEG=("A","B","S","O","田","目","口","日","+","-","/","×","")
+TRAIN={"train-images-idx3-ubyte.gz":"f68b3c2dcbeaaa9fbdd348bbdeb94873","train-labels-idx1-ubyte.gz":"d53e105ee54ea40749a09fcbcd1e9432"}
+
+def train_data(root):
+    raws=[]
+    hashes={}
+    for name,digest in TRAIN.items():
+        data=(root/name).read_bytes()
+        if len(data)>12_000_000 or hashlib.md5(data,usedforsecurity=False).hexdigest()!=digest:
+            raise ValueError("MNIST training archive mismatch")
+        hashes[name]=hashlib.sha256(data).hexdigest()
+        raws.append(gzip.decompress(data))
+    x,y=raws
+    if struct.unpack(">4I",x[:16])!=(2051,60000,28,28) or struct.unpack(">2I",y[:8])!=(2049,60000):
+        raise ValueError("unexpected training IDX")
+    if len(x)!=16+60000*784 or len(y)!=8+60000:
+        raise ValueError("invalid training length")
+    return np.frombuffer(x[16:],np.uint8).reshape(-1,28,28),np.frombuffer(y[8:],np.uint8),hashes
+
+def canvas(img,width):
+    if img.ndim!=2 or not img.size:
+        raise ValueError("invalid crop")
+    ink=255-img
+    ys,xs=np.nonzero(ink>35)
+    out=np.zeros((32,width),np.float32)
+    if not len(xs):
+        return out
+    crop=ink[ys.min():ys.max()+1,xs.min():xs.max()+1]
+    h,w=crop.shape
+    scale=min(26/h,(width-6)/w)
+    rw,rh=max(1,round(w*scale)),max(1,round(h*scale))
+    res=cv2.resize(crop,(rw,rh),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)/255.
+    y,x=(32-rh)//2,(width-rw)//2
+    out[y:y+rh,x:x+rw]=res
+    return out
+
+def augment(img,rng):
+    h,w=img.shape
+    m=cv2.getRotationMatrix2D((w/2,h/2),float(rng.uniform(-9,9)),float(rng.uniform(.85,1.1)))
+    m[0,1]+=float(rng.uniform(-.13,.13))
+    return cv2.warpAffine(img,m,(w,h),borderValue=255)
+
+def sample(text,images,pools,font,rng):
+    parts=[]
+    for ch in text:
+        if ch in "0123456789":
+            img=255-images[rng.choice(pools[int(ch)])]
+            img=np.pad(cv2.resize(img,(44,44)),4,constant_values=255)
+        else:
+            img=render(ch,font,float(rng.uniform(-6,6)))
+            img=cv2.resize(img,(52,52))
+        parts.append(img)
+        parts.append(np.full((52,int(rng.integers(1,6))),255,np.uint8))
+    if not parts:
+        return np.full((68,68),255,np.uint8)
+    return augment(np.pad(np.concatenate(parts,axis=1),8,constant_values=255),rng)
+
+def dataset(labels,width,images,pools,font,seed,count):
+    rng=np.random.default_rng(seed)
+    xx=[]; yy=[]
+    for i,label in enumerate(labels):
+        for j in range(count if label!="REJECT" else count*4):
+            text=label
+            if label=="REJECT":
+                neg=GLYPH_NEG if width==32 else NEG+("2十3","二3","三十4","5十","十2","A12")
+                text=neg[j%len(neg)]
+            xx.append(canvas(sample(text,images,pools,font,rng),width))
+            yy.append(i)
+    return torch.from_numpy(np.stack(xx)[:,None]),torch.tensor(yy,dtype=torch.long)
+
+class Net(nn.Module):
+    def __init__(self,width,classes):
+        super().__init__()
+        self.net=nn.Sequential(nn.Conv2d(1,16,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),
+            nn.Conv2d(16,32,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),
+            nn.Conv2d(32,48,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),
+            nn.Flatten(),nn.Linear(48*4*(width//8),96),nn.ReLU(),nn.Linear(96,classes))
+    def forward(self,x):
+        return self.net(x)
+
+def scores(prob):
+    order=np.argsort(prob,axis=1)
+    top,second=order[:,-1],order[:,-2]
+    rows=np.arange(len(prob))
+    return top,prob[rows,top],prob[rows,top]-prob[rows,second]
+
+def gate(prob,threshold,margin,reject):
+    top,confidence,gap=scores(prob)
+    return np.where((confidence>=threshold)&(gap>=margin)&(top!=reject),top,-1)
+
+def calibration(prob,y,reject):
+    best=(0,1.1,1.1)
+    for t in (.70,.80,.85,.90,.95,.97,.99,.995):
+        for m in (.15,.25,.40,.60,.80):
+            pred=gate(prob,t,m,reject)
+            wrong=int(((pred>=0)&(pred!=y)).sum())
+            correct=int(((pred>=0)&(pred==y)).sum())
+            if wrong==0 and correct>best[0]:
+                best=(correct,t,m)
+    return best
+
+def train(labels,width,images,pools,calpools,font,root,seed):
+    torch.manual_seed(seed)
+    x,y=dataset(labels,width,images,pools,font,seed,320 if width==32 else 180)
+    cx,cy=dataset(labels,width,images,calpools,font,seed+1,35)
+    model=Net(width,len(labels))
+    optimizer=torch.optim.AdamW(model.parameters(),lr=.001)
+    loader=torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x,y),batch_size=128,shuffle=True,
+                                       generator=torch.Generator().manual_seed(seed))
+    model.train()
+    for epoch in range(8):
+        for bx,by in loader:
+            optimizer.zero_grad()
+            loss=nn.functional.cross_entropy(model(bx),by)
+            loss.backward(); optimizer.step()
+        print("train",width,epoch+1,float(loss.detach()),flush=True)
+    model.eval()
+    with torch.no_grad():
+        cp=torch.softmax(model(cx),dim=1).numpy()
+    good,t,m=calibration(cp,cy.numpy(),len(labels)-1)
+    path=root/f"model-{width}.onnx"
+    torch.onnx.export(model,cx[:1],str(path),input_names=["ink"],output_names=["logits"],
+                      opset_version=17,dynamo=False)
+    opts=ort.SessionOptions()
+    opts.intra_op_num_threads=2; opts.inter_op_num_threads=1
+    session=ort.InferenceSession(str(path),sess_options=opts,providers=["CPUExecutionProvider"])
+    with torch.no_grad():
+        expected=model(cx[:1]).numpy()
+    actual=session.run(None,{"ink":cx[:1].numpy()})[0]
+    np.testing.assert_allclose(actual,expected,rtol=1e-4,atol=1e-4)
+    metadata=dict(classes=labels,width=width,train_count=len(y),calibration_count=len(cy),
+                  calibration_correct=good,threshold=t,margin=m,bytes=path.stat().st_size,
+                  sha256=hashlib.sha256(path.read_bytes()).hexdigest(),onnx_parity=True)
+    def predict(img):
+        data=canvas(img,width)[None,None]
+        logit=session.run(None,{"ink":data})[0]
+        if logit.shape!=(1,len(labels)) or not np.isfinite(logit).all():
+            return None
+        p=np.exp(logit-logit.max(axis=1,keepdims=True));p/=p.sum(axis=1,keepdims=True)
+        i=int(gate(p,t,m,len(labels)-1)[0])
+        return labels[i] if i>=0 else None
+    return predict,metadata
+
+def glyph_line(img,predict):
+    _,ink=cv2.threshold(img,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    edges=np.diff(np.pad(np.any(ink>0,axis=0).astype(np.int8),(1,1)))
+    spans=list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+    if not 1<=len(spans)<=3:
+        return None
+    chars=[]
+    for a,b in spans:
+        if b-a<2 or np.count_nonzero(ink[:,a:b])<8:
+            return None
+        ch=predict(img[:,a:b])
+        if ch is None:
+            return None
+        chars.append(ch)
+    text="".join(chars)
+    return text if text in LINES[:-1] else None
+
+def value(text):
+    try:
+        return parse_answer_number(text,maximum=40) if text else None
+    except ValueError:
+        return None
+
+def main():
+    p=argparse.ArgumentParser()
+    for arg in ("data","ch","font","report"):
+        p.add_argument(arg,type=Path)
+    a=p.parse_args()
+    torch.set_num_threads(2)
+    torch.use_deterministic_algorithms(True)
+    x,y,hashes=train_data(a.data)
+    rng=np.random.default_rng(11005)
+    pools=[];calpools=[]
+    for digit in range(10):
+        ids=rng.permutation(np.flatnonzero(y==digit))
+        pools.append(ids[500:]);calpools.append(ids[:500])
+        assert not set(pools[-1])&set(calpools[-1])
+    font=ImageFont.truetype(str(a.font),52)
+    with tempfile.TemporaryDirectory(prefix="app005-dedicated-") as tmp:
+        root=Path(tmp)
+        glyph,gm=train(GLYPHS,32,x,pools,calpools,font,root,1101)
+        line,lm=train(LINES,96,x,pools,calpools,font,root,1102)
+        del x,y
+        test=np.frombuffer(checked(a.data/"images.gz",IMAGE_SHA,2_000_000)[16:],np.uint8).reshape(10000,28,28)
+        labels=np.frombuffer(checked(a.data/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
+        tp=[np.flatnonzero(labels==i) for i in range(10)]
+        ch=NumeralOnnx(a.ch);mn=MnistOnnx(a.data/"model.onnx",MODEL_SHA)
+        stats={}; timings=Counter()
+        def record(suite,group,expected,img,ref):
+            base=propose_numeral(img,ref,ch,mn,maximum=40)
+            paper=float(np.percentile(ref,90))
+            mask=cv2.dilate((ref.astype(np.float32)<paper-35).astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)
+            clean=img.copy();clean[mask]=np.uint8(np.percentile(img,90))
+            t0=time.perf_counter()
+            g=glyph_line(clean,glyph) if mask.mean()<=.4 else None
+            z=line(clean) if mask.mean()<=.4 else None
+            timings["cnn_seconds"]+=time.perf_counter()-t0
+            agree=g if g is not None and g==z else None
+            # Diagnostic only; preserve explicit Stage9 vetoes.
+            rescue=base.text
+            if rescue is None and agree and base.reason in ("mixed_script_or_symbol_uncertain","mixed_view_unconfirmed"):
+                rescue=agree
+            vals={"stage9":base.text,"glyph":g,"line":z,"agreement":agree,"diagnostic_rescue":rescue}
+            for name,txt in vals.items():
+                n=value(txt)
+                c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
+                c["total"]+=1;c["held" if n is None else "correct" if expected is not None and n==expected else "wrong"]+=1
+            return base
+        rng=np.random.default_rng(8052026)
+        for n in range(1,41):
+            for group,text in (("arabic",str(n)),("kanji",kanji(n))):
+                for _ in range(2):
+                    im=compose(text,test,tp,rng)
+                    m=cv2.getRotationMatrix2D((im.shape[1]/2,im.shape[0]/2),float(rng.uniform(-4,4)),1)
+                    im=cv2.warpAffine(im,m,(im.shape[1],im.shape[0]),borderValue=255)
+                    record("fresh",group,n,im,np.full_like(im,255))
+        for text in ("+","-","/","×","A","B","S","O","田","目","口","日","1.2","3+4","2/3","A3","3A","0","41","99","二十十","四一",""):
+            for angle in (0,3,-3):
+                im=render(text,font,angle);record("fresh","negative",None,im,np.full_like(im,255))
+        rng=np.random.default_rng(20261213)
+        for n in range(10,41):
+            q,r=divmod(n,10)
+            for text in (str(q)+"十"+(str(r) if r else ""),kanji(q)+"十"+(str(r) if r else "")):
+                im=compose(text,test,tp,rng);record("mixed_controls","mixed_id",n,im,np.full_like(im,255))
+        rng=np.random.default_rng(50344)
+        numbers=rng.permutation(np.arange(1,41)).tolist()
+        original=sheet()
+        ref,scan=root/"ref.pdf",root/"scan.pdf"
+        with fitz.open() as doc:
+            page(doc,original,0);doc.save(ref)
+        with fitz.open() as doc:
+            for i,n in enumerate(numbers):
+                im=original.copy()
+                patch=compose(str(n) if n%2 else kanji(n),test,tp,rng)
+                x0,y0=ROI[0]+15,ROI[1]+15
+                im[y0:y0+patch.shape[0],x0:x0+patch.shape[1]]=np.minimum(im[y0:y0+patch.shape[0],x0:x0+patch.shape[1]],patch)
+                m=cv2.getRotationMatrix2D(((W-1)/2,(H-1)/2),(0,1.2,-1.8,2.4)[i%4],(1,.99,1.015,1.025)[i%4])
+                m[:,2]+=[int(rng.integers(-12,13)),int(rng.integers(-12,13))]
+                im=cv2.warpAffine(im,m,(W,H),borderValue=255)
+                page(doc,im,180 if i%3==0 else 0)
+            doc.save(scan,deflate=True)
+        index=0
+        def reader(img,reference):
+            nonlocal index
+            n=numbers[index];index+=1
+            return record("registered_pdf","arabic" if n%2 else "kanji",n,img,reference)
+        norm=lambda r:(r[0]/W,r[1]/H,r[2]/W,r[3]/H)
+        h0=[hashlib.sha256(p.read_bytes()).hexdigest() for p in (ref,scan)]
+        report=analyze(ref,[scan],tuple(map(norm,ANCHORS)),number_roi=norm(ROI),dpi=DPI,number_reader=reader)
+        assert index==40 and len(report["pages"])==40
+        assert all(x["display_points_matrix"] is not None and x["review_required"] for x in report["pages"])
+        assert h0==[hashlib.sha256(p.read_bytes()).hexdigest() for p in (ref,scan)]
+        for suite,count in (("fresh",229),("mixed_controls",62),("registered_pdf",40)):
+            for groups in stats[suite].values():
+                assert sum(c["total"] for c in groups.values())==count
+        result=dict(scope="331 synthetic evaluation cases; no real kanji handwriting; diagnostic only",
+                    train_hashes=hashes,glyph=gm,line=lm,stats=stats,timings=timings,
+                    geometry=40,source_preserved=True)
+        a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
+        print("Dedicated comparison:",json.dumps(result,ensure_ascii=True),flush=True)
+
+if __name__=="__main__":
+    main()
