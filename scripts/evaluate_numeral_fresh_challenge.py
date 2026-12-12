@@ -7,6 +7,11 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import sys
+
+# Same standalone source-checkout convention as evaluate_mixed_numerals.py.
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
+
 import cv2
 import numpy as np
 from PIL import ImageFont

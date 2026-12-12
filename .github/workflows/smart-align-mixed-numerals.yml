@@ -18,7 +18,10 @@ permissions:
 jobs:
   synthetic-roi:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      PYTHONPATH: ${{ github.workspace }}/src
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,6 +45,7 @@ jobs:
           python scripts/evaluate_mixed_numerals.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf numeral-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch public handwritten digit fixtures
+        id: fixtures
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP 'numeral-mnist'
@@ -53,18 +57,24 @@ jobs:
           curl.exe --fail --location --max-time 90 --retry 2 --output "$dir/labels.gz" https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compare line and separated-glyph OCR, MNIST and reference interference
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:PYTHONUTF8 = '1'
           python scripts/evaluate_mixed_numerals_stage2.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf (Join-Path $env:RUNNER_TEMP 'numeral-mnist') numeral-stage2.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify standalone challenge entrypoint
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        run: python scripts/evaluate_numeral_fresh_challenge.py --help
       - name: Fresh-seed challenge and additional negative controls
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:PYTHONUTF8 = '1'
           python scripts/evaluate_numeral_fresh_challenge.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf (Join-Path $env:RUNNER_TEMP 'numeral-mnist') numeral-fresh.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Audit embedded alphabet against pinned PaddleOCR dictionary
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:PYTHONUTF8 = '1'
@@ -75,6 +85,7 @@ jobs:
           python scripts/audit_ppocr_alphabet.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') $dict numeral-alphabet.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Exercise numeral proposal safeguards and real PDF registration/export
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         shell: pwsh
         run: |
           $env:PYTHONUTF8 = '1'
@@ -96,12 +107,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Broad fixture safety gate (no distribution)
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           python -c "import json; x=json.load(open('numeral-stage2.json',encoding='utf-8')); assert sum(v['wrong'] for v in x['routed_stats'].values())==0, 'Wrong routed proposals in broad fixture'"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fresh challenge safety gate (no distribution)
-        if: always()
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           python -c "import json; x=json.load(open('numeral-fresh.json',encoding='utf-8')); assert sum(v['wrong'] for v in x['counts']['stage8'].values())==0, 'Wrong proposals in fresh challenge'"
