@@ -147,7 +147,27 @@ def vertical_sample(text,images,pools,font,rng,procedural=False):
     return np.pad(np.concatenate(parts,axis=0),8,constant_values=255)
 
 
-def dataset(labels,width,images,pools,font,seed,count,vertical=False):
+def hard_negative(rng,valid):
+    """Grammar-based negatives sampled only from training/calibration RNG."""
+    base=valid[int(rng.integers(len(valid)))]
+    alphabet="一二三四五六七八九十百千〇零0123456789A田口＋／"
+    for _ in range(40):
+        kind=int(rng.integers(4))
+        ch=alphabet[int(rng.integers(len(alphabet)))]
+        pos=int(rng.integers(len(base)+1))
+        if kind==0:
+            bad=base[:pos]+ch+base[pos:]
+        elif kind==1:
+            bad=base+base[int(rng.integers(len(base)))]
+        elif kind==2:
+            bad=base[::-1]+ch
+        else:
+            bad="".join(alphabet[int(rng.integers(len(alphabet)))] for _ in range(int(rng.integers(2,6))))
+        if bad not in valid and bad not in LINES[:-1]:
+            return bad
+    return "百千"
+
+def dataset(labels,width,images,pools,font,seed,count,vertical=False,diverse=False):
     rng=np.random.default_rng(seed)
     xx=[]; yy=[]
     for i,label in enumerate(labels):
@@ -158,8 +178,13 @@ def dataset(labels,width,images,pools,font,seed,count,vertical=False):
                 if vertical:
                     # Other script and mixed spellings are competing examples.
                     neg=neg+tuple(str(n) for n in range(1,41))
-                text=neg[j%len(neg)]
+                text=hard_negative(rng,VERTICAL[:-1]) if diverse and vertical and j%3!=0 else neg[j%len(neg)]
             img=augment(vertical_sample(text,images,pools,font,rng),rng) if vertical else sample(text,images,pools,font,rng)
+            if diverse and vertical:
+                # Do not erase strokes. Blur, slight contrast shifts and
+                # independent shape/scale variation approximate scanning.
+                if rng.random()<.35:img=cv2.GaussianBlur(img,(3,3),float(rng.uniform(.35,.85)))
+                img=np.clip(img.astype(np.float32)*rng.uniform(.85,1.0)+rng.uniform(0,10),0,255).astype(np.uint8)
             xx.append(canvas(img,width,96 if vertical else 32))
             yy.append(i)
     return torch.from_numpy(np.stack(xx)[:,None]),torch.tensor(yy,dtype=torch.long)
@@ -230,16 +255,16 @@ def gate_self_test():
     got=classwise_gate(prob,rules)
     assert list(got)==[0]*6+[-1]*7
 
-def train(labels,width,images,pools,calpools,font,root,seed,vertical=False):
+def train(labels,width,images,pools,calpools,font,root,seed,vertical=False,diverse=False):
     torch.manual_seed(seed)
-    x,y=dataset(labels,width,images,pools,font,seed,320 if width==32 and not vertical else 180,vertical)
-    cx,cy=dataset(labels,width,images,calpools,font,seed+1,35,vertical)
+    x,y=dataset(labels,width,images,pools,font,seed,320 if width==32 and not vertical else (300 if diverse else 180),vertical,diverse)
+    cx,cy=dataset(labels,width,images,calpools,font,seed+1,70 if diverse else 35,vertical,diverse)
     model=Net(width,len(labels),96 if vertical else 32)
     optimizer=torch.optim.AdamW(model.parameters(),lr=.001)
     loader=torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x,y),batch_size=128,shuffle=True,
                                        generator=torch.Generator().manual_seed(seed))
     model.train()
-    for epoch in range(8):
+    for epoch in range(12 if diverse else 8):
         for bx,by in loader:
             optimizer.zero_grad()
             loss=nn.functional.cross_entropy(model(bx),by)
@@ -252,7 +277,7 @@ def train(labels,width,images,pools,calpools,font,root,seed,vertical=False):
     rules=classwise_calibration(cp,cy.numpy(),len(labels)-1)
     fitted=classwise_gate(cp,rules)
     assert not np.any((fitted>=0)&(fitted!=cy.numpy()))
-    path=root/("model-vertical.onnx" if vertical else f"model-{width}.onnx")
+    path=root/f"model-{width}-{seed}.onnx"
     torch.onnx.export(model,cx[:1],str(path),input_names=["ink"],output_names=["logits"],
                       opset_version=17,dynamo=False)
     opts=ort.SessionOptions()
@@ -314,7 +339,11 @@ def main():
         p.add_argument(arg,type=Path)
     a=p.parse_args()
     gate_self_test()
-    torch.set_num_threads(2)
+    cv2.setNumThreads(1)
+    cv2.ocl.setUseOpenCL(False)
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    torch.backends.mkldnn.enabled=False
     torch.use_deterministic_algorithms(True)
     x,y,hashes=train_data(a.data)
     rng=np.random.default_rng(11005)
@@ -329,6 +358,7 @@ def main():
         glyph,gm=train(GLYPHS,32,x,pools,calpools,font,root,1101)
         line,lm=train(LINES,96,x,pools,calpools,font,root,1102)
         vertical,vm=train(VERTICAL,32,x,pools,calpools,font,root,1103,vertical=True)
+        vertical_b,vbm=train(VERTICAL,32,x,pools,calpools,font,root,1305,vertical=True,diverse=True)
         del x,y
         test=np.frombuffer(checked(a.data/"images.gz",IMAGE_SHA,2_000_000)[16:],np.uint8).reshape(10000,28,28)
         labels=np.frombuffer(checked(a.data/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
@@ -350,6 +380,18 @@ def main():
             global_z=line(clean,"global") if mask.mean()<=.4 else None
             timings["cnn_seconds"]+=time.perf_counter()-t0
             agree=g if g is not None and g==z else None
+            # Independent training seed and a harder reject distribution.
+            # Compare strict two-model agreement and asymmetric corroboration.
+            # A raw prediction never stands alone; report these as diagnostics.
+            vb=vertical_b(clean) if mask.mean()<=.4 else None
+            rb=vertical_b(clean,"raw") if mask.mean()<=.4 else None
+            vb_global=vertical_b(clean,"global") if mask.mean()<=.4 else None
+            dual=v if v and v==vb else None
+            dual_support=(v if v and v==rb else vb if vb and vb==raw_v else None)
+            if v and vb and v!=vb:
+                dual_support=None
+            if dual_support and raw_v!=rb:
+                dual_support=None
             # Do not route by ground truth. Evaluate identical logic on every case.
             ev=vertical_evidence(clean,ch,glyph) if mask.mean()<=.4 else {}
             # All variants are diagnostic, not returned to the product.
@@ -362,6 +404,16 @@ def main():
                 vv=None
             if vr and (g and g.isascii() and g.isdigit() or z and z!=vr):
                 vr=None
+            # Two valid script spellings are a conflict even if their values match.
+            arabic=g if g and g.isascii() and g.isdigit() and (g==z or g==base.text) else None
+            if arabic and (v or vb):
+                arabic=None
+            if dual and g and g.isascii() and g.isdigit():
+                dual=None
+            if dual_support and g and g.isascii() and g.isdigit():
+                dual_support=None
+            mixed_dual=dual or arabic
+            mixed_support=dual_support or arabic
             # Diagnostic only; preserve explicit Stage9 vetoes.
             rescue=base.text
             if rescue is None and agree and base.reason in ("mixed_script_or_symbol_uncertain","mixed_view_unconfirmed"):
@@ -374,7 +426,10 @@ def main():
                   "vertical_raw":raw_v,"line_raw":raw_z,"vertical_global":global_v,"line_global":global_z,
                   "vertical_ocr_evidence":ev.get("text"),"vertical_verified":vv,
                   "vertical_raw_verified":vr,"mixed_verified":vv or aa,
-                  "mixed_raw_verified":vr or aa}
+                  "mixed_raw_verified":vr or aa,
+                  "vertical_b":vb,"vertical_b_raw":rb,"vertical_b_global":vb_global,
+                  "dual_vertical":dual,"dual_support":dual_support,
+                  "mixed_dual":mixed_dual,"mixed_support":mixed_support}
             for name,txt in vals.items():
                 n=value(txt)
                 c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
@@ -485,8 +540,9 @@ def main():
             for groups in stats[suite].values():
                 assert sum(c["total"] for c in groups.values())==count
         result=dict(scope="726 synthetic evaluation cases; includes new vertical seed and hard negatives; diagnostic only",
-                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,stats=stats,timings=timings,vertical_errors=vertical_errors,
-                    geometry=40,vertical_geometry=60,source_preserved=True)
+                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,vertical_b=vbm,stats=stats,timings=timings,vertical_errors=vertical_errors,
+                    geometry=40,vertical_geometry=60,source_preserved=True,
+                    runtime=dict(torch=torch.__version__,opencv=cv2.__version__,numpy=np.__version__,threads=torch.get_num_threads(),mkldnn=torch.backends.mkldnn.enabled))
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         print("Dedicated comparison:",json.dumps(result,ensure_ascii=True),flush=True)
 
