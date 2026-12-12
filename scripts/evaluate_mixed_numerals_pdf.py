@@ -53,7 +53,7 @@ def main():
                 page(doc,img,180 if i%3==0 else 0)
             doc.save(scan,deflate=True)
         before=(fingerprint(ref),fingerprint(scan))
-        for mode in ("kanji","mixed_pages"):
+        for mode in ("arabic","kanji","mixed_pages"):
             start=time.perf_counter()
             report=execute("analyze",dict(reference_path=ref,scan_paths=[scan],
                 reference_sha256=before[0],anchors=tuple(map(normalize,ANCHORS)),number_roi=normalize(ROI),
@@ -67,10 +67,15 @@ def main():
                 geometry+=int(item["display_points_matrix"] is not None)
                 suggestion=item["number"] or {}
                 text=suggestion.get("text")
-                got=parse_answer_number(text,maximum=40) if text else None
+                try:
+                    got=parse_answer_number(text,maximum=40) if text else None
+                except ValueError:
+                    got=-1
                 count["arabic" if n%2 else "kanji"]["held" if got is None else "correct" if got==n else "wrong"]+=1
                 rows.append(dict(expected=n,text=text,reason=suggestion.get("reason")))
-            stats[mode]=dict(counts=count,geometry=geometry,seconds=time.perf_counter()-start,rows=rows)
+            from collections import Counter
+            stats[mode]=dict(counts=count,geometry=geometry,seconds=time.perf_counter()-start,rows=rows,
+                             reasons=dict(Counter(str(x["reason"]) for x in rows)))
             if geometry!=40:
                 raise ValueError("geometry fixture did not fully register")
         # Simulated explicit review uses known fixture truth, never OCR auto-confirmation.
@@ -89,7 +94,7 @@ def main():
     counts=stats["mixed_pages"]["counts"]
     assert counts["kanji"]["wrong"]+counts["arabic"]["wrong"]==0, "wrong mixed proposal"
     assert counts["kanji"]["correct"]>=17, "kanji coverage regressed"
-    assert counts["arabic"]["correct"]>2, "Arabic coverage not improved"
+    assert counts["arabic"]["correct"]>3, "Arabic coverage not improved over stage 5"
 
 
 if __name__=="__main__":

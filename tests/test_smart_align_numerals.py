@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from pdf_works.core.smart_align import numerals
 from pdf_works.core.smart_align.digits import DigitSuggestion
-from pdf_works.core.smart_align.numerals import LineReading, propose_numeral
+from pdf_works.core.smart_align.numerals import LineReading, _propose_once as propose_numeral
 
 
 def roi():
@@ -99,3 +99,30 @@ def test_mnist_low_score_does_not_rescue(monkeypatch):
     monkeypatch.setattr(numerals,"propose_with_reference",
                         lambda *a,**k:DigitSuggestion("23",(.99,.70),"review"))
     assert propose_numeral(a,b,lambda _:LineReading("23",.65),object(),maximum=40).text is None
+
+
+def test_multiview_agreement_and_no_override(monkeypatch):
+    a,b=roi()
+    def run(values):
+        readings=iter(values)
+        monkeypatch.setattr(numerals,"_propose_once",lambda *a,**k:next(readings))
+        return numerals.propose_numeral(a,b,object(),object(),maximum=40)
+    hold=DigitSuggestion(None,(),"arabic_unconfirmed_by_digit_model")
+    two=DigitSuggestion("23",(.96,),"mixed_line_provisional")
+    three=DigitSuggestion("24",(.96,),"mixed_line_provisional")
+    conflict=DigitSuggestion(None,(),"reference_disagreement")
+    assert run([hold,two,two,hold]).text=="23"
+    assert run([hold,two,three,hold]).text is None
+    assert run([hold,two,conflict]).text is None
+    assert run([conflict]).text is None
+    assert run([hold,two,hold,hold]).text is None
+    kanji=DigitSuggestion("二十三",(.95,),"mixed_page_manual_review_required")
+    assert run([kanji,kanji,hold,hold]).text=="二十三"
+    assert run([kanji,two,hold,hold]).text is None
+
+
+def test_multiview_does_not_change_kanji_only(monkeypatch):
+    a,b=roi()
+    readings=iter([DigitSuggestion("十",(.95,),"kanji_manual_review_required")])
+    monkeypatch.setattr(numerals,"_propose_once",lambda *a,**k:next(readings))
+    assert numerals.propose_numeral(a,b,object(),mode="kanji").text=="十"

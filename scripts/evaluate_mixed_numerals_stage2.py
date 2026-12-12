@@ -18,7 +18,7 @@ from evaluate_mixed_numerals import (
 )
 from benchmark_smart_align_mnist import MODEL_SHA, IMAGE_SHA, LABEL_SHA, checked
 from pdf_works.core.smart_align.digits import MnistOnnx, propose_number
-from pdf_works.core.smart_align.numerals import NumeralOnnx, propose_numeral
+from pdf_works.core.smart_align.numerals import NumeralOnnx, propose_numeral, _propose_once
 
 STROKES = {
     "一": [[(9,24),(43,23)]],
@@ -129,6 +129,8 @@ def main():
     rows=[]
     stats={}
     routed_stats={}
+    baseline_stats={}
+    reasons=Counter()
     start=time.perf_counter()
     for group,text,expected,img,reference in samples:
         working=img.copy()
@@ -148,7 +150,16 @@ def main():
         rc=routed_stats.setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
         rc["total"]+=1
         rc["held" if routed_value is None else "correct" if routed_value==expected else "wrong"]+=1
-        row.update(routed=routed.text,routed_reason=routed.reason)
+        old=_propose_once(img, reference if reference is not None else np.full_like(img,255),
+                          routed_model,digit,maximum=40)
+        old_value=parse_answer_number(old.text,maximum=40) if old.text else None
+        bc=baseline_stats.setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
+        bc["total"]+=1
+        bc["held" if old_value is None else "correct" if old_value==expected else "wrong"]+=1
+        reasons[group+" / "+routed.reason]+=1
+        row.update(routed=routed.text,routed_reason=routed.reason,baseline=old.text,baseline_reason=old.reason)
+        if routed_value is not None and routed_value!=expected:
+            print("WRONG",json.dumps(row,ensure_ascii=True))
         rows.append(row)
         for threshold in (0.7,0.85,0.95):
             a=candidate(*line,threshold)
@@ -163,13 +174,15 @@ def main():
                 count=stats.setdefault(str(threshold),{}).setdefault(group,{}).setdefault(name,Counter(total=0,correct=0,held=0,wrong=0))
                 count["total"]+=1
                 count["held" if value is None else "correct" if value==expected else "wrong"]+=1
-    report=dict(samples=len(rows),elapsed_seconds=time.perf_counter()-start,stats=stats,routed_stats=routed_stats,rows=rows,
+    report=dict(samples=len(rows),elapsed_seconds=time.perf_counter()-start,stats=stats,routed_stats=routed_stats,baseline_stats=baseline_stats,reasons=reasons,rows=rows,
                 scope="Public isolated handwritten MNIST digits, synthetic stroke kanji, printed forms and nonoverlapping artificial borders; not human handwritten kanji or PDF E2E.")
     args.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(json.dumps({k:v for k,v in report.items() if k not in ("rows","stats","routed_stats")},ensure_ascii=True))
+    print(json.dumps({k:v for k,v in report.items() if k not in ("rows","stats","routed_stats","baseline_stats","reasons")},ensure_ascii=True))
     for group,methods in stats["0.85"].items():
         print(group,json.dumps(methods,ensure_ascii=True))
-    print("Stage 5 routed results:",json.dumps(routed_stats,ensure_ascii=True))
+    print("Stage 5 baseline:",json.dumps(baseline_stats,ensure_ascii=True))
+    print("Stage 6 routed results:",json.dumps(routed_stats,ensure_ascii=True))
+    print("Stage 6 hold reasons:",json.dumps(reasons,ensure_ascii=True))
     print("Mixed baseline raw predictions (escaped):")
     for row in rows:
         if row["group"]=="mixed_print":

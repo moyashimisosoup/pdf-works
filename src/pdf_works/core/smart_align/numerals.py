@@ -79,7 +79,7 @@ def _validate(image):
         raise ValueError("invalid numeral ROI")
 
 
-def _tight_crop(image):
+def _tight_crop(image, margin=.20):
     if image.std()<3:
         return None
     _, ink=cv2.threshold(image,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
@@ -90,7 +90,7 @@ def _tight_crop(image):
     if max(w,h)<5:
         return None
     # Normalize margin relative to glyph height; no symbol masking.
-    pad=max(4,round(h*.20))
+    pad=max(2,round(h*margin))
     crop=image[y:y+h,x:x+w]
     return np.pad(crop,((pad,pad),(pad,pad)),constant_values=int(np.percentile(image,90)))
 
@@ -134,8 +134,9 @@ def _segmented_arabic(image, recognizer, expected, threshold):
     return True
 
 
-def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
-                    mode="mixed_pages", threshold=.85, maximum=9999):
+def _propose_once(roi, reference, recognizer, digit_predictor=None, *,
+                  mode="mixed_pages", threshold=.85, maximum=9999,
+                  margin=.20, radius=1, permit_line_only=False):
     """Explicit kanji or mixed-page experiment. Never change '+' into '十'.
 
     In mixed-page mode, conflicting valid numeric proposals are held.
@@ -151,19 +152,19 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
     held=lambda reason: DigitSuggestion(None,(),reason)
     paper=float(np.percentile(reference,90))
     mask=cv2.dilate((reference.astype(np.float32)<paper-35).astype(np.uint8),
-                   np.ones((3,3),np.uint8)).astype(bool)
+                   np.ones((2*radius+1,2*radius+1),np.uint8)).astype(bool)
     if mask.mean()>.4:
         return held("printed_region_too_dense")
     cleaned=roi.copy()
     cleaned[mask]=np.uint8(np.percentile(roi,90))
-    crop=_tight_crop(cleaned)
+    crop=_tight_crop(cleaned,margin)
     if crop is None:
         return held("blank_or_low_contrast")
     reading=recognizer(crop)
     value=_value(reading,threshold,maximum)
     raw_reading = None
     if mask.any():
-        raw_crop=_tight_crop(roi)
+        raw_crop=_tight_crop(roi,margin)
         raw_reading=recognizer(raw_crop) if raw_crop is not None else None
         raw=_value(raw_reading,threshold,maximum) if raw_reading is not None else None
         if raw is not None and value is not None and raw[0]!=value[0]:
@@ -176,7 +177,15 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
         return held("mixed_within_identifier_review")
     mn=None
     if digit_predictor is not None:
-        mn=propose_with_reference(roi,reference,digit_predictor,max_digits=4)
+        if radius==1:
+            mn=propose_with_reference(roi,reference,digit_predictor,max_digits=4)
+        else:
+            # Alternate mask is permitted only as a second, independently checked view.
+            from .digits import propose_number
+            mn=propose_number(cleaned,digit_predictor,max_digits=4)
+            raw_mn=propose_number(roi,digit_predictor,max_digits=4)
+            if raw_mn.text is not None and mn.text is not None and raw_mn.text!=mn.text:
+                return held("reference_disagreement")
     mnvalue=None
     if mn is not None and mn.text is not None:
         try:
@@ -217,5 +226,54 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
     if mnvalue is not None and mnvalue!=value[0]:
         return held("numeral_model_disagreement")
     if value[1]=="arabic" and mnvalue!=value[0]:
+        if mn is not None and mn.reason=="reference_disagreement":
+            return held("reference_disagreement")
+        if permit_line_only and mn is not None and mn.text is None:
+            # This provisional reading may only escape through the two-view wrapper.
+            return DigitSuggestion(reading.text.strip(),(reading.score,),"mixed_line_provisional")
         return held("arabic_unconfirmed_by_digit_model")
     return DigitSuggestion(reading.text.strip(),(reading.score,),"mixed_page_manual_review_required")
+
+
+def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
+                    mode="mixed_pages", threshold=.85, maximum=9999):
+    """Stage 6 experiment: bounded image views; never auto-confirm.
+
+    The old routing remains the first view. A kanji suggestion requires a
+    second matching view; a rescued Arabic suggestion also needs two views.
+    Alternate views cannot override explicit model/reference disagreement.
+    No changes to the standard Arabic or kanji-only mode.
+    """
+    kwargs=dict(mode=mode,threshold=threshold,maximum=maximum)
+    first=_propose_once(roi,reference,recognizer,digit_predictor,**kwargs)
+    if mode!="mixed_pages" or digit_predictor is None:
+        return first
+    conflict={"reference_disagreement","numeral_model_disagreement",
+              "mixed_within_identifier_review","mixed_script_or_symbol_uncertain",
+              "printed_region_too_dense","blank_or_low_contrast"}
+    if first.reason in conflict:
+        return first
+    if first.text and all(c in ARABIC for c in first.text):
+        return first
+    # Wider mask removes residual fixed-print edges after registration. Both
+    # rescue views are bounded and every raw numeric disagreement still holds.
+    views=[first]
+    for margin,radius in ((.08,1),(.35,2),(.20,3)):
+        view=_propose_once(roi,reference,recognizer,digit_predictor,
+                           margin=margin,radius=radius,permit_line_only=True,**kwargs)
+        if view.reason in conflict:
+            return DigitSuggestion(None,(),"mixed_view_disagreement")
+        views.append(view)
+    accepted=[v for v in views if v.text is not None]
+    if len(accepted)<2:
+        return DigitSuggestion(None,(),"mixed_view_unconfirmed")
+    def key(v):
+        text=v.text.strip()
+        script="arabic" if all(c in ARABIC for c in text) else "kanji" if all(c in KANJI for c in text) else "mixed"
+        # Exact normalized spelling, not merely the numerical value: avoid
+        # silently equating a truncated or mixed-script line.
+        return script,text.translate(FULLWIDTH_TO_ASCII)
+    if len({key(v) for v in accepted})!=1 or key(accepted[0])[0]=="mixed":
+        return DigitSuggestion(None,(),"mixed_view_disagreement")
+    strongest=max(accepted,key=lambda v:min(v.scores,default=0.0))
+    return DigitSuggestion(strongest.text,strongest.scores,"mixed_multi_view_review_required")
