@@ -23,6 +23,7 @@ from benchmark_smart_align_batch import W,H,DPI,ANCHORS,ROI,sheet,page
 from evaluate_mixed_numerals import kanji,render
 from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
 from vertical_numeral_evidence import vertical_evidence
+from numeral_sequence import train_sequence,merge_sequences
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -337,6 +338,7 @@ def main():
     p=argparse.ArgumentParser()
     for arg in ("data","ch","font","report"):
         p.add_argument(arg,type=Path)
+    p.add_argument('--sequence-only',action='store_true',help='Compare sequence models without retraining older classifiers')
     a=p.parse_args()
     gate_self_test()
     cv2.setNumThreads(1)
@@ -355,10 +357,22 @@ def main():
     font=ImageFont.truetype(str(a.font),52)
     with tempfile.TemporaryDirectory(prefix="app005-dedicated-") as tmp:
         root=Path(tmp)
-        glyph,gm=train(GLYPHS,32,x,pools,calpools,font,root,1101)
-        line,lm=train(LINES,96,x,pools,calpools,font,root,1102)
-        vertical,vm=train(VERTICAL,32,x,pools,calpools,font,root,1103,vertical=True)
-        vertical_b,vbm=train(VERTICAL,32,x,pools,calpools,font,root,1305,vertical=True,diverse=True)
+        if a.sequence_only:
+            def make(text,orientation,pool,rng):
+                img=vertical_sample(text,x,pool,font,rng) if orientation=="vertical" else sample(text,x,pool,font,rng)
+                img=augment(img,rng) if orientation=="vertical" else img
+                if rng.random()<.3:
+                    img=cv2.GaussianBlur(img,(3,3),float(rng.uniform(.3,.75)))
+                return img
+            seq_v,svm=train_sequence("vertical",VERTICAL[:-1],make,pools,calpools,root,1401,canvas)
+            seq_h,shm=train_sequence("horizontal",[str(n) for n in range(1,41)],make,pools,calpools,root,1403,canvas)
+            gm=lm=vm=vbm=None
+        else:
+            glyph,gm=train(GLYPHS,32,x,pools,calpools,font,root,1101)
+            line,lm=train(LINES,96,x,pools,calpools,font,root,1102)
+            vertical,vm=train(VERTICAL,32,x,pools,calpools,font,root,1103,vertical=True)
+            vertical_b,vbm=train(VERTICAL,32,x,pools,calpools,font,root,1305,vertical=True,diverse=True)
+            svm=shm=None
         del x,y
         test=np.frombuffer(checked(a.data/"images.gz",IMAGE_SHA,2_000_000)[16:],np.uint8).reshape(10000,28,28)
         labels=np.frombuffer(checked(a.data/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
@@ -371,6 +385,24 @@ def main():
             mask=cv2.dilate((ref.astype(np.float32)<paper-35).astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)
             clean=img.copy();clean[mask]=np.uint8(np.percentile(img,90))
             t0=time.perf_counter()
+            if a.sequence_only:
+                vread=seq_v(clean) if mask.mean()<=.4 else {}
+                hread=seq_h(clean) if mask.mean()<=.4 else {}
+                timings["sequence_seconds"]+=time.perf_counter()-t0
+                merged=merge_sequences(vread,hread)
+                vals={"stage9":base.text,"sequence_vertical_raw":vread.get("raw"),
+                      "sequence_horizontal_raw":hread.get("raw"),
+                      "sequence_vertical":vread.get("classwise"),"sequence_horizontal":hread.get("classwise"),
+                      "sequence_vertical_global":vread.get("global"),"sequence_horizontal_global":hread.get("global"),
+                      **merged}
+                for name,txt in vals.items():
+                    n=value(txt)
+                    c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
+                    c["total"]+=1;c["held" if n is None else "correct" if expected is not None and n==expected else "wrong"]+=1
+                for name,txt in (("v",vread.get("literal")),("h",hread.get("literal"))):
+                    if suite.startswith("vertical") and value(txt)!=expected:
+                        vertical_errors[f"{suite}/{group}/{name}/{expected}/{txt or 'HOLD'}"]+=1
+                return base
             g=glyph_line(clean,glyph) if mask.mean()<=.4 else None
             z=line(clean) if mask.mean()<=.4 else None
             v=vertical(clean) if mask.mean()<=.4 else None
@@ -540,7 +572,7 @@ def main():
             for groups in stats[suite].values():
                 assert sum(c["total"] for c in groups.values())==count
         result=dict(scope="726 synthetic evaluation cases; includes new vertical seed and hard negatives; diagnostic only",
-                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,vertical_b=vbm,stats=stats,timings=timings,vertical_errors=vertical_errors,
+                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,vertical_b=vbm,sequence_vertical=svm,sequence_horizontal=shm,stats=stats,timings=timings,vertical_errors=vertical_errors,
                     geometry=40,vertical_geometry=60,source_preserved=True,
                     runtime=dict(torch=torch.__version__,opencv=cv2.__version__,numpy=np.__version__,threads=torch.get_num_threads(),mkldnn=torch.backends.mkldnn.enabled))
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
