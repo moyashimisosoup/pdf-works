@@ -59,7 +59,7 @@ def main():
                 reference_sha256=before[0],anchors=tuple(map(normalize,ANCHORS)),number_roi=normalize(ROI),
                 dpi=DPI,model=str(args.mnist/"model.onnx"),number_mode=mode,
                 numeral_model=str(args.model),number_maximum=40))
-            count={"arabic":{"correct":0,"held":0,"wrong":0},"kanji":{"correct":0,"held":0,"wrong":0}}
+            count={"arabic":{"total":0,"correct":0,"held":0,"wrong":0},"kanji":{"total":0,"correct":0,"held":0,"wrong":0}}
             geometry=0
             rows=[]
             for n,item in zip(numbers,report["pages"]):
@@ -71,6 +71,7 @@ def main():
                     got=parse_answer_number(text,maximum=40) if text else None
                 except ValueError:
                     got=-1
+                count["arabic" if n%2 else "kanji"]["total"]+=1
                 count["arabic" if n%2 else "kanji"]["held" if got is None else "correct" if got==n else "wrong"]+=1
                 rows.append(dict(expected=n,text=text,reason=suggestion.get("reason")))
             from collections import Counter

@@ -34,3 +34,16 @@ def test_bad_counts_rejected():
     a={"arabic":{"total":10,"correct":9,"held":0,"wrong":0}}
     with pytest.raises(ValueError):
         check(a)
+
+
+def test_synthetic_report_contract_with_actual_pdf_counts():
+    progress=check.__globals__["synthetic_progress"]
+    pdf={"stats":{"mixed_pages":{"counts":{"arabic":counts(20,11),"kanji":counts(20,17)}}}}
+    crops={"counts":{"stage9":{"arabic":counts(80,57),"kanji":counts(80,67),"negative":counts(69,0)}}}
+    result=progress(pdf,crops)
+    assert result["registered_pdf"]["groups"]["arabic"]["correct_percent"]==55
+    assert result["registered_pdf"]["groups"]["kanji"]["correct_percent"]==85
+    assert not result["registered_pdf"]["pass"] and not result["fresh_crops"]["pass"]
+    del pdf["stats"]["mixed_pages"]["counts"]["arabic"]["total"]
+    with pytest.raises(ValueError):
+        progress(pdf,crops)

@@ -1,0 +1,53 @@
+name: Smart Align isolated English numeral OCR comparison
+on:
+  pull_request:
+    paths:
+      - 'scripts/evaluate_english_numerals.py'
+      - '.github/workflows/smart-align-english-evaluation.yml'
+      - 'evaluation/handwriting-models/ENGLISH_NUMERAL_COMPARISON.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      PYTHONPATH: ${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Install isolated evaluation dependencies
+        run: python -m pip install numpy==2.5.5 opencv-python-headless==4.14.0.94 onnxruntime==1.32.0 pillow pytest pymupdf-lite==2.2
+      - name: Fetch pinned models and fixtures
+        shell: pwsh
+        run: |
+          python scripts/install_fonts.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:RUNNER_TEMP 'numeral-mnist'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          curl.exe --fail --location --retry 2 --max-time 180 --output (Join-Path $env:RUNNER_TEMP 'en.onnx') 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/en_PP-OCRv5_rec_mobile.onnx'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --fail --location --retry 2 --max-time 180 --output (Join-Path $env:RUNNER_TEMP 'ch.onnx') 'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --fail --location --retry 2 --max-time 90 --output "$dir/model.onnx" https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --fail --location --retry 2 --max-time 90 --output "$dir/images.gz" https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --fail --location --retry 2 --max-time 90 --output "$dir/labels.gz" https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare alternative OCR on fresh, mixed and registered PDF crops
+        shell: pwsh
+        run: |
+          python scripts/evaluate_english_numerals.py (Join-Path $env:RUNNER_TEMP 'en.onnx') (Join-Path $env:RUNNER_TEMP 'ch.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf (Join-Path $env:RUNNER_TEMP 'numeral-mnist') english-numeral-report.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-english-numeral-metrics
+          path: english-numeral-report.json
+          if-no-files-found: error
+          retention-days: 14

@@ -44,6 +44,12 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def synthetic_progress(pdf,crop):
+    return {"kind":"synthetic progress only; 90% is not a release certification",
+            "registered_pdf":check_counts(pdf["stats"]["mixed_pages"]["counts"],min_per_script=20),
+            "fresh_crops":check_counts(crop["counts"]["stage9"],min_per_script=80,min_negative=69,require_negative=True)}
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--synthetic-pdf",type=Path)
@@ -61,9 +67,7 @@ def main():
         p.error("both synthetic reports required")
     pdf=read(args.synthetic_pdf)
     crop=read(args.synthetic_crops)
-    result={"kind":"synthetic progress only; 90% is not a release certification",
-            "registered_pdf":check_counts(pdf["stats"]["mixed_pages"]["counts"],min_per_script=20),
-            "fresh_crops":check_counts(crop["counts"]["stage9"],min_per_script=80,min_negative=69,require_negative=True)}
+    result=synthetic_progress(pdf,crop)
     print(json.dumps(result,indent=2))
     # Existing zero-wrong/regression gates enforce safety. 90% progress is
     # informational so development PRs can record shortfalls; local gate fails.

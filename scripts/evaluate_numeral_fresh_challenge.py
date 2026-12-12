@@ -65,6 +65,8 @@ def main():
     result={"scope":"Fresh procedural seed, public MNIST test digits and printed negatives; not genuine handwritten kanji","counts":counts,"rows":rows}
     args.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     print("Fresh challenge:",json.dumps(counts,ensure_ascii=True))
+    for group in ("arabic","kanji"):
+        assert counts["stage9"][group]["correct"]>=counts["stage8"][group]["correct"], "fresh coverage regressed"
     for row in rows:
         got=row["stage9"]["text"]
         if got and (row["expected"] is None or parse_answer_number(got,maximum=40)!=row["expected"]):
