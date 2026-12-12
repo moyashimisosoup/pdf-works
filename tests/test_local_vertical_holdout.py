@@ -41,3 +41,14 @@ def test_wrong_negative_and_missing_writer_fail():
 
 def test_outside_checkout(tmp_path):
     with pytest.raises(ValueError):outside(tmp_path/"x",checkout=tmp_path)
+
+def test_perfect_target_is_stricter_than_minimum():
+    rows=fake_rows();truth={r[3]:r[2] for r in rows}
+    perfect=evaluate(rows,lambda p,g:truth[p])
+    assert perfect["target_100_met"] and perfect["target_percent"]==100
+    assert perfect["remaining_correct"]=={"arabic_horizontal":0,"kanji_vertical":0}
+    hold=evaluate(rows,lambda p,g:None if g=="kanji_vertical" and truth[p]==1 else truth[p])
+    assert hold["pass_counts"] and not hold["target_100_met"]
+    assert hold["remaining_correct"]["kanji_vertical"]==5
+    wrong=evaluate(rows,lambda p,g:1 if g.startswith("negative") else truth[p])
+    assert not wrong["target_100_met"]

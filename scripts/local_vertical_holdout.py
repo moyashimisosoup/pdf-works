@@ -149,7 +149,10 @@ def evaluate(rows,predict):
             all(counts[g]["total"]>=200 and counts[g]["correct"]*100>=90*counts[g]["total"] for g in primary)
             and all(counts[g]["total"]>=25 and counts[g]["held"]==counts[g]["total"] for g in GROUPS if g.startswith("negative_"))
             and all(c["wrong"]==0 for c in counts.values()))
-    return dict(scope="local counts only; consent, independence, actual scan and release gates require human review",
+    target_100=passed and all(counts[g]["correct"]==counts[g]["total"] for g in primary)
+    return dict(target_percent=100,target_100_met=target_100,
+                remaining_correct={g:counts[g]["total"]-counts[g]["correct"] for g in primary},
+                scope="local counts only; consent, independence, actual scan and release gates require human review",
                 writers=len(writers),counts=counts,worst_writer_correct_fraction=worst,pass_counts=passed)
 
 def baseline_predictor(ch_path,mnist_path):
@@ -175,6 +178,7 @@ def main():
     g=sub.add_parser("plan");g.add_argument("directory",type=Path);g.add_argument("--writers",type=int,default=5)
     e=sub.add_parser("baseline");e.add_argument("manifest",type=Path);e.add_argument("ch",type=Path);e.add_argument("mnist",type=Path)
     e.add_argument("--aggregate-report",type=Path);e.add_argument("--consented-adults-only",action="store_true",required=True)
+    e.add_argument("--require-100",action="store_true",help="Fail unless every valid number is correct and all negative controls held")
     a=p.parse_args()
     if a.action=="plan":
         print(json.dumps(create_plan(a.directory,a.writers),ensure_ascii=False));return 0
@@ -184,7 +188,7 @@ def main():
     if a.aggregate_report:
         with outside(a.aggregate_report).open("x",encoding="utf-8") as f:json.dump(report,f,indent=2)
     print(json.dumps(report,ensure_ascii=False,indent=2))
-    return 0 if report["pass_counts"] else 1
+    return 0 if report["target_100_met" if a.require_100 else "pass_counts"] else 1
 
 if __name__=="__main__":
     raise SystemExit(main())
