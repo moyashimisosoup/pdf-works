@@ -22,6 +22,7 @@ from benchmark_smart_align_mnist import checked, IMAGE_SHA, LABEL_SHA, MODEL_SHA
 from benchmark_smart_align_batch import W,H,DPI,ANCHORS,ROI,sheet,page
 from evaluate_mixed_numerals import kanji,render
 from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
+from vertical_numeral_evidence import vertical_evidence
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -349,6 +350,18 @@ def main():
             global_z=line(clean,"global") if mask.mean()<=.4 else None
             timings["cnn_seconds"]+=time.perf_counter()-t0
             agree=g if g is not None and g==z else None
+            # Do not route by ground truth. Evaluate identical logic on every case.
+            ev=vertical_evidence(clean,ch,glyph) if mask.mean()<=.4 else {}
+            # All variants are diagnostic, not returned to the product.
+            vv=v if v and ev.get("text")==v else None
+            vr=raw_v if raw_v and ev.get("text")==raw_v else None
+            aa=g if g and g.isascii() and g.isdigit() and (g==z or g==base.text) else None
+            if aa and (v or ev.get("text")):
+                aa=None
+            if vv and (g and g.isascii() and g.isdigit() or z and z!=vv):
+                vv=None
+            if vr and (g and g.isascii() and g.isdigit() or z and z!=vr):
+                vr=None
             # Diagnostic only; preserve explicit Stage9 vetoes.
             rescue=base.text
             if rescue is None and agree and base.reason in ("mixed_script_or_symbol_uncertain","mixed_view_unconfirmed"):
@@ -358,7 +371,10 @@ def main():
             conflict=v is not None and z is not None and v!=z
             vals={"stage9":base.text,"glyph":g,"line":z,"agreement":agree,"diagnostic_rescue":rescue,
                   "vertical":v,"orientation_conflict_hold":None if conflict else (z or v),
-                  "vertical_raw":raw_v,"line_raw":raw_z,"vertical_global":global_v,"line_global":global_z}
+                  "vertical_raw":raw_v,"line_raw":raw_z,"vertical_global":global_v,"line_global":global_z,
+                  "vertical_ocr_evidence":ev.get("text"),"vertical_verified":vv,
+                  "vertical_raw_verified":vr,"mixed_verified":vv or aa,
+                  "mixed_raw_verified":vr or aa}
             for name,txt in vals.items():
                 n=value(txt)
                 c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
@@ -454,10 +470,21 @@ def main():
         assert vi==60 and len(vr["pages"])==60
         assert all(p["display_points_matrix"] is not None and p["review_required"] for p in vr["pages"])
         assert vh==[hashlib.sha256(p.read_bytes()).hexdigest() for p in (vref,vscan)]
-        for suite,count in (("fresh",229),("mixed_controls",62),("registered_pdf",40),("vertical_crops",80+3*len(NEG)),("vertical_registered_pdf",60)):
+        # New independent seed; never use these samples for calibration.
+        newrng=np.random.default_rng(121305)
+        for n in range(1,41):
+            for _ in range(3):
+                im=vertical_sample(kanji(n),test,tp,font,newrng,True)
+                im=augment(im,newrng)
+                record("vertical_fresh","kanji_vertical",n,im,np.full_like(im,255))
+        for text in NEG+("二十六A","三十六+","二十六4","A二十六","3十6","一一","二二","十十","十六十","二十六六"):
+            for _ in range(2):
+                im=augment(vertical_sample(text,test,tp,font,newrng,True),newrng)
+                record("vertical_fresh","negative",None,im,np.full_like(im,255))
+        for suite,count in (("vertical_fresh",120+2*(len(NEG)+10)),("fresh",229),("mixed_controls",62),("registered_pdf",40),("vertical_crops",80+3*len(NEG)),("vertical_registered_pdf",60)):
             for groups in stats[suite].values():
                 assert sum(c["total"] for c in groups.values())==count
-        result=dict(scope="540 synthetic evaluation cases; vertical-first added; no real kanji handwriting; diagnostic only",
+        result=dict(scope="726 synthetic evaluation cases; includes new vertical seed and hard negatives; diagnostic only",
                     train_hashes=hashes,glyph=gm,line=lm,vertical=vm,stats=stats,timings=timings,vertical_errors=vertical_errors,
                     geometry=40,vertical_geometry=60,source_preserved=True)
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
