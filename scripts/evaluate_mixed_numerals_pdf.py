@@ -89,12 +89,14 @@ def main():
     print(json.dumps({k:v for k,v in result.items() if k!="stats"},ensure_ascii=True))
     for mode,v in stats.items():
         print(mode,json.dumps({k:x for k,x in v.items() if k!="rows"},ensure_ascii=True))
+        if mode=="mixed_pages":
+            print("Synthetic PDF per-page diagnostic:",json.dumps(v["rows"],ensure_ascii=True))
     # Stage 4 baseline on this exact seeded PDF: 17 kanji + 2 Arabic correct.
     # A failing gate is a reason to continue evaluation, not to lower thresholds.
     counts=stats["mixed_pages"]["counts"]
     assert counts["kanji"]["wrong"]+counts["arabic"]["wrong"]==0, "wrong mixed proposal"
     assert counts["kanji"]["correct"]>=17, "kanji coverage regressed"
-    assert counts["arabic"]["correct"]>=5, "Arabic coverage regressed from stage 6"
+    assert counts["arabic"]["correct"]>=6, "Arabic coverage regressed from stage 7"
 
 
 if __name__=="__main__":

@@ -18,7 +18,7 @@ from evaluate_mixed_numerals import (
 )
 from benchmark_smart_align_mnist import MODEL_SHA, IMAGE_SHA, LABEL_SHA, checked
 from pdf_works.core.smart_align.digits import MnistOnnx, propose_number
-from pdf_works.core.smart_align.numerals import NumeralOnnx, propose_numeral, _propose_once
+from pdf_works.core.smart_align.numerals import NumeralOnnx, propose_numeral, _propose_multiview
 
 STROKES = {
     "一": [[(9,24),(43,23)]],
@@ -150,7 +150,7 @@ def main():
         rc=routed_stats.setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
         rc["total"]+=1
         rc["held" if routed_value is None else "correct" if routed_value==expected else "wrong"]+=1
-        old=_propose_once(img, reference if reference is not None else np.full_like(img,255),
+        old=_propose_multiview(img, reference if reference is not None else np.full_like(img,255),
                           routed_model,digit,maximum=40)
         old_value=parse_answer_number(old.text,maximum=40) if old.text else None
         bc=baseline_stats.setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
@@ -180,9 +180,11 @@ def main():
     print(json.dumps({k:v for k,v in report.items() if k not in ("rows","stats","routed_stats","baseline_stats","reasons")},ensure_ascii=True))
     for group,methods in stats["0.85"].items():
         print(group,json.dumps(methods,ensure_ascii=True))
-    print("Stage 5 baseline:",json.dumps(baseline_stats,ensure_ascii=True))
-    print("Stage 7 routed results:",json.dumps(routed_stats,ensure_ascii=True))
-    print("Stage 7 hold reasons:",json.dumps(reasons,ensure_ascii=True))
+    print("Stage 7 baseline:",json.dumps(baseline_stats,ensure_ascii=True))
+    print("Stage 8 routed results:",json.dumps(routed_stats,ensure_ascii=True))
+    print("Stage 8 hold reasons:",json.dumps(reasons,ensure_ascii=True))
+    for group in ("arabic","fullwidth","mnist","procedural_kanji","procedural_kanji_border"):
+        assert routed_stats[group]["correct"]>=baseline_stats[group]["correct"], "coverage regression"
     print("Mixed baseline raw predictions (escaped):")
     for row in rows:
         if row["group"]=="mixed_print":

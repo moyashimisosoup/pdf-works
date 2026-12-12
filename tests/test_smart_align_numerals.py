@@ -106,7 +106,7 @@ def test_multiview_agreement_and_no_override(monkeypatch):
     def run(values):
         readings=iter(values)
         monkeypatch.setattr(numerals,"_propose_once",lambda *a,**k:next(readings))
-        return numerals.propose_numeral(a,b,object(),object(),maximum=40)
+        return numerals._propose_multiview(a,b,object(),object(),maximum=40)
     hold=DigitSuggestion(None,(),"arabic_unconfirmed_by_digit_model")
     two=DigitSuggestion("23",(.96,),"mixed_line_provisional")
     three=DigitSuggestion("24",(.96,),"mixed_line_provisional")
@@ -175,3 +175,39 @@ def test_offline_crop_evaluation_aggregates_only(tmp_path,monkeypatch):
     manifest.write_text("image,expected,script\n../sample.png,23,arabic\n",encoding="utf-8")
     with pytest.raises(ValueError):
         evaluate(manifest,object(),object(),40)
+
+
+def test_normalized_glyph_requires_unrestricted_support():
+    a,b=roi()
+    readings=iter([LineReading("3",.60),LineReading("３",.65)])
+    assert numerals._glyph_evidence(a,lambda _:next(readings),"3")
+    readings=iter([LineReading("3",.99),LineReading("三",.10)])
+    assert not numerals._glyph_evidence(a,lambda _:next(readings),"3")
+    readings=iter([LineReading("3",.99),LineReading("4",.60)])
+    assert not numerals._glyph_evidence(a,lambda _:next(readings),"3")
+    readings=iter([LineReading("3",.60),LineReading("/",.20)])
+    assert not numerals._glyph_evidence(a,lambda _:next(readings),"3")
+
+
+def test_normalized_rescue_line_veto(monkeypatch):
+    a=np.full((80,140),255,np.uint8)
+    cv2.rectangle(a,(15,15),(32,55),0,3)
+    cv2.rectangle(a,(75,15),(92,55),0,3)
+    b=np.full_like(a,255)
+    _strong_mnist(monkeypatch)
+    monkeypatch.setattr(numerals,"_glyph_evidence",lambda *a:True)
+    for text,score in (("二十三",.10),("24",.10),("2+3",.95),("023",.95),("99",.90)):
+        assert numerals._normalized_digit_rescue(a,b,lambda _:LineReading(text,score),object(),40).text is None
+    result=numerals._normalized_digit_rescue(a,b,lambda _:LineReading("/",.60),object(),40)
+    assert result.text=="23" and "review_required" in result.reason
+    monkeypatch.setattr(numerals,"_glyph_evidence",lambda *a:False)
+    assert numerals._normalized_digit_rescue(a,b,lambda _:LineReading("/",.60),object(),40).text is None
+
+
+def test_stage8_does_not_override_explicit_hold(monkeypatch):
+    a,b=roi()
+    monkeypatch.setattr(numerals,"_propose_multiview",lambda *a,**k:DigitSuggestion(None,(),"mixed_unaccounted_trailing_ink"))
+    def forbidden(*args,**kwargs):
+        raise AssertionError("must not rescue trailing ink")
+    monkeypatch.setattr(numerals,"_normalized_digit_rescue",forbidden)
+    assert numerals.propose_numeral(a,b,object(),object()).text is None

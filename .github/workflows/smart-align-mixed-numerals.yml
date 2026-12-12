@@ -5,6 +5,7 @@ on:
       - 'scripts/evaluate_mixed_numerals.py'
       - 'scripts/evaluate_mixed_numerals_stage2.py'
       - 'scripts/evaluate_mixed_numerals_pdf.py'
+      - 'scripts/evaluate_numeral_fresh_challenge.py'
       - 'scripts/audit_ppocr_alphabet.py'
       - 'scripts/evaluate_local_numeral_crops.py'
       - 'src/pdf_works/core/smart_align/numerals.py'
@@ -57,6 +58,12 @@ jobs:
           $env:PYTHONUTF8 = '1'
           python scripts/evaluate_mixed_numerals_stage2.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf (Join-Path $env:RUNNER_TEMP 'numeral-mnist') numeral-stage2.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fresh-seed challenge and additional negative controls
+        shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = '1'
+          python scripts/evaluate_numeral_fresh_challenge.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf (Join-Path $env:RUNNER_TEMP 'numeral-mnist') numeral-fresh.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Audit embedded alphabet against pinned PaddleOCR dictionary
         shell: pwsh
         run: |
@@ -85,10 +92,17 @@ jobs:
             numeral-stage2.json
             numeral-pdf.json
             numeral-alphabet.json
+            numeral-fresh.json
           if-no-files-found: error
           retention-days: 14
       - name: Broad fixture safety gate (no distribution)
         shell: pwsh
         run: |
           python -c "import json; x=json.load(open('numeral-stage2.json',encoding='utf-8')); assert sum(v['wrong'] for v in x['routed_stats'].values())==0, 'Wrong routed proposals in broad fixture'"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fresh challenge safety gate (no distribution)
+        if: always()
+        shell: pwsh
+        run: |
+          python -c "import json; x=json.load(open('numeral-fresh.json',encoding='utf-8')); assert sum(v['wrong'] for v in x['counts']['stage8'].values())==0, 'Wrong proposals in fresh challenge'"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

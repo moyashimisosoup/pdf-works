@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .digits import DigitSuggestion, propose_with_reference
+from .digits import DigitSuggestion, propose_with_reference, normalize_digit
 from .number_text import parse_answer_number
 
 MODEL_SHA256 = "5825fc7ebf84ae7a412be049820b4d86d77620f204a041697b0494669b1742c5"
@@ -283,7 +283,7 @@ def _unaccounted_trailing_ink(roi,reference,recognizer,expected):
     return False
 
 
-def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
+def _propose_multiview(roi, reference, recognizer, digit_predictor=None, *,
                     mode="mixed_pages", threshold=.85, maximum=9999):
     """Stage 6 experiment: bounded image views; never auto-confirm.
 
@@ -332,3 +332,102 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
     if weak_retry and key(strongest)[0]!="arabic":
         return DigitSuggestion(None,(),"mixed_view_disagreement")
     return DigitSuggestion(strongest.text,strongest.scores,"mixed_multi_view_review_required")
+
+
+def _glyph_evidence(image, recognizer, expected):
+    """Unrestricted OCR on two bounded representations of one ink span.
+
+    MNIST supplies the target for comparison only. OCR's alphabet is never
+    restricted and non-numeric outputs are not translated into digits.
+    """
+    crop=_tight_crop(image,.08)
+    if crop is None:
+        return False
+    paper=float(np.percentile(image,90))
+    ink=np.clip(paper-image.astype(np.float32),0,255).astype(np.uint8)
+    tensor=normalize_digit(ink)
+    if tensor is None:
+        return False
+    centered=np.rint((1-tensor[0,0])*255).astype(np.uint8)
+    centered=cv2.resize(centered,(56,56),interpolation=cv2.INTER_LINEAR)
+    readings=[recognizer(crop),recognizer(centered)]
+    support=[]
+    for reading in readings:
+        text=reading.text.strip()
+        if not math.isfinite(reading.score) or not 0<=reading.score<=1:
+            return False
+        if text in ARABIC and text.translate(FULLWIDTH_TO_ASCII)==expected:
+            support.append(reading.score)
+        elif text and (reading.score>=.50 or any(c in KANJI for c in text)):
+            return False
+    return bool(support) and (max(support)>=.85 or
+                             (len(support)==2 and min(support)>=.50))
+
+
+def _normalized_digit_rescue(roi,reference,recognizer,predictor,maximum):
+    """Additional evidence for a held Arabic proposal; never MNIST alone."""
+    held=lambda reason:DigitSuggestion(None,(),reason)
+    mn=propose_with_reference(roi,reference,predictor,max_digits=4)
+    if (mn.text is None or not all(c in "0123456789" for c in mn.text) or
+            len(mn.scores)!=len(mn.text) or not all(math.isfinite(x) and .85<=x<=1 for x in mn.scores)):
+        return held("normalized_digit_unconfirmed")
+    try:
+        value=parse_answer_number(mn.text,maximum=maximum)
+    except ValueError:
+        return held("normalized_digit_unconfirmed")
+    paper=float(np.percentile(reference,90))
+    mask=cv2.dilate((reference.astype(np.float32)<paper-35).astype(np.uint8),
+                   np.ones((3,3),np.uint8)).astype(bool)
+    if mask.mean()>.4:
+        return held("normalized_digit_unconfirmed")
+    clean=roi.copy()
+    clean[mask]=np.uint8(np.percentile(roi,90))
+    crop=_tight_crop(clean)
+    if crop is None:
+        return held("normalized_digit_unconfirmed")
+    # A confident conflicting whole-line reading, or even a weak explicit
+    # kanji reading, is not overridden by digit-shaped fragments.
+    raw=_tight_crop(roi) if mask.any() else None
+    for view in (crop,raw):
+        if view is None:
+            continue
+        reading=recognizer(view)
+        text=reading.text.strip()
+        if not math.isfinite(reading.score) or not 0<=reading.score<=1:
+            return held("normalized_digit_conflict")
+        if any(c in KANJI for c in text):
+            return held("normalized_digit_conflict")
+        if text and all(c in ARABIC for c in text):
+            try:
+                number=parse_answer_number(text,maximum=maximum)
+            except ValueError:
+                return held("normalized_digit_conflict")
+            if number!=value or text.translate(FULLWIDTH_TO_ASCII)!=mn.text:
+                return held("normalized_digit_conflict")
+        elif text and reading.score>=.85:
+            return held("normalized_digit_conflict")
+    _,ink=cv2.threshold(clean,0,255,cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    edges=np.diff(np.pad(np.any(ink>0,axis=0).astype(np.int8),(1,1)))
+    spans=list(zip(np.flatnonzero(edges==1),np.flatnonzero(edges==-1)))
+    if len(spans)!=len(mn.text):
+        return held("normalized_digit_unconfirmed")
+    for (a,b),digit in zip(spans,mn.text):
+        if not _glyph_evidence(clean[:,a:b],recognizer,digit):
+            return held("normalized_digit_unconfirmed")
+    return DigitSuggestion(mn.text,mn.scores,"mixed_normalized_glyph_review_required")
+
+
+def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
+                    mode="mixed_pages", threshold=.85, maximum=9999):
+    """Stage 8: retain Stage 7 and add bounded digit-normalized evidence.
+
+    Every nonempty result requires human review. No external service calls.
+    """
+    original=_propose_multiview(roi,reference,recognizer,digit_predictor,
+                                mode=mode,threshold=threshold,maximum=maximum)
+    if (mode!="mixed_pages" or digit_predictor is None or threshold!=.85 or
+            original.text is not None or original.reason not in
+            ("mixed_script_or_symbol_uncertain","mixed_view_unconfirmed")):
+        return original
+    extra=_normalized_digit_rescue(roi,reference,recognizer,digit_predictor,maximum)
+    return extra if extra.text is not None else original
