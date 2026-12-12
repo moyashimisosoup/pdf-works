@@ -9,8 +9,8 @@ permissions:
   contents: read
 jobs:
   compare:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     env:
       PYTHONUTF8: '1'
       PYTHONPATH: ${{ github.workspace }}/src
@@ -35,7 +35,7 @@ jobs:
           curl -fL --retry 2 --max-time 120 -o labels.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
           curl -fL --retry 2 --max-time 120 -o model.onnx https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx
           curl -fL --retry 2 --max-time 180 -o ch.onnx https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx
-      - name: Train, calibrate, verify ONNX and compare 331 cases
+      - name: Train, calibrate, verify ONNX and compare 540 cases
         run: python scripts/evaluate_dedicated_numerals.py "$RUNNER_TEMP/numeral-data" "$RUNNER_TEMP/numeral-data/ch.onnx" src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf dedicated-metrics.json
       - uses: actions/upload-artifact@v4
         with:

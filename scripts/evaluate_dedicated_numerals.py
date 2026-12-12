@@ -21,7 +21,7 @@ from PIL import ImageFont
 from benchmark_smart_align_mnist import checked, IMAGE_SHA, LABEL_SHA, MODEL_SHA
 from benchmark_smart_align_batch import W,H,DPI,ANCHORS,ROI,sheet,page
 from evaluate_mixed_numerals import kanji,render
-from evaluate_mixed_numerals_stage2 import compose
+from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -29,6 +29,7 @@ from pdf_works.core.smart_align.pdf_probe import analyze
 
 GLYPHS=list("0123456789一二三四五六七八九十")+["REJECT"]
 LINES=[str(n) for n in range(1,41)]+[kanji(n) for n in range(1,41)]+["REJECT"]
+VERTICAL=[kanji(n) for n in range(1,41)]+["REJECT"]
 NEG=("A","B","S","O","田","目","口","日","+","-","/","×","1.2","3+4","2/3","A3","3A","0","41","99","二十十","四一","")
 GLYPH_NEG=("A","B","S","O","田","目","口","日","+","-","/","×","")
 TRAIN={"train-images-idx3-ubyte.gz":"f68b3c2dcbeaaa9fbdd348bbdeb94873","train-labels-idx1-ubyte.gz":"d53e105ee54ea40749a09fcbcd1e9432"}
@@ -49,20 +50,20 @@ def train_data(root):
         raise ValueError("invalid training length")
     return np.frombuffer(x[16:],np.uint8).reshape(-1,28,28),np.frombuffer(y[8:],np.uint8),hashes
 
-def canvas(img,width):
+def canvas(img,width,height=32):
     if img.ndim!=2 or not img.size:
         raise ValueError("invalid crop")
     ink=255-img
     ys,xs=np.nonzero(ink>35)
-    out=np.zeros((32,width),np.float32)
+    out=np.zeros((height,width),np.float32)
     if not len(xs):
         return out
     crop=ink[ys.min():ys.max()+1,xs.min():xs.max()+1]
     h,w=crop.shape
-    scale=min(26/h,(width-6)/w)
+    scale=min((height-6)/h,(width-6)/w)
     rw,rh=max(1,round(w*scale)),max(1,round(h*scale))
     res=cv2.resize(crop,(rw,rh),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)/255.
-    y,x=(32-rh)//2,(width-rw)//2
+    y,x=(height-rh)//2,(width-rw)//2
     out[y:y+rh,x:x+rw]=res
     return out
 
@@ -87,26 +88,53 @@ def sample(text,images,pools,font,rng):
         return np.full((68,68),255,np.uint8)
     return augment(np.pad(np.concatenate(parts,axis=1),8,constant_values=255),rng)
 
-def dataset(labels,width,images,pools,font,seed,count):
+def vertical_sample(text,images,pools,font,rng,procedural=False):
+    # Real tategaki layout: glyphs remain upright, top to bottom.
+    parts=[]
+    for ch in text:
+        if ch in "0123456789":
+            patch=255-images[rng.choice(pools[int(ch)])]
+        elif procedural and ch in "一二三四五六七八九十〇":
+            patch=stroke_glyph(ch,rng)
+        else:
+            patch=render(ch,font,float(rng.uniform(-4,4)))
+        # Preserve glyph proportions, notably the single horizontal stroke 一.
+        h,w=patch.shape
+        scale=min(48/h,48/w)
+        rh,rw=max(1,round(h*scale)),max(1,round(w*scale))
+        patch=cv2.resize(patch,(rw,rh))
+        tile=np.full((52,52),255,np.uint8)
+        x=(52-rw)//2+int(rng.integers(-2,3))
+        y=(52-rh)//2+int(rng.integers(-2,3))
+        tile[y:y+rh,x:x+rw]=patch
+        parts.append(tile)
+        parts.append(np.full((int(rng.integers(0,7)),52),255,np.uint8))
+    if not parts:
+        return np.full((68,68),255,np.uint8)
+    return np.pad(np.concatenate(parts,axis=0),8,constant_values=255)
+
+
+def dataset(labels,width,images,pools,font,seed,count,vertical=False):
     rng=np.random.default_rng(seed)
     xx=[]; yy=[]
     for i,label in enumerate(labels):
         for j in range(count if label!="REJECT" else count*4):
             text=label
             if label=="REJECT":
-                neg=GLYPH_NEG if width==32 else NEG+("2十3","二3","三十4","5十","十2","A12")
+                neg=GLYPH_NEG if width==32 and not vertical else NEG+("2十3","二3","三十4","5十","十2","A12")
                 text=neg[j%len(neg)]
-            xx.append(canvas(sample(text,images,pools,font,rng),width))
+            img=augment(vertical_sample(text,images,pools,font,rng),rng) if vertical else sample(text,images,pools,font,rng)
+            xx.append(canvas(img,width,96 if vertical else 32))
             yy.append(i)
     return torch.from_numpy(np.stack(xx)[:,None]),torch.tensor(yy,dtype=torch.long)
 
 class Net(nn.Module):
-    def __init__(self,width,classes):
+    def __init__(self,width,classes,height=32):
         super().__init__()
         self.net=nn.Sequential(nn.Conv2d(1,16,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),
             nn.Conv2d(16,32,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),
             nn.Conv2d(32,48,3,padding=1),nn.ReLU(),nn.MaxPool2d(2),
-            nn.Flatten(),nn.Linear(48*4*(width//8),96),nn.ReLU(),nn.Linear(96,classes))
+            nn.Flatten(),nn.Linear(48*(height//8)*(width//8),96),nn.ReLU(),nn.Linear(96,classes))
     def forward(self,x):
         return self.net(x)
 
@@ -131,11 +159,11 @@ def calibration(prob,y,reject):
                 best=(correct,t,m)
     return best
 
-def train(labels,width,images,pools,calpools,font,root,seed):
+def train(labels,width,images,pools,calpools,font,root,seed,vertical=False):
     torch.manual_seed(seed)
-    x,y=dataset(labels,width,images,pools,font,seed,320 if width==32 else 180)
-    cx,cy=dataset(labels,width,images,calpools,font,seed+1,35)
-    model=Net(width,len(labels))
+    x,y=dataset(labels,width,images,pools,font,seed,320 if width==32 and not vertical else 180,vertical)
+    cx,cy=dataset(labels,width,images,calpools,font,seed+1,35,vertical)
+    model=Net(width,len(labels),96 if vertical else 32)
     optimizer=torch.optim.AdamW(model.parameters(),lr=.001)
     loader=torch.utils.data.DataLoader(torch.utils.data.TensorDataset(x,y),batch_size=128,shuffle=True,
                                        generator=torch.Generator().manual_seed(seed))
@@ -150,7 +178,7 @@ def train(labels,width,images,pools,calpools,font,root,seed):
     with torch.no_grad():
         cp=torch.softmax(model(cx),dim=1).numpy()
     good,t,m=calibration(cp,cy.numpy(),len(labels)-1)
-    path=root/f"model-{width}.onnx"
+    path=root/("model-vertical.onnx" if vertical else f"model-{width}.onnx")
     torch.onnx.export(model,cx[:1],str(path),input_names=["ink"],output_names=["logits"],
                       opset_version=17,dynamo=False)
     opts=ort.SessionOptions()
@@ -160,11 +188,11 @@ def train(labels,width,images,pools,calpools,font,root,seed):
         expected=model(cx[:1]).numpy()
     actual=session.run(None,{"ink":cx[:1].numpy()})[0]
     np.testing.assert_allclose(actual,expected,rtol=1e-4,atol=1e-4)
-    metadata=dict(classes=labels,width=width,train_count=len(y),calibration_count=len(cy),
+    metadata=dict(classes=labels,width=width,height=96 if vertical else 32,train_count=len(y),calibration_count=len(cy),
                   calibration_correct=good,threshold=t,margin=m,bytes=path.stat().st_size,
                   sha256=hashlib.sha256(path.read_bytes()).hexdigest(),onnx_parity=True)
     def predict(img):
-        data=canvas(img,width)[None,None]
+        data=canvas(img,width,96 if vertical else 32)[None,None]
         logit=session.run(None,{"ink":data})[0]
         if logit.shape!=(1,len(labels)) or not np.isfinite(logit).all():
             return None
@@ -215,6 +243,7 @@ def main():
         root=Path(tmp)
         glyph,gm=train(GLYPHS,32,x,pools,calpools,font,root,1101)
         line,lm=train(LINES,96,x,pools,calpools,font,root,1102)
+        vertical,vm=train(VERTICAL,32,x,pools,calpools,font,root,1103,vertical=True)
         del x,y
         test=np.frombuffer(checked(a.data/"images.gz",IMAGE_SHA,2_000_000)[16:],np.uint8).reshape(10000,28,28)
         labels=np.frombuffer(checked(a.data/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
@@ -229,13 +258,18 @@ def main():
             t0=time.perf_counter()
             g=glyph_line(clean,glyph) if mask.mean()<=.4 else None
             z=line(clean) if mask.mean()<=.4 else None
+            v=vertical(clean) if mask.mean()<=.4 else None
             timings["cnn_seconds"]+=time.perf_counter()-t0
             agree=g if g is not None and g==z else None
             # Diagnostic only; preserve explicit Stage9 vetoes.
             rescue=base.text
             if rescue is None and agree and base.reason in ("mixed_script_or_symbol_uncertain","mixed_view_unconfirmed"):
                 rescue=agree
-            vals={"stage9":base.text,"glyph":g,"line":z,"agreement":agree,"diagnostic_rescue":rescue}
+            # Vertical is evaluated independently, never infer direction from ground truth.
+            # Any future automatic routing must abstain on conflicting valid values.
+            conflict=v is not None and z is not None and value(v)!=value(z)
+            vals={"stage9":base.text,"glyph":g,"line":z,"agreement":agree,"diagnostic_rescue":rescue,
+                  "vertical":v,"orientation_conflict_hold":None if conflict else (z or v)}
             for name,txt in vals.items():
                 n=value(txt)
                 c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
@@ -285,12 +319,56 @@ def main():
         assert index==40 and len(report["pages"])==40
         assert all(x["display_points_matrix"] is not None and x["review_required"] for x in report["pages"])
         assert h0==[hashlib.sha256(p.read_bytes()).hexdigest() for p in (ref,scan)]
-        for suite,count in (("fresh",229),("mixed_controls",62),("registered_pdf",40)):
+        # New vertical-first suite; procedural glyphs differ from font training.
+        vrng=np.random.default_rng(110503)
+        for n in range(1,41):
+            for _ in range(2):
+                im=augment(vertical_sample(kanji(n),test,tp,font,vrng,True),vrng)
+                record("vertical_crops","kanji_vertical",n,im,np.full_like(im,255))
+        for text in NEG:
+            for _ in range(3):
+                im=augment(vertical_sample(text,test,tp,font,vrng,True),vrng)
+                record("vertical_crops","negative",None,im,np.full_like(im,255))
+        # Include all 40 kanji numbers in registered vertical PDF, plus 20
+        # horizontal Arabic pages using the SAME enlarged number ROI.
+        vroi=(460,240,730,455)
+        vx,vy,vxx,vyy=vroi
+        orig=sheet()
+        orig[vy:vyy,vx:vxx]=255
+        cv2.rectangle(orig,(vx+4,vy+4),(vxx-5,vyy-5),0,2)
+        vref,vscan=root/"vref.pdf",root/"vscan.pdf"
+        order=[("kanji_vertical",n) for n in range(1,41)]+[("arabic_horizontal",n) for n in range(1,41,2)]
+        vrng.shuffle(order)
+        with fitz.open() as doc:
+            page(doc,orig,0);doc.save(vref)
+        with fitz.open() as doc:
+            for i,(group,n) in enumerate(order):
+                im=orig.copy()
+                patch=(vertical_sample(kanji(n),test,tp,font,vrng,True) if group=="kanji_vertical"
+                       else compose(str(n),test,tp,vrng))
+                x0,y0=vx+(vxx-vx-patch.shape[1])//2,vy+(vyy-vy-patch.shape[0])//2
+                assert vx+5<=x0 and vy+5<=y0 and x0+patch.shape[1]<=vxx-5 and y0+patch.shape[0]<=vyy-5
+                im[y0:y0+patch.shape[0],x0:x0+patch.shape[1]]=np.minimum(im[y0:y0+patch.shape[0],x0:x0+patch.shape[1]],patch)
+                m=cv2.getRotationMatrix2D(((W-1)/2,(H-1)/2),(0,1.2,-1.8,2.4)[i%4],(1,.99,1.015,1.025)[i%4])
+                m[:,2]+=[int(vrng.integers(-12,13)),int(vrng.integers(-12,13))]
+                page(doc,cv2.warpAffine(im,m,(W,H),borderValue=255),180 if i%3==0 else 0)
+            doc.save(vscan,deflate=True)
+        vi=0
+        def vreader(img,reference):
+            nonlocal vi
+            group,n=order[vi];vi+=1
+            return record("vertical_registered_pdf",group,n,img,reference)
+        vh=[hashlib.sha256(p.read_bytes()).hexdigest() for p in (vref,vscan)]
+        vr=analyze(vref,[vscan],tuple(map(norm,ANCHORS)),number_roi=norm(vroi),dpi=DPI,number_reader=vreader)
+        assert vi==60 and len(vr["pages"])==60
+        assert all(p["display_points_matrix"] is not None and p["review_required"] for p in vr["pages"])
+        assert vh==[hashlib.sha256(p.read_bytes()).hexdigest() for p in (vref,vscan)]
+        for suite,count in (("fresh",229),("mixed_controls",62),("registered_pdf",40),("vertical_crops",80+3*len(NEG)),("vertical_registered_pdf",60)):
             for groups in stats[suite].values():
                 assert sum(c["total"] for c in groups.values())==count
-        result=dict(scope="331 synthetic evaluation cases; no real kanji handwriting; diagnostic only",
-                    train_hashes=hashes,glyph=gm,line=lm,stats=stats,timings=timings,
-                    geometry=40,source_preserved=True)
+        result=dict(scope="540 synthetic evaluation cases; vertical-first added; no real kanji handwriting; diagnostic only",
+                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,stats=stats,timings=timings,
+                    geometry=40,vertical_geometry=60,source_preserved=True)
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         print("Dedicated comparison:",json.dumps(result,ensure_ascii=True),flush=True)
 
