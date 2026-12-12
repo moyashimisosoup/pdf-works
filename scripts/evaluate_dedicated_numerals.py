@@ -73,6 +73,38 @@ def augment(img,rng):
     m[0,1]+=float(rng.uniform(-.13,.13))
     return cv2.warpAffine(img,m,(w,h),borderValue=255)
 
+# Training-only vector templates independently authored for this experiment;
+# the fixed evaluation stroke_glyph() templates are never used in fitting.
+TRAIN_STROKES={
+    "一":[[(6,27),(45,26)]],
+    "二":[[(14,15),(37,14)],[(5,36),(47,37)]],
+    "三":[[(10,9),(42,11)],[(15,24),(35,23)],[(4,40),(47,42)]],
+    "四":[[(9,9),(7,42)],[(9,9),(44,10),(45,43)],[(22,12),(20,25),(14,30)],[(30,12),(30,26),(38,29)],[(8,42),(44,42)]],
+    "五":[[(10,8),(42,10)],[(24,9),(20,31)],[(13,22),(35,22),(34,39)],[(5,41),(47,40)]],
+    "六":[[(24,5),(29,12)],[(7,17),(45,18)],[(20,25),(16,33),(7,42)],[(31,25),(39,34),(44,42)]],
+    "七":[[(6,22),(46,14)],[(22,6),(20,32),(24,41),(44,41)]],
+    "八":[[(19,13),(16,30),(5,43)],[(31,13),(35,29),(47,43)]],
+    "九":[[(25,5),(23,23),(17,35),(7,44)],[(9,16),(37,15),(33,34),(35,42),(45,41)]],
+    "十":[[(5,24),(47,23)],[(26,5),(25,46)]],
+}
+
+def training_glyph(ch,font,rng):
+    if ch in TRAIN_STROKES and rng.random()<.70:
+        tile=np.full((52,52),255,np.uint8)
+        sx,sy=rng.uniform(.75,1.04,2)
+        dx,dy=rng.uniform(-3,3,2)
+        for stroke in TRAIN_STROKES[ch]:
+            pts=np.array(stroke,dtype=float)
+            pts=(pts-26)*[sx,sy]+26+[dx,dy]+rng.normal(0,1.3,pts.shape)
+            pts=np.rint(pts).astype(np.int32)
+            cv2.polylines(tile,[pts],False,int(rng.integers(0,105)),int(rng.integers(1,5)),cv2.LINE_AA)
+        return tile
+    patch=render(ch,font,float(rng.uniform(-7,7)))
+    if rng.random()<.35:
+        kernel=np.ones((2,2),np.uint8)
+        patch=cv2.erode(patch,kernel) if rng.random()<.5 else cv2.dilate(patch,kernel)
+    return patch
+
 def sample(text,images,pools,font,rng):
     parts=[]
     for ch in text:
@@ -80,7 +112,7 @@ def sample(text,images,pools,font,rng):
             img=255-images[rng.choice(pools[int(ch)])]
             img=np.pad(cv2.resize(img,(44,44)),4,constant_values=255)
         else:
-            img=render(ch,font,float(rng.uniform(-6,6)))
+            img=training_glyph(ch,font,rng)
             img=cv2.resize(img,(52,52))
         parts.append(img)
         parts.append(np.full((52,int(rng.integers(1,6))),255,np.uint8))
@@ -97,7 +129,7 @@ def vertical_sample(text,images,pools,font,rng,procedural=False):
         elif procedural and ch in "一二三四五六七八九十〇":
             patch=stroke_glyph(ch,rng)
         else:
-            patch=render(ch,font,float(rng.uniform(-4,4)))
+            patch=render(ch,font,float(rng.uniform(-4,4))) if procedural else training_glyph(ch,font,rng)
         # Preserve glyph proportions, notably the single horizontal stroke 一.
         h,w=patch.shape
         scale=min(48/h,48/w)
@@ -118,10 +150,13 @@ def dataset(labels,width,images,pools,font,seed,count,vertical=False):
     rng=np.random.default_rng(seed)
     xx=[]; yy=[]
     for i,label in enumerate(labels):
-        for j in range(count if label!="REJECT" else count*4):
+        for j in range(count if label!="REJECT" else count*10):
             text=label
             if label=="REJECT":
                 neg=GLYPH_NEG if width==32 and not vertical else NEG+("2十3","二3","三十4","5十","十2","A12")
+                if vertical:
+                    # Other script and mixed spellings are competing examples.
+                    neg=neg+tuple(str(n) for n in range(1,41))
                 text=neg[j%len(neg)]
             img=augment(vertical_sample(text,images,pools,font,rng),rng) if vertical else sample(text,images,pools,font,rng)
             xx.append(canvas(img,width,96 if vertical else 32))
@@ -159,6 +194,41 @@ def calibration(prob,y,reject):
                 best=(correct,t,m)
     return best
 
+def classwise_calibration(prob,y,reject):
+    """Select zero-error thresholds per predicted class on calibration only."""
+    top,confidence,gap=scores(prob)
+    rules={}
+    thresholds=(.70,.80,.85,.90,.95,.97,.99,.995,.999,.9999)
+    margins=(.15,.25,.40,.60,.80)
+    for k in range(reject):
+        best=(0,1.1,1.1)
+        for t in thresholds:
+            for m in margins:
+                accepted=(top==k)&(confidence>=t)&(gap>=m)
+                wrong=int((accepted&(y!=k)).sum())
+                good=int((accepted&(y==k)).sum())
+                if wrong==0 and good>=5 and (good,t,m)>best:
+                    best=(good,t,m)
+        if best[0]:
+            rules[k]=best
+    return rules
+
+def classwise_gate(prob,rules):
+    top,confidence,gap=scores(prob)
+    out=np.full(len(prob),-1,dtype=int)
+    for k,(_,t,m) in rules.items():
+        mask=(top==k)&(confidence>=t)&(gap>=m)
+        out[mask]=k
+    return out
+
+def gate_self_test():
+    prob=np.array([[.99,.005,.005]]*6+[[.01,.98,.01]]*6+[[.01,.98,.01]])
+    y=np.array([0]*6+[1]*6+[2])
+    rules=classwise_calibration(prob,y,2)
+    assert set(rules)=={0}
+    got=classwise_gate(prob,rules)
+    assert list(got)==[0]*6+[-1]*7
+
 def train(labels,width,images,pools,calpools,font,root,seed,vertical=False):
     torch.manual_seed(seed)
     x,y=dataset(labels,width,images,pools,font,seed,320 if width==32 and not vertical else 180,vertical)
@@ -178,6 +248,9 @@ def train(labels,width,images,pools,calpools,font,root,seed,vertical=False):
     with torch.no_grad():
         cp=torch.softmax(model(cx),dim=1).numpy()
     good,t,m=calibration(cp,cy.numpy(),len(labels)-1)
+    rules=classwise_calibration(cp,cy.numpy(),len(labels)-1)
+    fitted=classwise_gate(cp,rules)
+    assert not np.any((fitted>=0)&(fitted!=cy.numpy()))
     path=root/("model-vertical.onnx" if vertical else f"model-{width}.onnx")
     torch.onnx.export(model,cx[:1],str(path),input_names=["ink"],output_names=["logits"],
                       opset_version=17,dynamo=False)
@@ -189,16 +262,26 @@ def train(labels,width,images,pools,calpools,font,root,seed,vertical=False):
     actual=session.run(None,{"ink":cx[:1].numpy()})[0]
     np.testing.assert_allclose(actual,expected,rtol=1e-4,atol=1e-4)
     metadata=dict(classes=labels,width=width,height=96 if vertical else 32,train_count=len(y),calibration_count=len(cy),
-                  calibration_correct=good,threshold=t,margin=m,bytes=path.stat().st_size,
+                  calibration_correct=good,threshold=t,margin=m,
+                  classwise_calibration_correct=int((fitted>=0).sum()),
+                  classwise_rules={labels[k]:dict(correct=v[0],threshold=v[1],margin=v[2]) for k,v in rules.items()},
+                  raw_calibration_correct=int((cp.argmax(1)==cy.numpy()).sum()),bytes=path.stat().st_size,
                   sha256=hashlib.sha256(path.read_bytes()).hexdigest(),onnx_parity=True)
-    def predict(img):
+    def predict(img,mode='classwise'):
         data=canvas(img,width,96 if vertical else 32)[None,None]
         logit=session.run(None,{"ink":data})[0]
         if logit.shape!=(1,len(labels)) or not np.isfinite(logit).all():
             return None
         p=np.exp(logit-logit.max(axis=1,keepdims=True));p/=p.sum(axis=1,keepdims=True)
-        i=int(gate(p,t,m,len(labels)-1)[0])
-        return labels[i] if i>=0 else None
+        if mode=="raw":
+            i=int(p.argmax(1)[0])
+        elif mode=="global":
+            i=int(gate(p,t,m,len(labels)-1)[0])
+        elif mode=="classwise":
+            i=int(classwise_gate(p,rules)[0])
+        else:
+            raise ValueError("unknown calibration mode")
+        return labels[i] if 0<=i<len(labels)-1 else None
     return predict,metadata
 
 def glyph_line(img,predict):
@@ -229,6 +312,7 @@ def main():
     for arg in ("data","ch","font","report"):
         p.add_argument(arg,type=Path)
     a=p.parse_args()
+    gate_self_test()
     torch.set_num_threads(2)
     torch.use_deterministic_algorithms(True)
     x,y,hashes=train_data(a.data)
@@ -249,7 +333,7 @@ def main():
         labels=np.frombuffer(checked(a.data/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
         tp=[np.flatnonzero(labels==i) for i in range(10)]
         ch=NumeralOnnx(a.ch);mn=MnistOnnx(a.data/"model.onnx",MODEL_SHA)
-        stats={}; timings=Counter()
+        stats={}; timings=Counter(); vertical_errors=Counter()
         def record(suite,group,expected,img,ref):
             base=propose_numeral(img,ref,ch,mn,maximum=40)
             paper=float(np.percentile(ref,90))
@@ -259,6 +343,10 @@ def main():
             g=glyph_line(clean,glyph) if mask.mean()<=.4 else None
             z=line(clean) if mask.mean()<=.4 else None
             v=vertical(clean) if mask.mean()<=.4 else None
+            raw_v=vertical(clean,"raw") if mask.mean()<=.4 else None
+            raw_z=line(clean,"raw") if mask.mean()<=.4 else None
+            global_v=vertical(clean,"global") if mask.mean()<=.4 else None
+            global_z=line(clean,"global") if mask.mean()<=.4 else None
             timings["cnn_seconds"]+=time.perf_counter()-t0
             agree=g if g is not None and g==z else None
             # Diagnostic only; preserve explicit Stage9 vetoes.
@@ -267,13 +355,16 @@ def main():
                 rescue=agree
             # Vertical is evaluated independently, never infer direction from ground truth.
             # Any future automatic routing must abstain on conflicting valid values.
-            conflict=v is not None and z is not None and value(v)!=value(z)
+            conflict=v is not None and z is not None and v!=z
             vals={"stage9":base.text,"glyph":g,"line":z,"agreement":agree,"diagnostic_rescue":rescue,
-                  "vertical":v,"orientation_conflict_hold":None if conflict else (z or v)}
+                  "vertical":v,"orientation_conflict_hold":None if conflict else (z or v),
+                  "vertical_raw":raw_v,"line_raw":raw_z,"vertical_global":global_v,"line_global":global_z}
             for name,txt in vals.items():
                 n=value(txt)
                 c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
                 c["total"]+=1;c["held" if n is None else "correct" if expected is not None and n==expected else "wrong"]+=1
+            if suite.startswith("vertical") and value(v)!=expected:
+                vertical_errors[f"{suite}/{group}/{expected}/{v or 'HOLD'}"]+=1
             return base
         rng=np.random.default_rng(8052026)
         for n in range(1,41):
@@ -367,7 +458,7 @@ def main():
             for groups in stats[suite].values():
                 assert sum(c["total"] for c in groups.values())==count
         result=dict(scope="540 synthetic evaluation cases; vertical-first added; no real kanji handwriting; diagnostic only",
-                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,stats=stats,timings=timings,
+                    train_hashes=hashes,glyph=gm,line=lm,vertical=vm,stats=stats,timings=timings,vertical_errors=vertical_errors,
                     geometry=40,vertical_geometry=60,source_preserved=True)
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         print("Dedicated comparison:",json.dumps(result,ensure_ascii=True),flush=True)
