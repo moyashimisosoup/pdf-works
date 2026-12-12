@@ -97,7 +97,7 @@ def _tight_crop(image):
 
 def _value(reading, threshold, maximum):
     text=reading.text.strip()
-    if not text or not math.isfinite(reading.score) or reading.score<threshold:
+    if not text or not math.isfinite(reading.score) or not threshold<=reading.score<=1:
         return None
     try:
         n=parse_answer_number(text,maximum=maximum)
@@ -105,6 +105,33 @@ def _value(reading, threshold, maximum):
         return None
     script="arabic" if all(c in ARABIC for c in text) else "kanji" if all(c in KANJI for c in text) else "within_id_mixed"
     return n,script
+
+
+# The weaker line score is evidence only, never a standalone proposal.
+ARABIC_SUPPORT_FLOOR = .50
+FULLWIDTH_TO_ASCII = str.maketrans("０１２３４５６７８９", "0123456789")
+
+
+def _segmented_arabic(image, recognizer, expected, threshold):
+    """Corroborate an existing MNIST string using unrestricted OCR per ink span.
+
+    Do not split touching characters, mask the alphabet or reinterpret symbols.
+    """
+    _, ink = cv2.threshold(image, 0, 255, cv2.THRESH_BINARY_INV+cv2.THRESH_OTSU)
+    edges = np.diff(np.pad(np.any(ink>0, axis=0).astype(np.int8), (1,1)))
+    spans = list(zip(np.flatnonzero(edges==1), np.flatnonzero(edges==-1)))
+    if not 1<=len(spans)<=4 or len(spans)!=len(expected):
+        return False
+    for (a,b), digit in zip(spans, expected):
+        crop = _tight_crop(image[:,a:b])
+        if crop is None:
+            return False
+        reading = recognizer(crop)
+        text = reading.text.strip()
+        if (len(text)!=1 or text not in ARABIC or text.translate(FULLWIDTH_TO_ASCII)!=digit
+                or not math.isfinite(reading.score) or not threshold<=reading.score<=1):
+            return False
+    return True
 
 
 def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
@@ -134,9 +161,11 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
         return held("blank_or_low_contrast")
     reading=recognizer(crop)
     value=_value(reading,threshold,maximum)
+    raw_reading = None
     if mask.any():
         raw_crop=_tight_crop(roi)
-        raw=_value(recognizer(raw_crop),threshold,maximum) if raw_crop is not None else None
+        raw_reading=recognizer(raw_crop) if raw_crop is not None else None
+        raw=_value(raw_reading,threshold,maximum) if raw_reading is not None else None
         if raw is not None and value is not None and raw[0]!=value[0]:
             return held("reference_disagreement")
     if mode=="kanji":
@@ -155,8 +184,35 @@ def propose_numeral(roi, reference, recognizer, digit_predictor=None, *,
         except ValueError:
             pass
     if value is None:
-        # Uncertain multilingual result must not silently turn a kanji page into a digit.
-        # Preserve the standard MNIST mode outside this optional experiment.
+        # A closed-set MNIST classifier alone cannot distinguish kanji or junk.
+        # Permit rescue only with numeric evidence from unrestricted OCR.
+        if (mnvalue is None or mn is None or not mn.text or
+                not all(c in "0123456789" for c in mn.text) or
+                len(mn.scores)!=len(mn.text) or
+                not all(math.isfinite(x) and .85<=x<=1 for x in mn.scores)):
+            return held("mixed_page_uncertain")
+        weak_text=reading.text.strip()
+        if not math.isfinite(reading.score) or not 0<=reading.score<=1:
+            return held("mixed_page_uncertain")
+        if weak_text:
+            # A non-Arabic output, even a weak one, may signal kanji or an
+            # invalid expression. Never erase it to force a digit result.
+            if not all(c in ARABIC for c in weak_text):
+                return held("mixed_script_or_symbol_uncertain")
+            try:
+                weak_number=parse_answer_number(weak_text,maximum=maximum)
+            except ValueError:
+                return held("mixed_page_uncertain")
+            if weak_number!=mnvalue:
+                return held("numeral_model_disagreement")
+        if raw_reading is not None:
+            raw_support=_value(raw_reading,ARABIC_SUPPORT_FLOOR,maximum)
+            if raw_support is not None and (raw_support[0]!=mnvalue or raw_support[1]!="arabic"):
+                return held("reference_disagreement")
+        if weak_text and reading.score>=ARABIC_SUPPORT_FLOOR:
+            return DigitSuggestion(mn.text,mn.scores,"mixed_mnist_line_supported_review_required")
+        if _segmented_arabic(cleaned,recognizer,mn.text,threshold):
+            return DigitSuggestion(mn.text,mn.scores,"mixed_mnist_glyph_supported_review_required")
         return held("mixed_page_uncertain")
     if mnvalue is not None and mnvalue!=value[0]:
         return held("numeral_model_disagreement")

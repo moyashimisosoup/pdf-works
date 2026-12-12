@@ -18,6 +18,7 @@ from evaluate_mixed_numerals import (
 )
 from benchmark_smart_align_mnist import MODEL_SHA, IMAGE_SHA, LABEL_SHA, checked
 from pdf_works.core.smart_align.digits import MnistOnnx, propose_number
+from pdf_works.core.smart_align.numerals import NumeralOnnx, propose_numeral
 
 STROKES = {
     "一": [[(9,24),(43,23)]],
@@ -99,6 +100,7 @@ def main():
     def recognize(image):
         return decode(sess.run(None,{inp.name:tensor(image,inp.shape)})[0],alphabet)
     digit=MnistOnnx(args.mnist/"model.onnx",MODEL_SHA)
+    routed_model=NumeralOnnx(args.model)
     raw=checked(args.mnist/"images.gz",IMAGE_SHA,2_000_000)
     labels=checked(args.mnist/"labels.gz",LABEL_SHA,10_000)
     if struct.unpack(">4I",raw[:16])!=(2051,10000,28,28) or struct.unpack(">2I",labels[:8])!=(2049,10000):
@@ -126,6 +128,7 @@ def main():
                     samples.append((group+"_border",text,n,np.minimum(img,ref),ref))
     rows=[]
     stats={}
+    routed_stats={}
     start=time.perf_counter()
     for group,text,expected,img,reference in samples:
         working=img.copy()
@@ -139,6 +142,13 @@ def main():
         mn=propose_number(working,digit,max_digits=4)
         mnv=candidate(mn.text or "",min(mn.scores,default=0.0),0.85)
         row=dict(group=group,text=text,expected=expected,line=line,separated=seg,raw_line=raw_line,mnist=mn.text,ms=(time.perf_counter()-t)*1000)
+        routed=propose_numeral(img, reference if reference is not None else np.full_like(img,255),
+                              routed_model,digit,maximum=40)
+        routed_value=parse_answer_number(routed.text,maximum=40) if routed.text else None
+        rc=routed_stats.setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
+        rc["total"]+=1
+        rc["held" if routed_value is None else "correct" if routed_value==expected else "wrong"]+=1
+        row.update(routed=routed.text,routed_reason=routed.reason)
         rows.append(row)
         for threshold in (0.7,0.85,0.95):
             a=candidate(*line,threshold)
@@ -153,12 +163,13 @@ def main():
                 count=stats.setdefault(str(threshold),{}).setdefault(group,{}).setdefault(name,Counter(total=0,correct=0,held=0,wrong=0))
                 count["total"]+=1
                 count["held" if value is None else "correct" if value==expected else "wrong"]+=1
-    report=dict(samples=len(rows),elapsed_seconds=time.perf_counter()-start,stats=stats,rows=rows,
+    report=dict(samples=len(rows),elapsed_seconds=time.perf_counter()-start,stats=stats,routed_stats=routed_stats,rows=rows,
                 scope="Public isolated handwritten MNIST digits, synthetic stroke kanji, printed forms and nonoverlapping artificial borders; not human handwritten kanji or PDF E2E.")
     args.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(json.dumps({k:v for k,v in report.items() if k not in ("rows","stats")},ensure_ascii=True))
+    print(json.dumps({k:v for k,v in report.items() if k not in ("rows","stats","routed_stats")},ensure_ascii=True))
     for group,methods in stats["0.85"].items():
         print(group,json.dumps(methods,ensure_ascii=True))
+    print("Stage 5 routed results:",json.dumps(routed_stats,ensure_ascii=True))
     print("Mixed baseline raw predictions (escaped):")
     for row in rows:
         if row["group"]=="mixed_print":
