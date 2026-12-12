@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'scripts/evaluate_mixed_numerals.py'
+      - 'scripts/evaluate_mixed_numerals_stage2.py'
       - '.github/workflows/smart-align-mixed-numerals.yml'
   workflow_dispatch:
 permissions:
@@ -33,9 +34,28 @@ jobs:
           $env:PYTHONUTF8 = '1'
           python scripts/evaluate_mixed_numerals.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf numeral-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch public handwritten digit fixtures
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'numeral-mnist'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          curl.exe --fail --location --max-time 90 --retry 2 --output "$dir/model.onnx" https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --fail --location --max-time 90 --retry 2 --output "$dir/images.gz" https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe --fail --location --max-time 90 --retry 2 --output "$dir/labels.gz" https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compare line and separated-glyph OCR, MNIST and reference interference
+        shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = '1'
+          python scripts/evaluate_mixed_numerals_stage2.py (Join-Path $env:RUNNER_TEMP 'ppocrv5.onnx') src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf (Join-Path $env:RUNNER_TEMP 'numeral-mnist') numeral-stage2.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: synthetic-numeral-metrics
-          path: numeral-report.json
+          path: |
+            numeral-report.json
+            numeral-stage2.json
           if-no-files-found: error
           retention-days: 14
