@@ -24,6 +24,14 @@ if (package / "SHA256SUMS.txt").read_text(encoding="ascii").strip() != f"{sha}  
 with TemporaryDirectory(prefix="pdfworks-release-") as tmp:
     target = Path(tmp) / (u.CURRENT + "-" + "a" * 32)
     u.extract(archive, target)
+    if os.environ.get("PDFWORKS_VERIFY_SYSTEM_RUNTIME") == "1":
+        import re
+        marker = target / "_internal/legal/system-runtime-required.txt"
+        if marker.read_text(encoding="ascii").strip() != "vc14-x64:14.52.37029.0":
+            raise SystemExit("Missing exact system runtime requirement")
+        pattern = re.compile(r"^(msvcp140|vcruntime140|concrt140|vcomp140|ucrtbase|api-ms-win-crt-).*\.dll$", re.I)
+        if any(p.is_file() and pattern.match(p.name) for p in target.rglob("*")):
+            raise SystemExit("Unexpected bundled CRT in exact ZIP")
     icon = target / "_internal" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
     source_icon = root / "src" / "pdf_works" / "resources" / "icons" / "pdfworks.ico"
     if not icon.is_file() or icon.read_bytes() != source_icon.read_bytes():

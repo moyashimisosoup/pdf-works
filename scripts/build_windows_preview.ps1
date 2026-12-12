@@ -1,4 +1,5 @@
-param([switch]$SourceNumPy)
+param([switch]$SourceNumPy, [switch]$SystemRuntime)
+if ($SystemRuntime -and (!$SourceNumPy -or $env:GITHUB_ACTIONS -ne 'true')) { throw 'System runtime evaluation requires isolated SourceNumPy CI' }
 # Build locally, without publishing the application or uploading user files.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -66,6 +67,10 @@ if ($SourceNumPy) {
     if ($files | Where-Object { $_.Name -match '^msvcp140-[0-9a-f]+\.dll$|openblas.*\.dll$' }) {
         throw 'Source NumPy candidate still contains unresolved runtime or external BLAS'
     }
+}
+if ($SystemRuntime) {
+    & (Join-Path $PSScriptRoot 'prepare_system_runtime_evaluation.ps1')
+    $env:PDFWORKS_VERIFY_SYSTEM_RUNTIME = '1'
 }
 $exe = Join-Path $root 'output\exe-dist\PDFWorks\PDFWorks.exe'
 $info = (Get-Item -LiteralPath $exe).VersionInfo
