@@ -16,7 +16,7 @@ from evaluate_mixed_numerals import kanji
 from evaluate_mixed_numerals_stage2 import compose
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
-from pdf_works.core.smart_align.pdf_probe import analyze
+from pdf_works.core.smart_align.task import execute
 from pdf_works.core.smart_align.number_text import parse_answer_number
 from pdf_works.core.smart_align.export import fingerprint,export_reviewed
 
@@ -27,8 +27,6 @@ def main():
     p.add_argument("mnist",type=Path)
     p.add_argument("report",type=Path)
     args=p.parse_args()
-    reader=NumeralOnnx(args.model)
-    digit=MnistOnnx(args.mnist/"model.onnx",MODEL_SHA)
     images=np.frombuffer(checked(args.mnist/"images.gz",IMAGE_SHA,2_000_000)[16:],np.uint8).reshape(10000,28,28)
     labels=np.frombuffer(checked(args.mnist/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
     pools=[np.flatnonzero(labels==i) for i in range(10)]
@@ -57,8 +55,10 @@ def main():
         before=(fingerprint(ref),fingerprint(scan))
         for mode in ("kanji","mixed_pages"):
             start=time.perf_counter()
-            report=analyze(ref,[scan],tuple(map(normalize,ANCHORS)),number_roi=normalize(ROI),
-                           dpi=DPI,number_reader=partial(propose_numeral,recognizer=reader,digit_predictor=digit,mode=mode,maximum=40))
+            report=execute("analyze",dict(reference_path=ref,scan_paths=[scan],
+                reference_sha256=before[0],anchors=tuple(map(normalize,ANCHORS)),number_roi=normalize(ROI),
+                dpi=DPI,model=str(args.mnist/"model.onnx"),number_mode=mode,
+                numeral_model=str(args.model),number_maximum=40))
             count={"arabic":{"correct":0,"held":0,"wrong":0},"kanji":{"correct":0,"held":0,"wrong":0}}
             geometry=0
             rows=[]

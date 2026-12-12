@@ -18,11 +18,29 @@ def execute(action, args, progress=lambda *_:None):
         from .digits import MnistOnnx
         cfg=dict(args)
         model=cfg.pop("model",None)
+        mode=cfg.pop("number_mode","arabic")
+        numeral_model=cfg.pop("numeral_model",None)
+        maximum=cfg.pop("number_maximum",9999)
+        if mode not in ("arabic","kanji","mixed_pages"):
+            raise ValueError("unknown recognition mode")
         expected=cfg.pop("reference_sha256")
         if fingerprint(cfg["reference_path"])!=expected:
             raise ValueError("reference changed; choose it again")
-        predictor=MnistOnnx(model,MODEL_SHA256) if model else None
-        report=analyze(**cfg,predictor=predictor,progress=progress)
+        if mode=="arabic":
+            predictor=MnistOnnx(model,MODEL_SHA256) if model else None
+            report=analyze(**cfg,predictor=predictor,progress=progress)
+        else:
+            if not numeral_model:
+                raise ValueError("検証用漢数字モデルを指定してください。")
+            if mode=="mixed_pages" and not model:
+                raise ValueError("混在認識には検証済み数字モデルも必要です。")
+            from functools import partial
+            from .numerals import NumeralOnnx, propose_numeral
+            recognizer=NumeralOnnx(numeral_model)
+            predictor=MnistOnnx(model,MODEL_SHA256) if mode=="mixed_pages" else None
+            reader=partial(propose_numeral,recognizer=recognizer,digit_predictor=predictor,
+                           mode=mode,maximum=maximum)
+            report=analyze(**cfg,number_reader=reader,progress=progress)
         if report["reference_sha256"]!=expected:
             raise ValueError("reference changed; choose it again")
         return report
