@@ -96,6 +96,53 @@ def test_local_bundle_roundtrip_and_tamper(tmp_path,monkeypatch):
     predict,receipt=local_predictor(root)
     assert predict(crop,"kanji_vertical")==predict(crop,"arabic_horizontal")==predict(crop,"negative_vertical")==2
     assert receipt["vertical"]==models["vertical"]["sha256"]
+    # Exercise the actual local worker with the same verified ONNX fixtures,
+    # including a rotated PDF page, blank ROI, review gate and separate output.
+    # Constant logits test wiring only, NOT recognition accuracy.
+    import fitz
+    from pdf_works.core.smart_align.task import execute
+    from pdf_works.core.smart_align.export import fingerprint
+    height,width=720,520
+    anchors=((45,45,155,100),(350,65,465,120),(55,480,165,535),(350,600,465,655))
+    base=np.full((height,width),255,np.uint8)
+    for (x,y,xx,yy),label in zip(anchors,("FORM A","ID BOX","Q 12","END 7")):
+        cv2.rectangle(base,(x+4,y+4),(xx-5,yy-5),0,2)
+        cv2.putText(base,label,(x+7,y+32),cv2.FONT_HERSHEY_SIMPLEX,.55,0,1,cv2.LINE_AA)
+    marked=base.copy()
+    marked[211:214,230:260]=0
+    marked[226:229,230:260]=0
+    ref,scan,dest=(tmp_path/n for n in ("ref.pdf","scan.pdf","result.pdf"))
+    for path,pages in ((ref,[(base,0)]),(scan,[(marked,180),(base,0)])):
+        with fitz.open() as doc:
+            for image,angle in pages:
+                page=doc.new_page(width=width,height=height)
+                page.insert_image(page.rect,stream=cv2.imencode(".png",image)[1].tobytes())
+                page.set_rotation(angle)
+            doc.save(path)
+    original=(fingerprint(ref),fingerprint(scan))
+    progress=[]
+    args=dict(reference_path=str(ref),scan_paths=[str(scan)],
+              reference_sha256=original[0],anchors=[(x/width,y/height,xx/width,yy/height) for x,y,xx,yy in anchors],
+              number_roi=(215/width,195/height,275/width,245/height),
+              dpi=72,number_mode="sequence_local",sequence_bundle=str(root),number_maximum=40)
+    report=execute("analyze",args,lambda done,total:progress.append((done,total)))
+    assert progress==[(1,2),(2,2)]
+    assert report["experimental_sequence_receipt"]==receipt
+    assert all(p["review_required"] and p["display_points_matrix"] is not None for p in report["pages"])
+    assert report["pages"][0]["number"]["text"]=="二"
+    assert report["pages"][1]["number"]["text"] is None
+    export_args=dict(reference_path=str(ref),scan_paths=[str(scan)],report=report,
+                     reviews=[{"source":1,"page":1,"confirmed":True,"allow_paper_clipping":True}],
+                     destination=str(dest))
+    # Export signature verified separately below; incomplete review must not save.
+    from pdf_works.core.smart_align.export import export_reviewed
+    with pytest.raises(ValueError):
+        export_reviewed([str(scan)],report,export_args["reviews"],dest)
+    assert not dest.exists()
+    reviews=[{"source":1,"page":i,"confirmed":True,"allow_paper_clipping":True} for i in (2,1)]
+    assert export_reviewed([str(scan)],report,reviews,dest)["pages"]==2
+    with fitz.open(dest) as out:assert len(out)==2
+    assert (fingerprint(ref),fingerprint(scan))==original
     p=root/"sequence-horizontal.onnx"
     p.write_bytes(p.read_bytes()+b"x")
     with pytest.raises(ValueError,match="receipt mismatch"):load_bundle(root)
