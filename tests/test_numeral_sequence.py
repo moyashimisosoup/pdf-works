@@ -106,3 +106,16 @@ def test_local_bundle_roundtrip_and_tamper(tmp_path,monkeypatch):
     p=root/"sequence-horizontal.onnx"
     p.write_bytes(p.read_bytes()+b"x")
     with pytest.raises(ValueError,match="receipt mismatch"):load_bundle(root)
+
+def test_local_sequence_review_reader_preserves_and_holds():
+    from pdf_works.core.smart_align.sequence_runtime import propose_local_sequence
+    im=np.full((40,40),255,np.uint8);im[10:13,5:35]=0;im[25:28,5:35]=0
+    ref=np.full_like(im,255);before=im.copy()
+    v=lambda x:{"classwise":"二","raw":"二"}
+    h=lambda x:{}
+    r=propose_local_sequence(im,ref,v,h)
+    assert r.text=="二" and r.reason=="sequence_local_review_required"
+    assert np.array_equal(im,before)
+    assert propose_local_sequence(im,ref,v,lambda x:{"classwise":"2"}).text is None
+    assert propose_local_sequence(im,ref,v,h,maximum=1).text is None
+    assert propose_local_sequence(ref,ref,v,h).text is None

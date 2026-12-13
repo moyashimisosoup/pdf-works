@@ -177,3 +177,25 @@ def test_experimental_numeral_controls_invalidate_and_require_model(monkeypatch,
         assert win.analyze_button.isEnabled()
     finally:
         win.close()
+
+def test_local_sequence_mode_requires_bundle_and_range(monkeypatch,tmp_path):
+    app=QApplication.instance() or QApplication([])
+    win=Trial()
+    try:
+        win.reference="reference.pdf";win.reference_sha="a"*64
+        win.scans=["scan.pdf"];win.roi=(.1,.1,.2,.2)
+        index=win.number_mode.findData("sequence_local")
+        assert index>=0
+        win.number_mode.setCurrentIndex(index)
+        assert not win.analyze_button.isEnabled()
+        monkeypatch.setattr(QFileDialog,"getExistingDirectory",lambda *_:str(tmp_path))
+        win.choose_numeral_model()
+        win.maximum.setValue(40)
+        assert win.analyze_button.isEnabled()
+        sent=[]
+        monkeypatch.setattr(win,"launch",lambda action,args,callback:sent.append((action,args)))
+        win.start_analysis()
+        assert sent[0][1]["sequence_bundle"]==str(tmp_path)
+        assert sent[0][1]["number_mode"]=="sequence_local"
+        assert not win.save_button.isEnabled()
+    finally:win.close()

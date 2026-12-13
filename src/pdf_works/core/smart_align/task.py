@@ -20,8 +20,9 @@ def execute(action, args, progress=lambda *_:None):
         model=cfg.pop("model",None)
         mode=cfg.pop("number_mode","arabic")
         numeral_model=cfg.pop("numeral_model",None)
+        sequence_bundle=cfg.pop("sequence_bundle",None)
         maximum=cfg.pop("number_maximum",9999)
-        if mode not in ("arabic","kanji","mixed_pages"):
+        if mode not in ("arabic","kanji","mixed_pages","sequence_local"):
             raise ValueError("unknown recognition mode")
         expected=cfg.pop("reference_sha256")
         if fingerprint(cfg["reference_path"])!=expected:
@@ -29,6 +30,15 @@ def execute(action, args, progress=lambda *_:None):
         if mode=="arabic":
             predictor=MnistOnnx(model,MODEL_SHA256) if model else None
             report=analyze(**cfg,predictor=predictor,progress=progress)
+        elif mode=="sequence_local":
+            if not sequence_bundle:raise ValueError("ローカルCTC評価モデルのフォルダを指定してください。")
+            if not 1<=maximum<=40:raise ValueError("CTC評価は番号1〜40のみ対応します。")
+            from functools import partial
+            from .sequence_runtime import load_bundle,propose_local_sequence
+            v,h,receipt=load_bundle(sequence_bundle)
+            reader=partial(propose_local_sequence,vertical=v,horizontal=h,maximum=maximum)
+            report=analyze(**cfg,number_reader=reader,progress=progress)
+            report["experimental_sequence_receipt"]=receipt
         else:
             if not numeral_model:
                 raise ValueError("検証用漢数字モデルを指定してください。")

@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/evaluate_dedicated_numerals.py'
       - 'scripts/numeral_sequence.py'
+      - 'src/pdf_works/core/smart_align/sequence_runtime.py'
       - 'scripts/lt8_numeral_evaluation.py'
       - 'tests/test_lt8_numeral_evaluation.py'
       - 'scripts/sequence_local_bundle.py'

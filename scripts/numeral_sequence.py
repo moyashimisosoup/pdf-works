@@ -12,29 +12,7 @@ import torch
 from torch import nn
 import onnxruntime as ort
 
-KANJI="一二三四五六七八九十百千〇零"
-DIGITS="0123456789"
-OTHER="ABSO田目口日＋／×+-/.四"
-# Deduplicate; zero is CTC blank, NOT a printed character.
-ALPHABET=tuple(dict.fromkeys(KANJI+DIGITS+OTHER))
-TOKENS={ch:i+1 for i,ch in enumerate(ALPHABET)}
-INVALID=("", "A","B","S","O","田","目","口","日","+","-","/","×","1.2","3+4","2/3","A3","3A","0","41","99","二十十","四一")
-def greedy(prob):
-    """Decode literal tokens, preserve repeats separated by blank, never mask alphabet."""
-    if prob.ndim!=2 or prob.shape[1]!=len(ALPHABET)+1 or not np.isfinite(prob).all():
-        return "",0.
-    ids=prob.argmax(1)
-    text=[];scores=[];previous=-1
-    for t,i in enumerate(ids):
-        i=int(i)
-        if i!=previous:
-            if i:
-                text.append(ALPHABET[i-1]);scores.append(float(prob[t,i]))
-        elif i:
-            scores[-1]=max(scores[-1],float(prob[t,i]))
-        previous=i
-    return "".join(text),min(scores,default=0.)
-
+from pdf_works.core.smart_align.sequence_runtime import KANJI,DIGITS,OTHER,ALPHABET,TOKENS,INVALID,greedy,apply,merge_sequences
 class SequenceNet(nn.Module):
     def __init__(self,vertical):
         super().__init__()
@@ -193,23 +171,6 @@ def calibrate(readings,texts,y,valid):
     overall=select(valid_mask)
     rules={k:r for k in valid if (r:=select(pred==k))[0]}
     return overall,rules
-
-def apply(reading,valid,overall,rules):
-    text,conf,v=reading
-    if text not in valid or not math.isfinite(conf) or not math.isfinite(v):
-        return {"literal":text,"raw":None,"global":None,"classwise":None}
-    def gate(rule):
-        return text if rule and conf>=rule[1] and v>=rule[2] else None
-    return {"literal":text,"raw":text,"global":gate(overall),"classwise":gate(rules.get(text))}
-
-def merge_sequences(v,h):
-    def merge(key,guard=False):
-        a,b=v.get(key),h.get(key)
-        if a and b:return None # different script is ambiguous even for equal value
-        if guard and ((a and h.get("raw")) or (b and v.get("raw"))):return None
-        return a or b
-    return {"sequence_mixed":merge("classwise"),"sequence_mixed_guarded":merge("classwise",True),
-            "sequence_mixed_global":merge("global",True),"sequence_mixed_raw":merge("raw")}
 
 def train_sequence(direction,valid,make,train_pools,cal_pools,root,seed,normalize):
     torch.manual_seed(seed)

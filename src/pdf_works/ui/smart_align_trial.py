@@ -167,6 +167,7 @@ class Trial(QWidget):
             self.model = None
             self.model_error = str(exc)
         self.numeral_model=None
+        self.sequence_bundle=None
         self.roi=None
         self.anchors=[]
         self.report=None
@@ -195,7 +196,8 @@ class Trial(QWidget):
         # for redistribution and the real handwriting acceptance gate passes.
         self.number_mode=SoftComboBox()
         for label,value in (("アラビア数字","arabic"),("漢数字（評価）","kanji"),
-                            ("答案ごとに混在（評価）","mixed_pages")):
+                            ("答案ごとに混在（評価）","mixed_pages"),
+                            ("縦書き漢数字・通常数字 CTC（本人評価）","sequence_local")):
             self.number_mode.addItem(label,value)
         self.numeral_model_button=QPushButton("漢数字モデルを指定")
         self.numeral_row=QWidget()
@@ -311,6 +313,7 @@ class Trial(QWidget):
         self.save_button.clicked.connect(self.save)
         self.sort_mode.currentIndexChanged.connect(self.clear_reviews)
         self.maximum.valueChanged.connect(self.clear_reviews)
+        self.maximum.valueChanged.connect(lambda *_:self.update_controls())
         self.update_controls()
 
     def launch(self,action,args,callback):
@@ -366,7 +369,9 @@ class Trial(QWidget):
         mode=self.number_mode.currentData()
         self.number_mode.setEnabled(idle)
         self.numeral_model_button.setEnabled(idle and mode!="arabic")
-        available=(mode=="arabic" or bool(self.numeral_model and (mode!="mixed_pages" or self.model)))
+        self.numeral_model_button.setText("CTCモデルフォルダ" if mode=="sequence_local" else "漢数字モデルを指定")
+        available=(bool(self.sequence_bundle and self.maximum.value()<=40) if mode=="sequence_local" else
+                   mode=="arabic" or bool(self.numeral_model and (mode!="mixed_pages" or self.model)))
         self.analyze_button.setEnabled(idle and available and bool(self.reference and self.reference_sha and self.scans)
                                       and len(self.anchors) in (0,4,5,6,7,8,9,10,11,12)
                                       and (self.roi is not None or self.sort_mode.currentIndex()==1))
@@ -438,10 +443,19 @@ class Trial(QWidget):
 
     def number_mode_changed(self,*_):
         self.invalidate()
-        if self.number_mode.currentData()!="arabic":
+        if self.number_mode.currentData()=="sequence_local":
+            self.info.setText("本人評価専用（1〜40）：自分で作成したCTCモデルのフォルダを指定。全件確認。実答案の外部送信禁止。")
+        elif self.number_mode.currentData()!="arabic":
             self.info.setText("評価用：固定ハッシュのモデルを指定してください。全件の目視確認が必要です。")
 
     def choose_numeral_model(self):
+        if self.number_mode.currentData()=="sequence_local":
+            path=QFileDialog.getExistingDirectory(self,"本人作成のCTC評価モデルフォルダを指定")
+            if path:
+                self.sequence_bundle=path
+                self.invalidate()
+                self.info.setText("CTCモデル指定済み（解析時に整合性検証・全件確認）")
+            return
         path,_=QFileDialog.getOpenFileName(self,"検証済みPP-OCRv5モデルを指定","","ONNX (*.onnx)")
         if path:
             self.numeral_model=path
@@ -497,6 +511,7 @@ class Trial(QWidget):
                     reference_sha256=self.reference_sha,anchors=self.anchors or None,
                     number_roi=self.roi,model=self.model,
                     number_mode=self.number_mode.currentData(),numeral_model=self.numeral_model,
+                    sequence_bundle=self.sequence_bundle,
                     number_maximum=self.maximum.value()),self.analysis_loaded)
 
     def analysis_loaded(self,report):

@@ -54,23 +54,7 @@ def train_data(root):
         raise ValueError("invalid training length")
     return np.frombuffer(x[16:],np.uint8).reshape(-1,28,28),np.frombuffer(y[8:],np.uint8),hashes
 
-def canvas(img,width,height=32):
-    if img.ndim!=2 or not img.size:
-        raise ValueError("invalid crop")
-    ink=255-img
-    ys,xs=np.nonzero(ink>35)
-    out=np.zeros((height,width),np.float32)
-    if not len(xs):
-        return out
-    crop=ink[ys.min():ys.max()+1,xs.min():xs.max()+1]
-    h,w=crop.shape
-    scale=min((height-6)/h,(width-6)/w)
-    rw,rh=max(1,round(w*scale)),max(1,round(h*scale))
-    res=cv2.resize(crop,(rw,rh),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)/255.
-    y,x=(height-rh)//2,(width-rw)//2
-    out[y:y+rh,x:x+rw]=res
-    return out
-
+from pdf_works.core.smart_align.sequence_runtime import canvas
 def augment(img,rng):
     h,w=img.shape
     m=cv2.getRotationMatrix2D((w/2,h/2),float(rng.uniform(-9,9)),float(rng.uniform(.85,1.1)))
