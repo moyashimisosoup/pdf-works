@@ -53,27 +53,59 @@ class LT8:
         p=logits[0].astype(np.float64);p=np.exp(p-p.max());p/=p.sum()
         i=int(p.argmax());return self.chars[i],float(p[i])
 
-def recognize_vertical(img,predict,minimum=.7):
-    # Existing ink-conserving partition enumerator; no whole-line LT8 call.
-    # Keep paper margin for a single stroke: tight crops can be all ink.
-    if ink_bbox(img) is None:return None
-    candidates=set();cache={}
-    for parts in partitions(img):
-        chars=[]
+def vertical_diagnostics(img,predict,levels=(.5,.7,.85)):
+    """One unrestricted inference per distinct tile; compare predeclared thresholds.
+    All ink retained by partitioning; never choose a reading by ground truth.
+    A rejected or ambiguous hypothesis is not silently converted into a numeral.
+    """
+    if ink_bbox(img) is None:return {"candidates":{},"reason":"blank_or_no_ink"}
+    hypotheses=partitions(img)
+    if not hypotheses:return {"candidates":{},"reason":"no_partition"}
+    levels=tuple(sorted(set(levels)|{.7}))
+    candidates={level:set() for level in levels};cache={}
+    invalid_top=0;low=0
+    paper=int(np.percentile(img,90))
+    for parts in hypotheses:
+        chars=[];scores=[]
         for part in parts:
-            # pad with estimated original paper, not the median of a tight ink crop
-            paper=int(np.percentile(img,90))
             pad=max(4,round(max(part.shape)*.2))
             patch=np.pad(part,pad,constant_values=paper)
             key=(patch.shape,patch.tobytes())
             if key not in cache:cache[key]=predict(patch)
             c,p=cache[key]
-            if c not in CHARS or not math.isfinite(p) or not minimum<=p<=1:break
-            chars.append(c)
-        if len(chars)==len(parts):
-            text="".join(chars)
-            if text in VALID:candidates.add(text)
-    return next(iter(candidates)) if len(candidates)==1 else None
+            if c not in CHARS or not math.isfinite(p) or not 0<=p<=1:
+                invalid_top+=1;break
+            chars.append(c);scores.append(p)
+        if len(chars)!=len(parts):continue
+        text="".join(chars)
+        if text not in VALID:continue
+        if min(scores)<.7:low+=1
+        for level in levels:
+            if min(scores)>=level:candidates[level].add(text)
+    main=candidates[.7]
+    reason=("unique" if len(main)==1 else "ambiguous" if len(main)>1 else
+            "low_confidence" if low else "non_numeral_or_grammar" if invalid_top else "invalid_grammar")
+    return {"candidates":{str(k):sorted(v) for k,v in candidates.items()},"reason":reason}
+
+def unique(d,level):
+    items=d.get("candidates",{}).get(str(level),[])
+    return items[0] if len(items)==1 else None
+
+def recognize_vertical(img,predict,minimum=.7):
+    if not math.isfinite(minimum) or not 0<=minimum<=1:return None
+    return unique(vertical_diagnostics(img,predict,levels=(minimum,.7)),minimum)
+
+def fixed_routes(d,baseline):
+    lo,mid,hi=(unique(d,t) for t in (.5,.7,.85))
+    # Stage9 remains separate; an explicit different spelling is not agreement.
+    arabic=baseline if baseline and baseline.isascii() and baseline.isdigit() and 1<=int(baseline)<=40 else None
+    # If any .5 hypothesis exists, don't treat the input as unambiguously Arabic.
+    any_vertical=bool(d.get("candidates",{}).get("0.5"))
+    mixed=mid if mid and not arabic else arabic if arabic and not any_vertical else None
+    return {"lt8_fixed_50":lo,"lt8_fixed_70":mid,"lt8_fixed_85":hi,
+            "lt8_fixed_baseline_agree":mid if mid and mid==baseline else None,
+            "lt8_fixed_mixed":mixed,
+            "lt8_fixed_mixed_guard":mixed if not baseline or baseline==mixed else None}
 
 def combine(literal,v,h,baseline):
     # Each route is diagnostic, not a shipping choice. Do not force-match scripts.

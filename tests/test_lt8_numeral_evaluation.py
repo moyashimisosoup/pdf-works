@@ -25,3 +25,22 @@ def test_conflicts():
     assert combine("二",{"raw":"二","classwise":"二"},{},"三")["lt8_mixed_baseline_guard"] is None
     assert combine(None,{},{"classwise":"2"},None)["lt8_mixed_agree"]=="2"
     with pytest.raises(ValueError):read_labels(b"[]")
+
+def test_fixed_routes_and_thresholds():
+    from lt8_numeral_evaluation import vertical_diagnostics,fixed_routes
+    a=np.full((40,80),255,np.uint8);a[18:22,8:72]=0
+    calls=[]
+    def model(im):
+        calls.append(im.shape)
+        return "一",.75
+    d=vertical_diagnostics(a,model)
+    assert len(calls)==1
+    assert d["reason"]=="unique"
+    assert fixed_routes(d,None)["lt8_fixed_70"]=="一"
+    assert fixed_routes(d,None)["lt8_fixed_85"] is None
+    assert fixed_routes(d,"1")["lt8_fixed_mixed"] is None
+    assert fixed_routes(d,"二")["lt8_fixed_mixed_guard"] is None
+    assert fixed_routes({"candidates":{},"reason":"blank_or_no_ink"},"12")["lt8_fixed_mixed"]=="12"
+    ambiguous={"candidates":{"0.5":["一","二"],"0.7":["一","二"],"0.85":["一"]},"reason":"ambiguous"}
+    assert fixed_routes(ambiguous,"1")["lt8_fixed_mixed"] is None
+    assert recognize_vertical(a,lambda im:("一",.75),.76) is None

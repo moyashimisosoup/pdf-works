@@ -25,7 +25,7 @@ from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
 from vertical_numeral_evidence import vertical_evidence
 from numeral_sequence import train_sequence,merge_sequences
 from sequence_local_bundle import export_bundle, sequence_views
-from lt8_numeral_evaluation import LT8, recognize_vertical, combine
+from lt8_numeral_evaluation import LT8, recognize_vertical, combine, vertical_diagnostics, fixed_routes
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -343,8 +343,10 @@ def main():
     p.add_argument('--sequence-only',action='store_true',help='Compare sequence models without retraining older classifiers')
     p.add_argument('--local-sequence-bundle',type=Path,help='Explicit local-only experimental ONNX export outside checkout')
     p.add_argument('--lt8-directory',type=Path,help='Pinned public LT8 model, evaluation only; requires --sequence-only')
+    p.add_argument('--lt8-only',action='store_true',help='Fixed public model and baseline only; no training')
     a=p.parse_args()
-    if a.lt8_directory and not a.sequence_only:p.error('--lt8-directory requires --sequence-only')
+    if a.lt8_only and (not a.lt8_directory or a.sequence_only or a.local_sequence_bundle):p.error('--lt8-only requires --lt8-directory and excludes training/export')
+    if a.lt8_directory and not (a.sequence_only or a.lt8_only):p.error('--lt8-directory requires --sequence-only or --lt8-only')
     lt8=LT8(a.lt8_directory) if a.lt8_directory else None
     if a.local_sequence_bundle is not None:
         from sequence_local_bundle import check_local_destination
@@ -357,17 +359,20 @@ def main():
     torch.set_num_interop_threads(1)
     torch.backends.mkldnn.enabled=False
     torch.use_deterministic_algorithms(True)
-    x,y,hashes=train_data(a.data)
-    rng=np.random.default_rng(11005)
-    pools=[];calpools=[]
-    for digit in range(10):
-        ids=rng.permutation(np.flatnonzero(y==digit))
-        pools.append(ids[500:]);calpools.append(ids[:500])
-        assert not set(pools[-1])&set(calpools[-1])
+    x=y=None;hashes={};pools=[];calpools=[]
+    if not a.lt8_only:
+        x,y,hashes=train_data(a.data)
+        rng=np.random.default_rng(11005)
+        for digit in range(10):
+            ids=rng.permutation(np.flatnonzero(y==digit))
+            pools.append(ids[500:]);calpools.append(ids[:500])
+            assert not set(pools[-1])&set(calpools[-1])
     font=ImageFont.truetype(str(a.font),52)
     with tempfile.TemporaryDirectory(prefix="app005-dedicated-") as tmp:
         root=Path(tmp)
-        if a.sequence_only:
+        if a.lt8_only:
+            gm=lm=vm=vbm=svm=shm=None
+        elif a.sequence_only:
             def make(text,orientation,pool,rng):
                 img=vertical_sample(text,x,pool,font,rng) if orientation=="vertical" else sample(text,x,pool,font,rng)
                 img=augment(img,rng) if orientation=="vertical" else img
@@ -388,13 +393,28 @@ def main():
         labels=np.frombuffer(checked(a.data/"labels.gz",LABEL_SHA,10_000)[8:],np.uint8)
         tp=[np.flatnonzero(labels==i) for i in range(10)]
         ch=NumeralOnnx(a.ch);mn=MnistOnnx(a.data/"model.onnx",MODEL_SHA)
-        stats={}; timings=Counter(); vertical_errors=Counter()
+        stats={}; timings=Counter(); vertical_errors=Counter();lt8_reasons=Counter();lt8_errors=Counter();corpus_digest=hashlib.sha256()
         def record(suite,group,expected,img,ref):
             base=propose_numeral(img,ref,ch,mn,maximum=40)
             paper=float(np.percentile(ref,90))
             mask=cv2.dilate((ref.astype(np.float32)<paper-35).astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)
             clean=img.copy();clean[mask]=np.uint8(np.percentile(img,90))
+            corpus_digest.update(str((suite,group,expected,img.shape,ref.shape)).encode("utf-8"))
+            corpus_digest.update(img.tobytes());corpus_digest.update(ref.tobytes())
             t0=time.perf_counter()
+            if a.lt8_only:
+                diagnostic=vertical_diagnostics(clean,lt8) if mask.mean()<=.4 else {"candidates":{},"reason":"reference_mask"}
+                timings["lt8_seconds"]+=time.perf_counter()-t0
+                vals={"stage9":base.text,**fixed_routes(diagnostic,base.text)}
+                lt8_reasons[f"{suite}/{group}/{diagnostic['reason']}"]+=1
+                for name,txt in vals.items():
+                    n=value(txt)
+                    c=stats.setdefault(suite,{}).setdefault(name,{}).setdefault(group,Counter(total=0,correct=0,held=0,wrong=0))
+                    state="held" if n is None else "correct" if expected is not None and n==expected else "wrong"
+                    c["total"]+=1;c[state]+=1
+                    if name!="stage9" and state!="correct":
+                        lt8_errors[f"{suite}/{group}/{name}/{expected}/{txt or 'HOLD'}"]+=1
+                return base
             if a.sequence_only:
                 vread=seq_v(clean) if mask.mean()<=.4 else {}
                 hread=seq_h(clean) if mask.mean()<=.4 else {}
@@ -590,6 +610,8 @@ def main():
                     train_hashes=hashes,glyph=gm,line=lm,vertical=vm,vertical_b=vbm,sequence_vertical=svm,sequence_horizontal=shm,stats=stats,timings=timings,vertical_errors=vertical_errors,
                     geometry=40,vertical_geometry=60,source_preserved=True,
                     lt8=lt8.receipt if lt8 is not None else None,
+                    mode="fixed_lt8_no_training" if a.lt8_only else "trained_comparison",corpus_sha256=corpus_digest.hexdigest(),
+                    lt8_reasons=lt8_reasons,lt8_errors=lt8_errors,
                     runtime=dict(torch=torch.__version__,opencv=cv2.__version__,numpy=np.__version__,threads=torch.get_num_threads(),mkldnn=torch.backends.mkldnn.enabled))
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         if a.local_sequence_bundle is not None:
