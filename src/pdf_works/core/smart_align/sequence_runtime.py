@@ -142,6 +142,8 @@ def propose_local_sequence(roi,reference,vertical,horizontal,maximum=40):
     v,h=vertical(clean),horizontal(clean)
     text=merge_sequences(v,h)["sequence_mixed"]
     if text is None:return DigitSuggestion(None,(),"sequence_uncertain_or_conflict")
-    n=parse_answer_number(text,maximum=maximum)
-    if n is None:return DigitSuggestion(None,(),"sequence_out_of_range")
+    try:
+        parse_answer_number(text,maximum=maximum)
+    except ValueError:
+        return DigitSuggestion(None,(),"sequence_out_of_range")
     return DigitSuggestion(text,(),"sequence_local_review_required")
