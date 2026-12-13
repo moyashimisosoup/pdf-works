@@ -127,8 +127,8 @@ def load_bundle(bundle):
 def local_predictor(bundle):
     import cv2
     from numeral_sequence import merge_sequences
-    from pdf_works.core.smart_align.number_text import parse_answer_number
     v,h,receipt=load_bundle(bundle)
+    from pdf_works.core.smart_align.number_text import parse_answer_number
     def predict(path,group):
         # Ignore group: run both orientations on identical pixels.
         if Path(path).stat().st_size>10_000_000:raise ValueError("oversize local image")

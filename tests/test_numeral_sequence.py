@@ -64,3 +64,45 @@ def test_local_bundle_destination_guard(tmp_path,monkeypatch):
     monkeypatch.delenv("CI",raising=False);monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
     assert check_local_destination(tmp_path/"new")==tmp_path/"new"
     with pytest.raises(FileExistsError):check_local_destination(tmp_path)
+
+def test_local_bundle_roundtrip_and_tamper(tmp_path,monkeypatch):
+    # Constant synthetic ONNX fixtures only, never trained weights or real crops.
+    import hashlib
+    import json
+    import cv2
+    import onnx
+    from onnx import helper,TensorProto,numpy_helper
+    import pytest
+    from sequence_local_bundle import load_bundle,local_predictor
+    root=tmp_path/"fixture";root.mkdir()
+    models={}
+    for direction,shape in (("vertical",[1,1,160,48]),("horizontal",[1,1,48,160])):
+        logits=np.full((1,40,len(ALPHABET)+1),-15,np.float32)
+        logits[:,:,0]=15
+        if direction=="vertical":
+            logits[0,10,0]=-15
+            logits[0,10,TOKENS["二"]]=15
+        v=np.array([15.],np.float32)
+        graph=helper.make_graph([
+            helper.make_node("Constant",[],["logits"],value=numpy_helper.from_array(logits)),
+            helper.make_node("Constant",[],["validity"],value=numpy_helper.from_array(v))
+        ],"synthetic_fixture",[helper.make_tensor_value_info("ink",TensorProto.FLOAT,shape)],
+        [helper.make_tensor_value_info("logits",TensorProto.FLOAT,list(logits.shape)),
+         helper.make_tensor_value_info("validity",TensorProto.FLOAT,[1])])
+        model=helper.make_model(graph,opset_imports=[helper.make_opsetid("",17)])
+        model.ir_version=10
+        raw=model.SerializeToString()
+        (root/f"sequence-{direction}.onnx").write_bytes(raw)
+        models[direction]={"direction":direction,"alphabet":list(ALPHABET),"bytes":len(raw),
+            "sha256":hashlib.sha256(raw).hexdigest(),"onnx_parity":True,"global_rule":[0,1.1,1.1],
+            "classwise_rules":{"二":[6,.8,.8]} if direction=="vertical" else {}}
+    (root/"receipt.json").write_text(json.dumps({"schema":1,"models":models}),encoding="utf-8")
+    crop=tmp_path/"synthetic.png"
+    im=np.full((40,40),255,np.uint8);im[10:13,5:35]=0;im[25:28,5:35]=0
+    assert cv2.imwrite(str(crop),im)
+    predict,receipt=local_predictor(root)
+    assert predict(crop,"kanji_vertical")==predict(crop,"arabic_horizontal")==predict(crop,"negative_vertical")==2
+    assert receipt["vertical"]==models["vertical"]["sha256"]
+    p=root/"sequence-horizontal.onnx"
+    p.write_bytes(p.read_bytes()+b"x")
+    with pytest.raises(ValueError,match="receipt mismatch"):load_bundle(root)
