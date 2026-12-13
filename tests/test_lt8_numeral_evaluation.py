@@ -2,6 +2,7 @@ from pathlib import Path
 import sys
 import numpy as np
 import pytest
+pytest.importorskip("PIL",reason="isolated LT8 research dependency")
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from lt8_numeral_evaluation import prepare,recognize_vertical,combine,read_labels
 
