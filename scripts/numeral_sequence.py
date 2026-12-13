@@ -7,6 +7,7 @@ from collections import Counter
 import hashlib
 import math
 import numpy as np
+import cv2
 import torch
 from torch import nn
 import onnxruntime as ort
@@ -70,25 +71,99 @@ def negative_text(valid,other,rng):
         if bad not in valid:return bad
     return "百千"
 
+def aligned_sample(text,direction,make,pools,rng):
+    """Compose upright glyphs with known centers, only for synthetic training.
+    Normalize the full row/column once; derive center labels in the same frame.
+    No evaluation labels or forced segmentation during inference.
+    """
+    width,height=(48,160) if direction=="vertical" else (160,48)
+    vertical=direction=="vertical"
+    parts=[]
+    for ch in text:
+        im=make(ch,direction,pools,rng)
+        yy,xx=np.nonzero(im<220)
+        if not len(xx):
+            # An unrenderable glyph is not a legitimate labelled image.
+            return None
+        crop=im[yy.min():yy.max()+1,xx.min():xx.max()+1]
+        h,w=crop.shape
+        scale=float(rng.uniform(32,42))/max(h,w)
+        patch=cv2.resize(crop,(max(1,round(w*scale)),max(1,round(h*scale))))
+        parts.append(patch)
+    if not parts:
+        return np.zeros((height,width),np.float32),np.zeros(40,np.int64)
+    # Keep glyphs upright, variable gaps and off-axis drift.
+    # Coordinates are known before a single uniform resize into the network frame.
+    positions=[];cursor=0
+    for patch in parts:
+        h,w=patch.shape
+        off=int(rng.integers(-4,5))
+        positions.append((cursor,off))
+        cursor+=(h if vertical else w)+int(rng.integers(5,16))
+    long=cursor+8
+    raw=np.full((long,56) if vertical else (56,long),255,np.uint8)
+    centers=[]
+    for patch,(pos,off),ch in zip(parts,positions,text):
+        h,w=patch.shape
+        y,x=(pos+4,(56-w)//2+off) if vertical else ((56-h)//2+off,pos+4)
+        raw[y:y+h,x:x+w]=np.minimum(raw[y:y+h,x:x+w],patch)
+        centers.append((y+(h-1)/2 if vertical else x+(w-1)/2,TOKENS[ch]))
+    yy,xx=np.nonzero(raw<220)
+    y0,y1,x0,x1=yy.min(),yy.max()+1,xx.min(),xx.max()+1
+    crop=raw[y0:y1,x0:x1];h,w=crop.shape
+    scale=min((height-6)/h,(width-6)/w)
+    rw,rh=max(1,round(w*scale)),max(1,round(h*scale))
+    dest=cv2.resize(crop,(rw,rh),interpolation=cv2.INTER_AREA if scale<1 else cv2.INTER_LINEAR)
+    x,y=(width-rw)//2,(height-rh)//2
+    out=np.zeros((height,width),np.float32)
+    out[y:y+rh,x:x+rw]=(255-dest)/255.
+    targets=np.full(40,-100,np.int64)
+    # Labels only at token centers; don't mistake internal stroke gaps for blanks.
+    for pos,token in centers:
+        axis=(y+(pos-y0+.5)*rh/h-.5) if vertical else (x+(pos-x0+.5)*rw/w-.5)
+        t=int(np.clip(round((axis-1.5)/4),0,39))
+        if targets[t]!=-100:return None
+        targets[t]=token
+    # Blank supervision at the padded ends only, if safely separated.
+    if targets[0]==-100:targets[0]=0
+    if targets[-1]==-100:targets[-1]=0
+    return out,targets
+
 def make_data(direction,valid,make,pools,seed,count,neg_count,normalize):
     rng=np.random.default_rng(seed)
     other=[str(n) for n in range(1,41)] if direction=="vertical" else [
         (KANJI[n-1] if n<10 else (KANJI[n//10-1] if n//10>1 else "")+"十"+(KANJI[n%10-1] if n%10 else "")) for n in range(1,41)]
     width,height=(48,160) if direction=="vertical" else (160,48)
-    xx=[];texts=[];yy=[]
-    def add(text,ori,good):
-        im=make(text,ori,pools,rng)
-        xx.append(normalize(im,width,height))
-        texts.append(text);yy.append(float(good))
+    xx=[];texts=[];yy=[];axes=[];alignment=[]
+    def add(text,ori,good,aligned):
+        # CTC cannot describe a different traversal axis. Such images only
+        # train the independent validity head, never a contradictory transcript.
+        same=ori==direction
+        a=aligned_sample(text,direction,make,pools,rng) if same and aligned else None
+        if a is None:
+            im=make(text,ori,pools,rng)
+            data=normalize(im,width,height)
+            target=np.full(40,-100,np.int64)
+        else:
+            data,target=a
+        xx.append(data);texts.append(text);yy.append(float(good))
+        axes.append(same);alignment.append(target)
     for text in valid:
-        for _ in range(count):add(text,direction,True)
+        for i in range(count):add(text,direction,True,i%3!=0)
     for j in range(neg_count):
         text=INVALID[j%len(INVALID)] if j%3==0 else negative_text(valid,other,rng)
         if text in valid:text=negative_text(valid,other,rng)
-        # Competing orientation/script and actual invalid literal sequences.
-        ori=direction if j%3 else ("horizontal" if direction=="vertical" else "vertical")
-        add(text,ori,False)
-    return torch.from_numpy(np.stack(xx)[:,None]),texts,torch.tensor(yy,dtype=torch.float32)
+        ori=direction if j%4 else ("horizontal" if direction=="vertical" else "vertical")
+        add(text,ori,False,j%3!=0)
+    return (torch.from_numpy(np.stack(xx)[:,None]),texts,torch.tensor(yy,dtype=torch.float32),
+            torch.tensor(axes,dtype=torch.bool),torch.from_numpy(np.stack(alignment)))
+
+def input_digest(x,texts,y,axes,alignment):
+    import json
+    h=hashlib.sha256()
+    for t in (x,y,axes,alignment):h.update(t.contiguous().numpy().tobytes())
+    h.update(json.dumps(texts,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+    return h.hexdigest()
 
 def collect(model,x):
     probs=[];valids=[]
@@ -138,23 +213,35 @@ def merge_sequences(v,h):
 
 def train_sequence(direction,valid,make,train_pools,cal_pools,root,seed,normalize):
     torch.manual_seed(seed)
-    x,texts,y=make_data(direction,valid,make,train_pools,seed,160,3200,normalize)
-    cx,ct,cy=make_data(direction,valid,make,cal_pools,seed+1,45,1200,normalize)
+    x,texts,y,axes,alignment=make_data(direction,valid,make,train_pools,seed,160,3200,normalize)
+    cx,ct,cy,caxes,calign=make_data(direction,valid,make,cal_pools,seed+1,45,1200,normalize)
+    train_digest=input_digest(x,texts,y,axes,alignment)
+    calibration_digest=input_digest(cx,ct,cy,caxes,calign)
     model=SequenceNet(direction=="vertical")
+    init_digest=hashlib.sha256(b"".join(t.detach().contiguous().numpy().tobytes() for t in model.state_dict().values())).hexdigest()
     opt=torch.optim.AdamW(model.parameters(),lr=.001)
     gen=torch.Generator().manual_seed(seed)
     model.train()
-    for epoch in range(10):
-        for ids in torch.randperm(len(x),generator=gen).split(96):
-            bx=x[ids];by=y[ids];bt=[texts[int(i)] for i in ids]
-            targets=torch.tensor([TOKENS[ch] for text in bt for ch in text],dtype=torch.long)
-            lengths=torch.tensor([len(t) for t in bt],dtype=torch.long)
+    for epoch in range(12):
+        # Curriculum: first learn aligned valid strings, then all negative
+        # examples and unaligned views. The holdout is never used here.
+        pool=torch.nonzero(y>0,as_tuple=False).flatten() if epoch<3 else torch.arange(len(x))
+        for ids in pool[torch.randperm(len(pool),generator=gen)].split(96):
+            bx=x[ids];by=y[ids];active=axes[ids]
             opt.zero_grad()
             logits,v=model(bx)
-            steps=torch.full((len(ids),),logits.shape[1],dtype=torch.long)
-            loss=nn.functional.ctc_loss(logits.log_softmax(-1).transpose(0,1),targets,steps,lengths,
+            loss=.7*nn.functional.binary_cross_entropy_with_logits(v,by)
+            if active.any():
+                active_ids=ids[active]
+                bt=[texts[int(i)] for i in active_ids]
+                targets=torch.tensor([TOKENS[ch] for text in bt for ch in text],dtype=torch.long)
+                lengths=torch.tensor([len(t) for t in bt],dtype=torch.long)
+                steps=torch.full((len(bt),),logits.shape[1],dtype=torch.long)
+                loss=loss+nn.functional.ctc_loss(logits[active].log_softmax(-1).transpose(0,1),targets,steps,lengths,
                                         blank=0,reduction="mean",zero_infinity=False)
-            loss=loss+.7*nn.functional.binary_cross_entropy_with_logits(v,by)
+            aux=alignment[ids]
+            if (aux!=-100).any():
+                loss=loss+.45*nn.functional.cross_entropy(logits.reshape(-1,logits.shape[-1]),aux.reshape(-1),ignore_index=-100)
             if not torch.isfinite(loss):raise ValueError("nonfinite CTC loss")
             loss.backward();nn.utils.clip_grad_norm_(model.parameters(),5.);opt.step()
         print("sequence train",direction,epoch+1,float(loss.detach()),flush=True)
@@ -187,6 +274,10 @@ def train_sequence(direction,valid,make,train_pools,cal_pools,root,seed,normaliz
         return apply((text,conf,valid_prob),valid,overall,rules)
     meta=dict(direction=direction,alphabet=ALPHABET,train_count=len(y),calibration_count=len(cy),
               raw_literal_correct=sum(r[0]==t for r,t in zip(readings,ct)),
+              raw_positive_correct=sum(r[0]==t and bool(y) for r,t,y in zip(readings,ct,cy)),
+              positive_calibration_count=int(cy.sum()),
+              train_tensor_sha256=train_digest,calibration_tensor_sha256=calibration_digest,initial_weights_sha256=init_digest,
+              alignment_frames=int((alignment!=-100).sum()),ctc_active_examples=int(axes.sum()),
               classwise_calibration_correct=good,global_rule=overall,classwise_rules=rules,
               bytes=path.stat().st_size,sha256=hashlib.sha256(path.read_bytes()).hexdigest(),onnx_parity=True)
     return predict,meta
