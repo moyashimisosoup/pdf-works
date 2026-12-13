@@ -150,9 +150,10 @@ class Canvas(QWidget):
 
 
 class Trial(QWidget):
-    def __init__(self, parent=None, *, initial_scans=(), integrated=False):
+    def __init__(self, parent=None, *, initial_scans=(), integrated=False, local_ctc_evaluation=False):
         super().__init__(parent)
         self.integrated=integrated
+        self.local_ctc_evaluation=bool(local_ctc_evaluation and not integrated)
         self.output_path=None
         self.setWindowTitle("PDF Works | 答案自動整列・試験版")
         self.setStyleSheet(BUTTON_STYLE)
@@ -208,7 +209,7 @@ class Trial(QWidget):
         nr.addWidget(self.numeral_model_button)
         nr.addStretch()
         root.addWidget(self.numeral_row)
-        self.numeral_row.setVisible(not getattr(sys,"frozen",False))
+        self.numeral_row.setVisible(not getattr(sys,"frozen",False) or self.local_ctc_evaluation)
         self.info=QLabel("答案PDFを引き継ぎました。未記入の見本PDFを選択してください。" if self.scans else "未記入の見本PDFを選択してください。")
         self.info.setTextFormat(Qt.TextFormat.PlainText)
         self.info.setWordWrap(True)
@@ -725,10 +726,12 @@ class Trial(QWidget):
             event.accept()
 
 
-def main():
+def main(*,local_ctc_evaluation=False):
     mp.freeze_support()
     app=QApplication([])
-    window=Trial()
+    window=Trial(local_ctc_evaluation=local_ctc_evaluation)
+    if local_ctc_evaluation:
+        window.number_mode.setCurrentIndex(window.number_mode.findData("sequence_local"))
     window.show()
     return app.exec()
 

@@ -199,3 +199,16 @@ def test_local_sequence_mode_requires_bundle_and_range(monkeypatch,tmp_path):
         assert sent[0][1]["number_mode"]=="sequence_local"
         assert not win.save_button.isEnabled()
     finally:win.close()
+
+def test_frozen_ctc_evaluation_visibility_is_explicit(monkeypatch):
+    import sys
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setattr(sys,"frozen",True,raising=False)
+    normal=Trial();local=Trial(local_ctc_evaluation=True)
+    integrated=Trial(integrated=True,local_ctc_evaluation=True)
+    try:
+        assert normal.numeral_row.isHidden()
+        assert not local.numeral_row.isHidden()
+        assert integrated.numeral_row.isHidden()
+    finally:
+        normal.close();local.close();integrated.close()

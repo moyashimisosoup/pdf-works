@@ -53,3 +53,6 @@ Python 3.12 x64を用意し、MNIST、MNIST-12、PP-OCRv5、Zen Maru Gothicの�
 ./scripts/prepare_local_ctc.ps1 -WorkDirectory "C:\local-eval\ctc-v1" -AcceptResearchTerms
 ```
 初回だけネット接続とCPU学習が必要。既存インストール先・既存Python環境・既存ファイルを上書きしない。公開MNIST等の取得と人工726件の試験だけを実行し、ETL・LT8・実答案は取得しない。合成試験とONNX照合に成功すると指定フォルダ内の sequence-model に本人用モデルを作る。これは配布・精度合格の意味ではない。実行時は start-smart-align.cmd で起動し、このフォルダを指定する。PowerShell実行ポリシーを変更しない。失敗時は別の新規ディレクトリを指定し、既存成果を保全する。Windows実機での手順は未検収。
+
+### 独立EXEによる本人CTC評価（Stage 22）
+ソース評価と同じローカルモデルを、自己ビルドした独立EXEでも指定できるようにする。別展開したPR #44のソースで `./scripts/build_smart_align_preview.ps1` を実行し、生成後に PowerShell で `& ./output/smart-align-dist/PDFWorks/PDFWorks.exe --local-ctc-evaluation` と明示起動する。通常の本体EXEではこの評価モードを表示しない。モデルは前項の本人作成フォルダを指定し、成人協力者の人工答案で全件確認。自己ビルド用、第三者配布・モデル同梱なし。CIの定数ONNX試験は接続検証であり精度検証ではない。実機検収未完了。

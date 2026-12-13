@@ -5,6 +5,7 @@ on:
       - 'src/pdf_works/core/smart_align/**'
       - 'src/pdf_works/ui/smart_align_trial.py'
       - 'scripts/run_smart_align.py'
+      - 'scripts/create_ctc_smoke_fixture.py'
       - 'scripts/build_smart_align_preview.ps1'
       - 'scripts/collect_smart_align_notices.py'
       - 'scripts/smart_align_constraints.txt'
@@ -44,6 +45,25 @@ jobs:
           if (-not $proc.WaitForExit(120000)) { $proc.Kill(); throw 'Frozen model smoke timed out' }
           if ($proc.ExitCode -ne 0) { throw "Frozen model smoke failed: $($proc.ExitCode)" }
           Write-Host 'Frozen public model inference, preview, export and original integrity verified.'
+      - name: Verify frozen standalone CTC evaluation (synthetic wiring only)
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: |
+          $python = (Resolve-Path 'output/smart-align-build-env/Scripts/python.exe').Path
+          # Install fixture generator AFTER freezing. Not bundled in the EXE.
+          & $python -m pip install onnx==1.18.0
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture generator dependency failed' }
+          $fixture = Join-Path $env:RUNNER_TEMP 'smart-align-ctc-fixture'
+          & $python scripts/create_ctc_smoke_fixture.py $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture generation failed' }
+          $exe = (Resolve-Path 'output/smart-align-dist/PDFWorks/PDFWorks.exe').Path
+          $argsQuoted = '--smoke-local-sequence "' + $fixture + '"'
+          $proc = Start-Process -FilePath $exe -ArgumentList $argsQuoted -PassThru
+          if (-not $proc.WaitForExit(150000)) { $proc.Kill(); throw 'Frozen CTC smoke timed out' }
+          if ($proc.ExitCode -ne 0) { throw "Frozen CTC smoke failed: $($proc.ExitCode)" }
+          Write-Host 'Frozen standalone CTC mode, recognition wiring, blank hold, preview, separate export and originals verified.'
       - name: Display dependency notice inventory
         shell: pwsh
         run: Get-Content output/smart-align-dist/PDFWorks/_internal/legal/dependency-inventory.json
