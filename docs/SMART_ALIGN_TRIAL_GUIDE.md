@@ -46,3 +46,10 @@ PR #42の内蔵モデル候補で start-pdf-works-local-preview.cmd を使用す
 
 ## 縦書きCTC本人評価（PR #44）
 現行公開版とは別のソース評価版です。PR #44 evaluation/app005-mixed-numerals-v1 の別フォルダで、docs/SMART_ALIGN_LOCAL_HANDWRITING_VALIDATION.md の Stage 16a に従い、自分で学習したCTCモデルを用意してください。起動は start-smart-align.cmd。番号認識「縦書き漢数字・通常数字 CTC（本人評価）」→ CTCモデルフォルダ → receipt.json と2つのONNXがあるローカルフォルダを選択。1〜40の範囲のみ。最初は成人協力者の架空答案5〜10枚、全件目視確認、別名保存。実答案、モデル、番号データの外部送信なし。評価版の自動認識率は未達、一般配布・製品同梱はしない。既存公開版はそのまま。
+
+### モデル準備の一括手順（本人PCのみ）
+Python 3.12 x64を用意し、MNIST、MNIST-12、PP-OCRv5、Zen Maru Gothicの利用条件を確認したうえで、PowerShellを別展開したソースの直下で開き、次を実行する（新規のローカル作業フォルダを指定する）。
+```powershell
+./scripts/prepare_local_ctc.ps1 -WorkDirectory "C:\local-eval\ctc-v1" -AcceptResearchTerms
+```
+初回だけネット接続とCPU学習が必要。既存インストール先・既存Python環境・既存ファイルを上書きしない。公開MNIST等の取得と人工726件の試験だけを実行し、ETL・LT8・実答案は取得しない。合成試験とONNX照合に成功すると指定フォルダ内の sequence-model に本人用モデルを作る。これは配布・精度合格の意味ではない。実行時は start-smart-align.cmd で起動し、このフォルダを指定する。PowerShell実行ポリシーを変更しない。失敗時は別の新規ディレクトリを指定し、既存成果を保全する。Windows実機での手順は未検収。
