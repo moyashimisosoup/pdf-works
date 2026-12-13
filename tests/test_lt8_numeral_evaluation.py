@@ -44,3 +44,25 @@ def test_fixed_routes_and_thresholds():
     ambiguous={"candidates":{"0.5":["一","二"],"0.7":["一","二"],"0.85":["一"]},"reason":"ambiguous"}
     assert fixed_routes(ambiguous,"1")["lt8_fixed_mixed"] is None
     assert recognize_vertical(a,lambda im:("一",.75),.76) is None
+
+def test_layout_views_conflict_holds_and_no_duplicate_vote():
+    from lt8_numeral_evaluation import layout_views,vertical_diagnostics,deskew_view
+    a=np.full((40,80),255,np.uint8);a[18:22,8:72]=0
+    model=lambda im:("一",.91)
+    base=vertical_diagnostics(a,model)
+    rotated,angle=deskew_view(a)
+    assert angle==0 and np.array_equal(rotated,a)
+    assert layout_views(a,model,base)["lt8_layout_consensus"]=="一"
+    different=lambda im:("二",.91)
+    assert layout_views(a,different,base)["lt8_layout_support"] is None
+    assert all(v is None for v in layout_views(None,model,base).values())
+
+def test_glyph_diagnostics_never_rescue_top5():
+    from lt8_numeral_evaluation import glyph_benchmark
+    a=np.full((40,80),255,np.uint8);a[18:22,8:72]=0
+    class Fake:
+        def top(self,img):return [("ニ",.9),("二",.05)]
+    result=glyph_benchmark([("二","procedural",a),("ニ","negative",a)],Fake())
+    assert result["counts"]["procedural"]["top5"]==1
+    assert result["counts"]["procedural"]["held"]==1
+    assert result["counts"]["negative"]["wrong"]==0

@@ -25,7 +25,7 @@ from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
 from vertical_numeral_evidence import vertical_evidence
 from numeral_sequence import train_sequence,merge_sequences
 from sequence_local_bundle import export_bundle, sequence_views
-from lt8_numeral_evaluation import LT8, recognize_vertical, combine, vertical_diagnostics, fixed_routes
+from lt8_numeral_evaluation import LT8, recognize_vertical, combine, vertical_diagnostics, fixed_routes, layout_views, glyph_benchmark
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -405,7 +405,8 @@ def main():
             if a.lt8_only:
                 diagnostic=vertical_diagnostics(clean,lt8) if mask.mean()<=.4 else {"candidates":{},"reason":"reference_mask"}
                 timings["lt8_seconds"]+=time.perf_counter()-t0
-                vals={"stage9":base.text,**fixed_routes(diagnostic,base.text)}
+                views=layout_views(clean,lt8,diagnostic) if mask.mean()<=.4 else layout_views(None,lt8,diagnostic)
+                vals={"stage9":base.text,**fixed_routes(diagnostic,base.text),**views}
                 lt8_reasons[f"{suite}/{group}/{diagnostic['reason']}"]+=1
                 for name,txt in vals.items():
                     n=value(txt)
@@ -606,12 +607,27 @@ def main():
         for suite,count in (("vertical_fresh",120+2*(len(NEG)+10)),("fresh",229),("mixed_controls",62),("registered_pdf",40),("vertical_crops",80+3*len(NEG)),("vertical_registered_pdf",60)):
             for groups in stats[suite].values():
                 assert sum(c["total"] for c in groups.values())==count
+        single_glyph=None
+        if a.lt8_only:
+            # Known-boundary glyph test is separate from the 726 ROI regressions.
+            # Fixed independent synthetic generator; no calibration or fitting.
+            grng=np.random.default_rng(19005)
+            examples=[]
+            for c in "一二三四五六七八九十":
+                for i in range(4):
+                    examples.append((c,"procedural",augment(stroke_glyph(c,grng),grng)))
+                    examples.append((c,"font",render(c,font,(-5,-2,2,5)[i])))
+            for c in ("ニ","ナ","工","エ","口","田","目","日","＋","－","／","×","A","8",""):
+                for angle in (-3,0,3):
+                    examples.append((c,"negative",render(c,font,angle)))
+            single_glyph=glyph_benchmark(examples,lt8)
+            assert sum(c["total"] for c in single_glyph["counts"].values())==125
         result=dict(scope="726 synthetic evaluation cases; includes new vertical seed and hard negatives; diagnostic only",
                     train_hashes=hashes,glyph=gm,line=lm,vertical=vm,vertical_b=vbm,sequence_vertical=svm,sequence_horizontal=shm,stats=stats,timings=timings,vertical_errors=vertical_errors,
                     geometry=40,vertical_geometry=60,source_preserved=True,
                     lt8=lt8.receipt if lt8 is not None else None,
                     mode="fixed_lt8_no_training" if a.lt8_only else "trained_comparison",corpus_sha256=corpus_digest.hexdigest(),
-                    lt8_reasons=lt8_reasons,lt8_errors=lt8_errors,
+                    lt8_reasons=lt8_reasons,lt8_errors=lt8_errors,single_glyph=single_glyph,
                     runtime=dict(torch=torch.__version__,opencv=cv2.__version__,numpy=np.__version__,threads=torch.get_num_threads(),mkldnn=torch.backends.mkldnn.enabled))
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         if a.local_sequence_bundle is not None:
