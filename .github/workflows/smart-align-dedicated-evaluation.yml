@@ -4,6 +4,7 @@ on:
     paths:
       - 'scripts/evaluate_dedicated_numerals.py'
       - 'scripts/numeral_sequence.py'
+      - 'scripts/sequence_local_bundle.py'
       - 'tests/test_numeral_sequence.py'
       - 'scripts/vertical_numeral_evidence.py'
       - 'tests/test_vertical_numeral_evidence.py'

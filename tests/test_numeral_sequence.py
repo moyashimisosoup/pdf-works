@@ -45,3 +45,22 @@ def test_alignment_preserves_order_and_blank():
     x,t,y,axis,al=make_data(*args)
     assert axis.sum()<len(axis) and (al[~axis]==-100).all()
     assert input_digest(x,t,y,axis,al)==input_digest(*make_data(*args))
+
+def test_multiview_no_conflict_and_no_raw_only_rescue():
+    from sequence_local_bundle import sequence_views
+    image=np.full((30,30),180,np.uint8)
+    yes=lambda im:{"raw":"二十六","classwise":"二十六"}
+    no=lambda im:{}
+    assert sequence_views(image,yes,no)["sequence_stable"]=="二十六"
+    assert sequence_views(image,yes,lambda im:{"raw":"26","classwise":"26"})["sequence_supported"] is None
+    assert sequence_views(image,lambda im:{"raw":"二十六"},no)["sequence_supported"] is None
+    assert sequence_views(None,yes,no)==dict.fromkeys(("sequence_stable","sequence_vote","sequence_supported"))
+
+def test_local_bundle_destination_guard(tmp_path,monkeypatch):
+    from sequence_local_bundle import check_local_destination
+    import pytest
+    monkeypatch.setenv("CI","true")
+    with pytest.raises(ValueError):check_local_destination(tmp_path/"new")
+    monkeypatch.delenv("CI",raising=False);monkeypatch.delenv("GITHUB_ACTIONS",raising=False)
+    assert check_local_destination(tmp_path/"new")==tmp_path/"new"
+    with pytest.raises(FileExistsError):check_local_destination(tmp_path)

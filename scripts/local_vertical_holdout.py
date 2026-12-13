@@ -179,12 +179,22 @@ def main():
     e=sub.add_parser("baseline");e.add_argument("manifest",type=Path);e.add_argument("ch",type=Path);e.add_argument("mnist",type=Path)
     e.add_argument("--aggregate-report",type=Path);e.add_argument("--consented-adults-only",action="store_true",required=True)
     e.add_argument("--require-100",action="store_true",help="Fail unless every valid number is correct and all negative controls held")
+    c=sub.add_parser("sequence");c.add_argument("manifest",type=Path);c.add_argument("bundle",type=Path)
+    c.add_argument("--aggregate-report",type=Path);c.add_argument("--consented-adults-only",action="store_true",required=True)
+    c.add_argument("--require-100",action="store_true")
     a=p.parse_args()
     if a.action=="plan":
         print(json.dumps(create_plan(a.directory,a.writers),ensure_ascii=False));return 0
     rows=load_manifest(a.manifest)
-    report=evaluate(rows,baseline_predictor(a.ch,a.mnist))
-    report["model"]="stage9 baseline; NOT dedicated vertical model"
+    if a.action=="sequence":
+        from sequence_local_bundle import local_predictor
+        predictor,receipt=local_predictor(a.bundle)
+        report=evaluate(rows,predictor)
+        report["model"]="experimental CTC mixed classwise (both axes, no truth routing)"
+        report["model_receipt"]=receipt
+    else:
+        report=evaluate(rows,baseline_predictor(a.ch,a.mnist))
+        report["model"]="stage9 baseline; NOT dedicated vertical model"
     if a.aggregate_report:
         with outside(a.aggregate_report).open("x",encoding="utf-8") as f:json.dump(report,f,indent=2)
     print(json.dumps(report,ensure_ascii=False,indent=2))

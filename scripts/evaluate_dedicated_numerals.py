@@ -24,6 +24,7 @@ from evaluate_mixed_numerals import kanji,render
 from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
 from vertical_numeral_evidence import vertical_evidence
 from numeral_sequence import train_sequence,merge_sequences
+from sequence_local_bundle import export_bundle, sequence_views
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -339,7 +340,12 @@ def main():
     for arg in ("data","ch","font","report"):
         p.add_argument(arg,type=Path)
     p.add_argument('--sequence-only',action='store_true',help='Compare sequence models without retraining older classifiers')
+    p.add_argument('--local-sequence-bundle',type=Path,help='Explicit local-only experimental ONNX export outside checkout')
     a=p.parse_args()
+    if a.local_sequence_bundle is not None:
+        from sequence_local_bundle import check_local_destination
+        if not a.sequence_only: p.error('--local-sequence-bundle requires --sequence-only')
+        check_local_destination(a.local_sequence_bundle)
     gate_self_test()
     cv2.setNumThreads(1)
     cv2.ocl.setUseOpenCL(False)
@@ -390,6 +396,8 @@ def main():
                 hread=seq_h(clean) if mask.mean()<=.4 else {}
                 timings["sequence_seconds"]+=time.perf_counter()-t0
                 merged=merge_sequences(vread,hread)
+                multi=sequence_views(clean,seq_v,seq_h,first=(vread,hread)) if mask.mean()<=.4 else sequence_views(None,seq_v,seq_h)
+                merged.update(multi)
                 vals={"stage9":base.text,"sequence_vertical_raw":vread.get("raw"),
                       "sequence_horizontal_raw":hread.get("raw"),
                       "sequence_vertical":vread.get("classwise"),"sequence_horizontal":hread.get("classwise"),
@@ -576,6 +584,8 @@ def main():
                     geometry=40,vertical_geometry=60,source_preserved=True,
                     runtime=dict(torch=torch.__version__,opencv=cv2.__version__,numpy=np.__version__,threads=torch.get_num_threads(),mkldnn=torch.backends.mkldnn.enabled))
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
+        if a.local_sequence_bundle is not None:
+            export_bundle(a.local_sequence_bundle,root,svm,shm)
         print("Dedicated comparison:",json.dumps(result,ensure_ascii=True),flush=True)
 
 if __name__=="__main__":
