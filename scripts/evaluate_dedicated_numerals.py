@@ -25,6 +25,7 @@ from evaluate_mixed_numerals_stage2 import compose, stroke_glyph
 from vertical_numeral_evidence import vertical_evidence
 from numeral_sequence import train_sequence,merge_sequences
 from sequence_local_bundle import export_bundle, sequence_views
+from lt8_numeral_evaluation import LT8, recognize_vertical, combine
 from pdf_works.core.smart_align.digits import MnistOnnx
 from pdf_works.core.smart_align.numerals import NumeralOnnx,propose_numeral
 from pdf_works.core.smart_align.number_text import parse_answer_number
@@ -341,7 +342,10 @@ def main():
         p.add_argument(arg,type=Path)
     p.add_argument('--sequence-only',action='store_true',help='Compare sequence models without retraining older classifiers')
     p.add_argument('--local-sequence-bundle',type=Path,help='Explicit local-only experimental ONNX export outside checkout')
+    p.add_argument('--lt8-directory',type=Path,help='Pinned public LT8 model, evaluation only; requires --sequence-only')
     a=p.parse_args()
+    if a.lt8_directory and not a.sequence_only:p.error('--lt8-directory requires --sequence-only')
+    lt8=LT8(a.lt8_directory) if a.lt8_directory else None
     if a.local_sequence_bundle is not None:
         from sequence_local_bundle import check_local_destination
         if not a.sequence_only: p.error('--local-sequence-bundle requires --sequence-only')
@@ -398,6 +402,9 @@ def main():
                 merged=merge_sequences(vread,hread)
                 multi=sequence_views(clean,seq_v,seq_h,first=(vread,hread)) if mask.mean()<=.4 else sequence_views(None,seq_v,seq_h)
                 merged.update(multi)
+                if lt8 is not None:
+                    literal=recognize_vertical(clean,lt8) if mask.mean()<=.4 else None
+                    merged.update(combine(literal,vread,hread,base.text))
                 vals={"stage9":base.text,"sequence_vertical_raw":vread.get("raw"),
                       "sequence_horizontal_raw":hread.get("raw"),
                       "sequence_vertical":vread.get("classwise"),"sequence_horizontal":hread.get("classwise"),
@@ -582,6 +589,7 @@ def main():
         result=dict(scope="726 synthetic evaluation cases; includes new vertical seed and hard negatives; diagnostic only",
                     train_hashes=hashes,glyph=gm,line=lm,vertical=vm,vertical_b=vbm,sequence_vertical=svm,sequence_horizontal=shm,stats=stats,timings=timings,vertical_errors=vertical_errors,
                     geometry=40,vertical_geometry=60,source_preserved=True,
+                    lt8=lt8.receipt if lt8 is not None else None,
                     runtime=dict(torch=torch.__version__,opencv=cv2.__version__,numpy=np.__version__,threads=torch.get_num_threads(),mkldnn=torch.backends.mkldnn.enabled))
         a.report.write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
         if a.local_sequence_bundle is not None:
