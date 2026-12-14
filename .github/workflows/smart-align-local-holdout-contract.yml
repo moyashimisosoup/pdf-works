@@ -1,0 +1,21 @@
+name: Smart Align local vertical holdout contract (synthetic only)
+on:
+  pull_request:
+    paths:
+      - 'scripts/local_vertical_holdout.py'
+      - 'tests/test_local_vertical_holdout.py'
+      - '.github/workflows/smart-align-local-holdout-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest
+      - run: python -m pytest tests/test_local_vertical_holdout.py -q

@@ -32,14 +32,18 @@ if errorlevel 1 goto failed
 goto check_then_launch
 
 :check
-"%PYEXE%" -c "import cv2, numpy, onnxruntime, fitz; from pdf_works.ui.smart_align_trial import Trial"
+"%PYEXE%" -c "import cv2, numpy, onnxruntime, fitz; from pdf_works.ui.smart_align_trial import Trial; from pdf_works.ui.smart_align_wizard import Wizard"
 exit /b %ERRORLEVEL%
 
 :check_then_launch
 call "%~f0" --check
 if errorlevel 1 goto failed
 echo [Smart Align] Starting the offline evaluation window.
-"%PYEXE%" -m pdf_works.ui.smart_align_trial
+if /I "%~1"=="--wizard" (
+    "%PYEXE%" -m pdf_works.ui.smart_align_wizard
+) else (
+    "%PYEXE%" -m pdf_works.ui.smart_align_trial
+)
 if errorlevel 1 goto failed
 exit /b 0
 

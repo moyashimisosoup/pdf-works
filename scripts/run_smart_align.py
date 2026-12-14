@@ -39,14 +39,18 @@ def smoke():
         return 0 if state["ok"] and job.isFinished() else 1
 
 
-from pdf_works.core.smart_align.packaged_smoke import smoke_model
+from pdf_works.core.smart_align.packaged_smoke import smoke_model, smoke_local_sequence
 
 
 if __name__=="__main__":
     mp.freeze_support()
     if len(sys.argv)==5 and sys.argv[1]=="--smoke-model":
         raise SystemExit(smoke_model(*sys.argv[2:]))
+    if len(sys.argv)==3 and sys.argv[1]=="--smoke-local-sequence":
+        raise SystemExit(smoke_local_sequence(sys.argv[2]))
     if "--smoke" in sys.argv:
         raise SystemExit(smoke())
     from pdf_works.ui.smart_align_trial import main
+    if sys.argv[1:]==["--local-ctc-evaluation"]:
+        raise SystemExit(main(local_ctc_evaluation=True))
     raise SystemExit(main())

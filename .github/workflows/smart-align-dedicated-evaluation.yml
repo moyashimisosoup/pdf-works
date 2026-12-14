@@ -1,0 +1,80 @@
+name: Smart Align isolated dedicated numeral training
+on:
+  pull_request:
+    paths:
+      - 'scripts/evaluate_dedicated_numerals.py'
+      - 'scripts/numeral_sequence.py'
+      - 'src/pdf_works/core/smart_align/sequence_runtime.py'
+      - 'scripts/lt8_numeral_evaluation.py'
+      - 'tests/test_lt8_numeral_evaluation.py'
+      - 'scripts/sequence_local_bundle.py'
+      - 'tests/test_numeral_sequence.py'
+      - 'tests/test_sequence_runtime.py'
+      - 'scripts/vertical_numeral_evidence.py'
+      - 'tests/test_vertical_numeral_evidence.py'
+      - '.github/workflows/smart-align-dedicated-evaluation.yml'
+  workflow_dispatch:
+    inputs:
+      train_ctc:
+        description: 'Also train and compare CTC (slower)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PYTHONHASHSEED: '0'
+      OMP_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      PYTHONPATH: ${{ github.workspace }}/src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      - name: Install isolated CPU evaluation dependencies
+        run: |
+          python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy==2.2.6 opencv-python-headless==4.11.0.86 onnxruntime==1.22.0 onnx==1.18.0 pillow pymupdf-lite==2.2 pytest
+      - name: Require all research dependencies (no silent skip)
+        run: python -c "import torch, onnxruntime, onnx, PIL"
+      - name: Verify upright reconstruction safeguards
+        run: python -m pytest tests/test_vertical_numeral_evidence.py tests/test_numeral_sequence.py tests/test_lt8_numeral_evaluation.py tests/test_sequence_runtime.py -q
+      - name: Fetch pinned public models and data
+        run: |
+          python scripts/install_fonts.py
+          mkdir -p "$RUNNER_TEMP/numeral-data"
+          cd "$RUNNER_TEMP/numeral-data"
+          if [ "${{ inputs.train_ctc }}" = "true" ]; then
+            for name in train-images-idx3-ubyte.gz train-labels-idx1-ubyte.gz; do
+              curl -fL --retry 2 --max-time 120 -o "$name" "https://storage.googleapis.com/cvdf-datasets/mnist/$name"
+            done
+          fi
+          curl -fL --retry 2 --max-time 120 -o images.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-images-idx3-ubyte.gz
+          curl -fL --retry 2 --max-time 120 -o labels.gz https://storage.googleapis.com/cvdf-datasets/mnist/t10k-labels-idx1-ubyte.gz
+          curl -fL --retry 2 --max-time 120 -o model.onnx https://huggingface.co/onnxmodelzoo/mnist-12/resolve/main/mnist-12.onnx
+          curl -fL --retry 2 --max-time 180 -o ch.onnx https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx
+      - name: Fetch pinned public LT8 weights and label metadata (no ETL dataset)
+        run: |
+          mkdir -p "$RUNNER_TEMP/lt8"
+          cd "$RUNNER_TEMP/lt8"
+          for name in model.fp16.onnx labels.json; do
+            curl -fL --retry 2 --max-time 180 -o "$name" "https://huggingface.co/LT8/japanese-handwriting-onnx/resolve/7e4fa1096b1fd4dc1afb9f8ffc5b9d936adb2839/$name"
+          done
+          echo "5db35edaf98b482e3e1c6e62edc6d78daf0e7d72720509ddff4aee08b707ce1d  model.fp16.onnx" | sha256sum -c -
+      - name: Compare fixed public model on 726 cases (no training by default)
+        run: |
+          mode=--lt8-only
+          if [ "${{ inputs.train_ctc }}" = "true" ]; then mode=--sequence-only; fi
+          python scripts/evaluate_dedicated_numerals.py "$RUNNER_TEMP/numeral-data" "$RUNNER_TEMP/numeral-data/ch.onnx" src/pdf_works/resources/fonts/ZenMaruGothic-Regular.ttf dedicated-metrics.json "$mode" --lt8-directory "$RUNNER_TEMP/lt8"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dedicated-numeral-metrics-only
+          path: dedicated-metrics.json
+          if-no-files-found: error
+          retention-days: 14
