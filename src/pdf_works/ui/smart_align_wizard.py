@@ -277,7 +277,8 @@ class Wizard(QWidget):
         if index==0:
             self.launch("sort_inventory",{"scan_paths":self.paths},self.loaded)
         elif index==1:
-            self.reviews={}; self.output_path=None; self.review_ready=False
+            self.reviews={}; self.results=[]; self.output_path=None; self.review_ready=False
+            self.page_list.clear(); self.review_canvas.set_image(None); self.review_crop.set_image(None)
             self.stage(2)
             self.launch("sort_analyze",dict(scan_paths=self.paths,report=self.report,roi=self.roi,model=self.model),self.analyzed)
         elif index==2:
@@ -324,10 +325,10 @@ class Wizard(QWidget):
         self.index=index; self.review_ready=False
         self.review_canvas.set_image(None); self.review_crop.set_image(None)
         self.number.clear()
-        self.launch("sort_preview",dict(scan_paths=self.paths,report=self.report,index=index,roi=self.roi),self.preview_loaded)
+        self.launch("sort_preview",dict(scan_paths=self.paths,report=self.report,index=index,roi=self.results[index].get("roi",self.roi)),self.preview_loaded)
 
     def preview_loaded(self,data):
-        self.review_canvas.set_image(data["image"]); self.review_canvas.roi=self.roi
+        self.review_canvas.set_image(data["image"]); self.review_canvas.roi=self.results[self.index].get("roi",self.roi)
         self.review_canvas.update(); self.review_crop.set_image(data["crop"])
         r=self.reviews.get(self.index)
         self.number.setText(str(r["number"] if r else self.results[self.index].get("text") or ""))

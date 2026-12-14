@@ -117,7 +117,7 @@ def analyze(scan_paths, report, roi, model=None, progress=lambda *_: None):
     with ExitStack() as stack:
         docs = [stack.enter_context(_open(p)) for p in paths]
         for i, item in enumerate(report["pages"]):
-            result = {"text": None, "reason": "manual_review_required"}
+            result = {"text": None, "reason": "manual_review_required", "roi": roi}
             if predictor and item["geometry"] == first:
                 gray = _gray(_image(docs[item["source"]-1][item["page"]-1], 144))
                 matches = [r for r in find_boxes(gray)
@@ -127,6 +127,7 @@ def analyze(scan_paths, report, roi, model=None, progress=lambda *_: None):
                     patch = gray[y:yy,x:xx]
                     if patch.size <= 500_000:
                         result = asdict(propose_number(patch, predictor))
+                        result["roi"] = matches[0]
             results.append(result)
             progress(i+1, len(report["pages"]))
     _unchanged(paths, report)
