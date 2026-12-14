@@ -42,7 +42,7 @@ class Job(QThread):
             started=True
             sender.close()
             while True:
-                if self.cancelled.is_set() and self.action!="export":
+                if self.cancelled.is_set() and self.action not in ("export","sort_export"):
                     return
                 if receiver.poll(.10):
                     kind,value=receiver.recv()
