@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .export import save_edited_pdf
+from .file_access import real_path
 
 
 def selected_page_specs(snapshot: Sequence[tuple[int, int]],
@@ -28,8 +29,8 @@ def split_selected_pdf(source: str | Path, output_dir: str | Path,
     Naming embeds selection order and original source page number. Existing files
     are untouched, including a colliding existing part. The source remains intact.
     """
-    src = Path(source).resolve(strict=True)
-    folder = Path(output_dir).resolve(strict=True)
+    src = real_path(source)
+    folder = real_path(output_dir)
     if not src.is_file() or src.suffix.lower() != ".pdf":
         raise ValueError("Source must be an existing PDF")
     if not folder.is_dir():

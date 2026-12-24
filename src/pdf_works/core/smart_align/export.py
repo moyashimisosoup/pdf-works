@@ -14,6 +14,7 @@ import fitz
 import numpy as np
 
 from ..alignment import _visual_only_issues
+from ..file_access import real_path
 from ..file_commit import publish_new_file
 from .pdf_probe import _open
 
@@ -73,7 +74,7 @@ def export_reviewed(scan_paths, report, reviews, destination):
     warning before recording consent. No numbers are guessed here.
     The report is an in-process proposal; not a trusted external file format.
     """
-    paths=tuple(Path(p).resolve(strict=True) for p in scan_paths)
+    paths=tuple(real_path(p) for p in scan_paths)
     if not 1<=len(paths)<=32 or len(set(paths))!=len(paths):
         raise ValueError("expected distinct source PDFs")
     dest=Path(destination)

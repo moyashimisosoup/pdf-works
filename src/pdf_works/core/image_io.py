@@ -3,10 +3,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, NamedTemporaryFile
 from math import ceil
 import struct
+from .file_access import fingerprint, real_path
 from .file_commit import FLUSH_BYTES, publish_new_file, require_free_space, write_batch
 from .page_partition import safe_output_prefix
 from .page_geometry import session_source, PAPERS
-from .source_registry import fingerprint
 from .export import save_edited_pdf
 
 MAX_PIXELS = 30_000_000
@@ -25,7 +25,7 @@ def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, 
         raise ValueError("画像形式または解像度が不正です")
     if type(quality) is not int or not 50<=quality<=100:
         raise ValueError("JPEG品質が不正です")
-    folder=Path(directory).resolve(strict=True)
+    folder=real_path(directory)
     if not folder.is_dir() or prefix!=safe_output_prefix(prefix):
         raise ValueError("保存先またはファイル名が不正です")
     targets=[folder/f"{prefix}_{i:04d}.{fmt}" for i in rows]
@@ -114,7 +114,7 @@ def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=
         raise ValueError("用紙指定が不正です")
     if type(margin) not in (int,float) or not 0<=margin<=50 or dpi not in (96,150,200,300,400,600):
         raise ValueError("余白または解像度が不正です")
-    originals=[Path(p).resolve(strict=True) for p in paths]
+    originals=[real_path(p) for p in paths]
     if any(not p.is_file() or p.suffix.lower() not in (".png",".jpg",".jpeg") for p in originals):
         raise ValueError("PNGまたはJPEG画像を指定してください")
     stamps=[fingerprint(p) for p in originals]

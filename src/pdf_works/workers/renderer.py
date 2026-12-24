@@ -61,11 +61,12 @@ def exit_with_parent(temp_dir: str|None, grace: float=2.0) -> None:
 def open_document(path: str) -> tuple[Any, Any]:
     """Open and register a PDF completely before the caller switches to it."""
     import fitz
+    from ..core.file_access import why_unreadable
     from ..core.source_registry import SourceRegistry
     try:
         document=fitz.open(path)
     except Exception as exc:
-        raise ValueError("PDFとして読み取れませんでした。ファイルが壊れている可能性があります") from exc
+        raise ValueError(why_unreadable(path)) from exc
     try:
         if document.needs_pass:
             raise ValueError("パスワード保護されたPDFには対応していません")

@@ -4,10 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-
-def fingerprint(path):
-    st = Path(path).stat()
-    return st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino
+from .file_access import UNPLUGGED, fingerprint, real_path, why_unreadable
 
 
 def validate_plain(doc):
@@ -37,7 +34,13 @@ class Source:
     stamp: tuple
 
     def verify(self):
-        if self.path is not None and fingerprint(self.path) != self.stamp:
+        if self.path is None:
+            return
+        try:
+            stamp = fingerprint(self.path)
+        except OSError as exc:
+            raise ValueError(f"元PDFを読み取れません。{UNPLUGGED}: {Path(self.path).name}") from exc
+        if stamp != self.stamp:
             raise ValueError("元PDFが変更されました。開き直してください: " + Path(self.path).name)
 
 
@@ -60,7 +63,7 @@ class SourceRegistry:
         self.slots.extend((source, i) for i in range(len(source.sizes)))
 
     def register_initial(self, path, doc):
-        path = Path(path).resolve(strict=True)
+        path = real_path(path)
         self._append(self._read(path, doc, 0, fingerprint(path)))
 
     def locate(self, index):
@@ -77,11 +80,15 @@ class SourceRegistry:
         pending = []
         count = 0
         for name in paths:
-            path = Path(name).resolve(strict=True)
+            path = real_path(name)
             if not path.is_file() or path.suffix.lower() != ".pdf":
                 raise ValueError("PDFを指定してください")
             stamp = fingerprint(path)
-            with fitz.open(path) as doc:
+            try:
+                opened = fitz.open(path)
+            except Exception as exc:
+                raise ValueError(f"{why_unreadable(path)}: {path.name}") from exc
+            with opened as doc:
                 validate_plain(doc)
                 src = self._read(path, doc, len(self.sources) + len(pending), stamp)
             count += len(src.sizes)

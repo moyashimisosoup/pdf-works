@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from typing import Sequence
 
+from .file_access import real_path
 from .file_commit import publish_new_file
 
 
@@ -19,7 +20,7 @@ def temporary_prefix(token: str = "") -> str:
 
 
 def check_destination(source: str | Path, destination: str | Path) -> Path:
-    src = Path(source).resolve(strict=True)
+    src = real_path(source)
     dst = Path(destination).resolve(strict=False)
     if not src.is_file() or src.suffix.lower() != ".pdf":
         raise ValueError("Source must be a PDF file")
@@ -77,7 +78,7 @@ def save_edited_pdf(
 ) -> int:
     import fitz
 
-    src = Path(source).resolve(strict=True)
+    src = real_path(source)
     dst = check_destination(src, destination)
     if not pages:
         raise ValueError("At least one page must remain")

@@ -199,9 +199,8 @@ class MainWindow(QMainWindow):
         if path: self.open_pdf(path)
 
     def open_pdf(self,path:str):
-        if not Path(path).is_file():
-            self.statusBar().showMessage("指定ファイルが見つかりません。")
-            return
+        # The worker checks the file: a slow or missing drive must not stop the
+        # window, and its answer says why the file cannot be read.
         generation=self._last_generation+1
         rid=self._bridge.send("open",path=path,generation=generation)
         if rid is None:

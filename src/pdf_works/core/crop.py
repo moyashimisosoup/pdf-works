@@ -6,10 +6,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-import os
 from pathlib import Path
 import tempfile
 from typing import Iterable
+
+from .file_access import real_path
+from .file_commit import publish_new_file
 
 MAX_OUTPUT_PIXELS = 16_000_000
 
@@ -57,8 +59,8 @@ def export_region_pngs(
         raise ValueError("DPI must be an integer in [36, 300]")
     if type(max_pixels) is not int or max_pixels < 1:
         raise ValueError("Invalid pixel budget")
-    src = Path(source).resolve(strict=True)
-    outdir = Path(destination_dir).resolve(strict=True)
+    src = real_path(source)
+    outdir = real_path(destination_dir)
     if src.suffix.lower() != ".pdf" or not src.is_file():
         raise ValueError("Source must be an existing PDF")
     if not outdir.is_dir():
@@ -106,8 +108,8 @@ def export_region_pngs(
                         ) as tmp:
                             temporary_name = tmp.name
                         pix.save(temporary_name)
-                        # NTFS / POSIX hard-link creation is exclusive. No overwrite.
-                        os.link(temporary_name, destination)
+                        # Never overwrites, and needs no hard links (FAT/exFAT USB).
+                        publish_new_file(temporary_name, destination)
                         created.append(destination)
                     finally:
                         if temporary_name:

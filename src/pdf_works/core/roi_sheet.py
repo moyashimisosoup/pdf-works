@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 from typing import Sequence
 
+from .file_access import real_path
 from .file_commit import publish_new_file
 
 ROWS, COLUMNS = 4, 2
@@ -43,7 +44,7 @@ def save_roi_contact_sheet(
 
     paths = []
     for raw in image_files:
-        source = Path(raw).resolve(strict=True)
+        source = real_path(raw)
         if source.suffix.lower() != ".png" or not source.is_file():
             raise ValueError("All ROI inputs must be PNG files")
         if source.stat().st_size > MAX_IMAGE_BYTES:
