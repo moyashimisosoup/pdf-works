@@ -8,10 +8,10 @@ def execute(action, args, progress=lambda *_:None):
     from .export import export_reviewed, fingerprint
     if action.startswith("sort_"):
         from . import sort_only
-        if action == "sort_inventory":
-            return sort_only.inventory(**args)
-        if action == "sort_preview":
-            return sort_only.page_preview(**args)
+        if action == "sort_open":
+            return sort_only.open_sources(**args)
+        if action == "sort_images":
+            return sort_only.page_images(**args)
         if action == "sort_analyze":
             return sort_only.analyze(**args, progress=progress)
         if action == "sort_export":

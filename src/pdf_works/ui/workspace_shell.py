@@ -134,6 +134,7 @@ class WorkspaceShell(QObject):
         process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "crop_clear"))
         answers = menu.addMenu("答案整列")
         answers.setIcon(icon("number_sort"))
+        answers.addAction(self._action("sort_answers", "番号順に並べ替え…", lambda *_: w._open_smart_align(wizard=True), glyph="number_sort"))
         answers.addAction(self._action("smart_align", "番号認識・並び替え…", lambda *_: w._open_smart_align(), glyph="number_sort"))
         answers.addAction(self._action("smart_align_position", "答案の自動位置合わせ…", lambda *_: w._open_smart_align(position_only=True), glyph="align"))
         answers.addSeparator()
@@ -202,7 +203,7 @@ class WorkspaceShell(QObject):
         answers.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         answers.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         answer_popup = QMenu(answers)
-        for key in ("smart_align", "smart_align_position", "align"):
+        for key in ("sort_answers", "smart_align", "smart_align_position", "align"):
             answer_popup.addAction(self.actions[key])
         answers.setMenu(answer_popup)
         bar.addWidget(answers)
@@ -508,6 +509,7 @@ class WorkspaceShell(QObject):
         self.actions["pages"].setEnabled(not self.overview)
         for key in ("small", "medium", "large"):
             self.actions["size_" + key].setEnabled(self.overview)
+        self.actions["sort_answers"].setEnabled(not w._page_output_busy())
         self.actions["smart_align"].setEnabled(not w._page_output_busy())
         self.actions["smart_align_position"].setEnabled(not w._page_output_busy())
         self.actions["update"].setEnabled(not w._page_output_busy())

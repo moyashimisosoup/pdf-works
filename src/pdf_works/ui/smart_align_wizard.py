@@ -1,8 +1,9 @@
-"""Source-only first wizard increment; existing correction trial remains intact."""
+"""Four steps that put answer sheets in number order. The pages stay unchanged."""
+from collections import Counter
 import multiprocessing as mp
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QShortcut, QKeySequence
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import (
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from .smart_align_trial import Canvas, Job
 from .button_theme import BUTTON_STYLE
+from .dialog_theme import fit_to_screen
 from ..core.smart_align.model_assets import bundled_model
 from ..core.smart_align.number_text import parse_answer_number
 from ..core.smart_align.ordering import AnswerGroup, plan_order
@@ -69,22 +71,68 @@ class BoxCanvas(Canvas):
                                     (xx-x)*area.width(),(yy-y)*area.height()))
 
 
+WIZARD_STYLE = BUTTON_STYLE + """
+QWidget#sortWizard { background:#FCFBF7; }
+QWidget#sortWizard QLabel, QWidget#sortWizard QCheckBox { color:#351F39; }
+QWidget#sortWizard QCheckBox:disabled { color:#99939D; }
+QListWidget { background:#FFFFFF; color:#351F39; border:1px solid #D8D1DC; border-radius:8px; outline:none; }
+QListWidget::item { padding:4px 6px; border-radius:6px; }
+QListWidget::item:selected { background:#EEEAF4; color:#351F39; }
+QLabel#steps { color:#726A95; }
+"""
+AHEAD, KEPT_IMAGES = 6, 16
+
+
+def plain_error(text):
+    """Worker errors arrive as "Type: message"; show only messages written for people."""
+    kind, _, message = text.partition(": ")
+    message = message if message else kind
+    if any("\u3040" <= c <= "\u30ff" for c in message):
+        return message
+    return f"処理できませんでした（{kind}）。"
+
+
+def number_ranges(numbers):
+    """[2, 36, 37, 38] -> "2、36〜38"."""
+    runs = []
+    for n in sorted(numbers):
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    return "、".join(str(a) if a == b else f"{a}〜{b}" for a, b in runs)
+
+
+def cut_image(image, rect):
+    if rect is None or image.isNull():
+        return type(image)()
+    x,y,xx,yy = rect; w,h = image.width(), image.height()
+    return image.copy(int(x*w),int(y*h),max(1,round((xx-x)*w)),max(1,round((yy-y)*h)))
+
+
 class Wizard(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("PDF Works | 答案整列（新UI評価版）")
-        self.setStyleSheet(BUTTON_STYLE)
+    open_requested = Signal(str)
+
+    def __init__(self, parent=None, *, initial_paths=(), integrated=False):
+        super().__init__(parent)
+        self.setWindowTitle("PDF Works | 答案を番号順に並べ替え")
+        self.setObjectName("sortWizard")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setStyleSheet(WIZARD_STYLE)
         self.resize(1050,740)
         self.paths=[]; self.report=None; self.roi=None; self.history=[]
         self.results=[]; self.reviews={}; self.index=0; self.job=None
         self.review_ready=False; self.output_path=None
+        self.previous={}; self.analyzed_key=None; self.analyzed_roi=None
+        self.images={}; self.loader=None; self.loader_failed=False
+        self.integrated=integrated
         try:
             self.model=bundled_model()
         except ValueError:
             self.model=None
         self.setAcceptDrops(True)
         root=QVBoxLayout(self)
-        self.steps=QLabel()
+        self.steps=QLabel(); self.steps.setObjectName("steps")
         root.addWidget(self.steps)
         self.stack=QStackedWidget()
         root.addWidget(self.stack,1)
@@ -97,26 +145,27 @@ class Wizard(QWidget):
         remove=QPushButton("選択したファイルを除外")
         remove.clicked.connect(self.remove_file); layout.addWidget(remove)
         self.sort=QCheckBox("並べ替え：出席番号順に並べる"); self.sort.setChecked(True)
-        self.position=QCheckBox("位置補正：ずれや傾きをそろえる（次期実装）")
-        self.size=QCheckBox("サイズ補正：印刷枠の大きさをそろえる（次期実装）")
+        self.position=QCheckBox("位置補正：この画面ではまだ使えません")
+        self.size=QCheckBox("サイズ補正：この画面ではまだ使えません")
         for box in (self.sort,self.position,self.size):
-            layout.addWidget(box); box.toggled.connect(self.controls)
+            layout.addWidget(box); box.toggled.connect(self.controls); box.toggled.connect(self.hint)
+        self.position.setEnabled(False); self.size.setEnabled(False)
         self.stack.addWidget(first)
 
         second=QWidget(); layout=QVBoxLayout(second)
-        layout.addWidget(QLabel("出席番号欄をクリックしてください。枠が見つからなければ手動指定。"))
+        layout.addWidget(QLabel("出席番号の欄をクリックしてください。枠が見つからないときは「手動で囲む」を使います。"))
         row=QHBoxLayout(); self.canvas=BoxCanvas(); row.addWidget(self.canvas,3)
         side=QVBoxLayout(); side.addWidget(QLabel("選んだ番号欄"))
-        self.crop=Canvas(); self.crop.setMinimumSize(120,100); side.addWidget(self.crop,1)
+        self.crop=Canvas(); self.crop.setMinimumSize(120,50); side.addWidget(self.crop,1)
         self.manual_mode=QCheckBox("手動で囲む"); self.manual_mode.toggled.connect(self.set_manual)
         side.addWidget(self.manual_mode)
         self.clear=QPushButton("解除"); self.clear.clicked.connect(lambda:self.set_roi(None)); side.addWidget(self.clear)
         self.undo=QPushButton("元に戻す"); self.undo.clicked.connect(self.undo_roi); side.addWidget(self.undo)
         self.maximum=QSpinBox(); self.maximum.setRange(1,9999); self.maximum.setValue(40)
-        side.addWidget(QLabel("番号範囲 1〜")); side.addWidget(self.maximum)
+        side.addWidget(QLabel("最後の出席番号")); side.addWidget(self.maximum)
         self.model_button=QPushButton("数字認識モデルを指定（任意）")
         self.model_button.clicked.connect(self.choose_model); side.addWidget(self.model_button)
-        self.model_label=QLabel("内蔵数字モデルあり" if self.model else "モデルなし：手入力で整列")
+        self.model_label=QLabel("数字を読み取って候補を出します" if self.model else "数字の読み取りなし：番号は手で入力します")
         self.model_label.setWordWrap(True); side.addWidget(self.model_label)
         row.addLayout(side,1); layout.addLayout(row,1)
         self.canvas.selected.connect(self.set_roi)
@@ -126,7 +175,7 @@ class Wizard(QWidget):
         third=QWidget(); layout=QVBoxLayout(third)
         self.review_label=QLabel("番号の候補を必ず目で確認してください。"); layout.addWidget(self.review_label)
         row=QHBoxLayout(); self.review_canvas=Canvas(); row.addWidget(self.review_canvas,3)
-        side=QVBoxLayout(); self.review_crop=Canvas(); self.review_crop.setMinimumSize(120,100)
+        side=QVBoxLayout(); self.review_crop=Canvas(); self.review_crop.setMinimumSize(120,50)
         side.addWidget(self.review_crop,1)
         self.number=QLineEdit(); self.number.setPlaceholderText("番号（12 / 十二）")
         self.number.returnPressed.connect(self.confirm); side.addWidget(self.number)
@@ -142,7 +191,13 @@ class Wizard(QWidget):
         l.addWidget(QLabel("元の順序")); r.addWidget(QLabel("並べ替え後"))
         self.before=QListWidget(); self.after=QListWidget()
         l.addWidget(self.before); r.addWidget(self.after); row.addLayout(l); row.addLayout(r)
-        layout.addLayout(row,1); self.stack.addWidget(fourth)
+        layout.addLayout(row,1)
+        self.open_button=QPushButton("保存したPDFを開く"); self.open_button.clicked.connect(self.open_saved)
+        layout.addWidget(self.open_button); self.stack.addWidget(fourth)
+        for canvas in (self.canvas,self.review_canvas):
+            canvas.setMinimumSize(200,180)
+        for box in (self.files,self.page_list,self.before,self.after):
+            box.setMinimumHeight(60)
 
         self.info=QLabel(); self.info.setWordWrap(True); root.addWidget(self.info)
         self.progress=QProgressBar(); self.progress.hide(); root.addWidget(self.progress)
@@ -152,13 +207,24 @@ class Wizard(QWidget):
         self.next=QPushButton("次へ →"); self.next.clicked.connect(self.go_next)
         nav.addWidget(self.back); nav.addWidget(self.cancel); nav.addStretch(); nav.addWidget(self.next)
         root.addLayout(nav)
+        self.next.setObjectName("primary")
+        # Enter in the number field must not also press a button of the dialog.
+        for button in self.findChildren(QPushButton):
+            button.setAutoDefault(False)
         self.number.textEdited.connect(self.invalidate_review)
         self.stage(0)
+        self.add_paths(initial_paths)
 
     def stage(self,index):
         self.stack.setCurrentIndex(index)
         self.info.setText("")
+        self.hint()
         self.controls()
+
+    def hint(self,*_):
+        if self.stack.currentIndex()==0 and self.job is None:
+            self.info.setText("作業を選択してください。" if not self.sort.isChecked()
+                              else "答案だけで作業できます。見本PDFは不要です。")
 
     def controls(self,*_):
         index=self.stack.currentIndex()
@@ -173,18 +239,12 @@ class Wizard(QWidget):
         valid=(bool(self.paths) and self.sort.isChecked() and not self.position.isChecked() and not self.size.isChecked(),
                self.roi is not None and self.report is not None,
                self.report is not None and len(self.reviews)==len(self.report["pages"]),
-               self.report is not None and self.order()[0] is not None and not self.output_path)[index]
+               self.report is not None and self.order()[0] is not None)[index]
         self.next.setEnabled(idle and valid)
         self.confirm_button.setEnabled(idle and self.review_ready)
         self.undo.setEnabled(idle and bool(self.history)); self.clear.setEnabled(idle and self.roi is not None)
         self.shortcut.setEnabled(idle and index==1)
-        if index==0 and idle:
-            if self.position.isChecked() or self.size.isChecked():
-                self.info.setText("この先行評価版は並べ替えのみ対応。補正は従来の評価版をご利用ください。")
-            elif not self.sort.isChecked():
-                self.info.setText("作業を1つ以上選択してください。")
-            else:
-                self.info.setText("答案だけで作業できます。見本PDFは不要です。")
+        self.open_button.setVisible(self.integrated and idle and self.output_path is not None)
 
     def choose_files(self):
         paths,_=QFileDialog.getOpenFileNames(self,"答案PDF","","PDF (*.pdf)")
@@ -195,8 +255,8 @@ class Wizard(QWidget):
             return
         self.paths=list(dict.fromkeys(self.paths+[str(Path(p)) for p in paths]))
         self.files.clear(); self.files.addItems(self.paths)
-        self.report=None; self.roi=None; self.history=[]; self.reviews={}; self.output_path=None
-        self.controls()
+        self.output_path=None
+        self.hint(); self.controls()
 
     def remove_file(self):
         i=self.files.currentRow()
@@ -215,7 +275,7 @@ class Wizard(QWidget):
     def choose_model(self):
         path,_=QFileDialog.getOpenFileName(self,"検証済みMNIST-12モデル（任意）","","ONNX (*.onnx)")
         if path:
-            self.model=path; self.model_label.setText("数字モデル指定済み（解析時に検証）")
+            self.model=path; self.model_label.setText("数字認識モデルを指定しました（解析時に検証します）")
 
     def set_manual(self,value):
         self.canvas.manual=value
@@ -231,12 +291,8 @@ class Wizard(QWidget):
 
     def draw_roi(self):
         self.canvas.roi=self.roi; self.canvas.update()
-        if self.roi and not self.canvas.image.isNull():
-            x,y,xx,yy=self.roi; w,h=self.canvas.image.width(),self.canvas.image.height()
-            self.crop.image=self.canvas.image.copy(int(x*w),int(y*h),max(1,round((xx-x)*w)),max(1,round((yy-y)*h)))
-        else:
-            self.crop.set_image(None)
-        self.crop.update(); self.reviews={}; self.output_path=None; self.controls()
+        self.crop.image=cut_image(self.canvas.image,self.roi)
+        self.crop.update(); self.controls()
 
     def launch(self,action,args,callback):
         if self.job:
@@ -245,6 +301,7 @@ class Wizard(QWidget):
         self.pending=None; self.error=None
         job.result.connect(self.store_result); job.error.connect(self.store_error)
         job.progress.connect(self.on_progress); job.finished.connect(lambda:self.finished(job,callback))
+        self.info.setText("")
         self.progress.setRange(0,0); self.progress.show(); self.controls(); job.start()
 
     def store_result(self,value):
@@ -259,7 +316,7 @@ class Wizard(QWidget):
     def finished(self,job,callback):
         self.job=None; self.progress.hide(); job.deleteLater()
         if self.error:
-            self.info.setText(self.error)
+            self.info.setText(plain_error(self.error))
         elif job.cancelled.is_set():
             self.info.setText("中止しました。")
         elif self.pending is not None:
@@ -275,70 +332,181 @@ class Wizard(QWidget):
             return
         index=self.stack.currentIndex()
         if index==0:
-            self.launch("sort_inventory",{"scan_paths":self.paths},self.loaded)
+            self.launch("sort_open",{"scan_paths":self.paths},self.loaded)
         elif index==1:
-            self.reviews={}; self.results=[]; self.output_path=None; self.review_ready=False
-            self.page_list.clear(); self.review_canvas.set_image(None); self.review_crop.set_image(None)
-            self.stage(2)
-            self.launch("sort_analyze",dict(scan_paths=self.paths,report=self.report,roi=self.roi,model=self.model),self.analyzed)
+            if self.analyzed_key==self.analysis_key():
+                self.enter_review()
+            else:
+                self.launch("sort_analyze",dict(scan_paths=self.paths,report=self.report,roi=self.roi,model=self.model),self.analyzed)
         elif index==2:
             order,issues=self.order()
             if issues:
-                self.info.setText("番号が重複しています。該当ページを修正してください。")
+                self.explain_issues(issues)
                 return
             self.before.clear(); self.after.clear()
             for i in range(len(self.report["pages"])):
                 self.before.addItem(self.row_text(i))
             for i in order:
                 self.after.addItem(self.row_text(int(i)))
-            self.summary.setText(f"確認済み {len(order)} ページ。紙面・倍率・向きは変更せず、順番のみ変更します。")
+            text=f"確認済み {len(order)} ページ。紙面・倍率・向きは変更せず、順番のみ変更します。"
+            missing=self.missing_numbers()
+            if missing:
+                text+=f"\n答案がない番号：{missing}（1〜{self.maximum.value()}のうち）"
+            self.summary.setText(text)
             self.stage(3)
         else:
             self.save()
 
-    def loaded(self,report):
-        self.report=report; self.history=[]; self.roi=None
-        self.launch("sort_preview",dict(scan_paths=self.paths,report=report,index=0),self.setup_page)
+    def analysis_key(self):
+        return self.roi,self.model,self.page_keys(self.report)
 
-    def setup_page(self,data):
-        self.canvas.set_image(data["image"]); self.canvas.boxes=data["boxes"]; self.canvas.hover=None
+    @staticmethod
+    def page_keys(report):
+        return tuple((report["source_sha256"][p["source"]-1],p["page"]) for p in report["pages"])
+
+    def loaded(self,data):
+        """Keep what was entered for every page that is still there."""
+        old,self.report=self.report,data["report"]
+        keys=self.page_keys(self.report)
+        if old is None or self.page_keys(old)!=keys:
+            places={}
+            for i,key in enumerate(self.page_keys(old) if old else ()):
+                places.setdefault(key,[]).append(i)
+            origin=[places[key].pop(0) if places.get(key) else None for key in keys]
+            self.reviews={i:self.reviews[j] for i,j in enumerate(origin) if j in self.reviews}
+            self.previous={i:self.previous[j] for i,j in enumerate(origin) if j in self.previous}
+            self.results=[]; self.images={}; self.index=0; self.review_ready=False
+            if old is None or old["pages"][0]["geometry"]!=self.report["pages"][0]["geometry"]:
+                self.history=[]; self.roi=None
+        preview=data["preview"]
+        self.canvas.set_image(preview["image"]); self.canvas.boxes=preview["boxes"]; self.canvas.hover=None
         self.stage(1); self.draw_roi()
-        self.info.setText(f"{len(self.report['pages'])}ページを取り込みました。番号欄を指定してください。")
+        self.info.setText(f"{len(keys)}ページを取り込みました。"+
+                          ("番号欄を確かめてください。" if self.roi else "番号欄を指定してください。"))
 
     def analyzed(self,results):
         self.results=results
+        moved=bool(self.reviews) and self.analyzed_roi!=self.roi
+        if moved:
+            # Confirmed against another field: ask again, but keep what was typed.
+            self.previous.update({i:r["number"] for i,r in self.reviews.items()})
+            self.reviews={}
+        self.analyzed_key=self.analysis_key(); self.analyzed_roi=self.roi; self.output_path=None
+        self.index=next((i for i in range(len(results)) if i not in self.reviews),0)
+        self.enter_review()
+        if moved:
+            self.info.setText("番号欄を変えたので、もう一度確認してください。前に確認した番号は入力欄に残しています。")
+
+    def enter_review(self):
+        self.stage(2)
         self.page_list.blockSignals(True); self.page_list.clear()
-        for i in range(len(results)):
+        for i in range(len(self.results)):
             self.page_list.addItem(self.row_text(i))
+        self.page_list.setCurrentRow(self.index)
         self.page_list.blockSignals(False)
-        self.page_list.setCurrentRow(0)
+        self.review_page(self.index)
+
+    def page_name(self,i):
+        p=self.report["pages"][i]
+        return f"{p['page']}ページ" if len(self.paths)==1 else f"PDF{p['source']}の{p['page']}ページ"
+
+    def duplicates(self):
+        count=Counter(r["number"] for r in self.reviews.values())
+        return {n:[i for i in sorted(self.reviews) if self.reviews[i]["number"]==n]
+                for n in sorted(count) if count[n]>1}
+
+    def missing_numbers(self):
+        present={r["number"] for r in self.reviews.values()}
+        return number_ranges(set(range(1,self.maximum.value()+1))-present)
+
+    def explain_issues(self,issues):
+        repeated=self.duplicates()
+        if repeated:
+            self.page_list.setCurrentRow(next(iter(repeated.values()))[0])
+            self.info.setText("番号が重複しています。"+"、".join(
+                f"番号{n}：{'と'.join(self.page_name(i) for i in rows)}" for n,rows in repeated.items()))
+            return
+        index=issues[0][0]
+        self.page_list.setCurrentRow(index)
+        self.info.setText(f"{self.page_name(index)}の番号は、範囲（1〜{self.maximum.value()}）の外です。")
 
     def row_text(self,i):
-        p=self.report["pages"][i]
         r=self.reviews.get(i)
         suggestion=self.results[i].get("text") if i<len(self.results) else None
-        return f"{'✓' if r else '△'}  {p['source']}-{p['page']}   番号 {r['number'] if r else suggestion or '未確認'}"
+        repeated=r and any(i in rows for rows in self.duplicates().values())
+        mark="⚠" if repeated else "✓" if r else "△"
+        return (f"{mark}  {self.page_name(i)}   番号 {r['number'] if r else self.previous.get(i) or suggestion or '未確認'}"
+                +("（重複）" if repeated else ""))
+
+    def refresh_rows(self):
+        for i in range(self.page_list.count()):
+            self.page_list.item(i).setText(self.row_text(i))
 
     def review_page(self,index):
         if self.job or not 0<=index<len(self.results):
             return
-        self.index=index; self.review_ready=False
-        self.review_canvas.set_image(None); self.review_crop.set_image(None)
+        self.index=index; self.review_ready=False; self.loader_failed=False
         self.number.clear()
-        self.launch("sort_preview",dict(scan_paths=self.paths,report=self.report,index=index,roi=self.results[index].get("roi",self.roi)),self.preview_loaded)
+        if index in self.images:
+            self.show_page()
+        else:
+            self.review_canvas.set_image(None); self.review_crop.set_image(None)
+            self.review_label.setText("紙面を読み込んでいます…")
+        self.load_ahead()
+        self.controls()
 
-    def preview_loaded(self,data):
-        self.review_canvas.set_image(data["image"]); self.review_canvas.roi=self.results[self.index].get("roi",self.roi)
-        self.review_canvas.update(); self.review_crop.set_image(data["crop"])
+    def coming_pages(self):
+        """The page on screen, then the unconfirmed pages in the order they come up."""
+        rest=[i for i in range(len(self.results)) if i not in self.reviews and i!=self.index]
+        return ([self.index]+[i for i in rest if i>self.index]+[i for i in rest if i<self.index])[:AHEAD]
+
+    def load_ahead(self):
+        """Read the next pages in the background, so confirming does not wait."""
+        if self.loader or self.job or self.loader_failed or self.stack.currentIndex()!=2:
+            return
+        coming=self.coming_pages()
+        if all(i in self.images for i in coming[:3]):
+            return
+        self.loader=Job("sort_images",dict(scan_paths=self.paths,report=self.report,
+                        indices=[i for i in coming if i not in self.images]),self)
+        self.loader.result.connect(self.images_loaded); self.loader.error.connect(self.images_failed)
+        self.loader.finished.connect(self.loader_finished)
+        self.loader_report=self.report
+        self.loader.start()
+
+    def images_loaded(self,images):
+        if self.loader_report is not self.report:
+            return
+        self.images.update(images)
+        keep=set(self.coming_pages())
+        for i in [i for i in self.images if i not in keep][:max(0,len(self.images)-KEPT_IMAGES)]:
+            del self.images[i]
+        if self.stack.currentIndex()==2 and not self.review_ready and self.index in self.images:
+            self.show_page()
+
+    def images_failed(self,text):
+        self.loader_failed=True
+        self.info.setText(plain_error(text))
+
+    def loader_finished(self):
+        self.loader.deleteLater(); self.loader=None
+        self.load_ahead()
+
+    def show_page(self):
+        roi=self.results[self.index].get("roi",self.roi)
+        self.review_canvas.set_image(self.images[self.index]); self.review_canvas.roi=roi
+        self.review_crop.image=cut_image(self.review_canvas.image,roi); self.review_crop.update()
         r=self.reviews.get(self.index)
-        self.number.setText(str(r["number"] if r else self.results[self.index].get("text") or ""))
-        self.review_label.setText(f"答案 {self.index+1} / {len(self.results)}：番号を紙面で確認してください。欄がずれた場合も紙面全体から手入力できます。")
+        self.number.setText(str(r["number"] if r else self.previous.get(self.index)
+                                or self.results[self.index].get("text") or ""))
+        self.review_label.setText(f"答案 {self.index+1} / {len(self.results)}：番号を紙面で確認してください。欄がずれていても、紙面全体を見て入力できます。")
         self.review_ready=True; self.number.setFocus(); self.number.selectAll()
+        self.controls()
 
     def invalidate_review(self,*_):
-        self.reviews.pop(self.index,None)
-        if self.page_list.item(self.index):
-            self.page_list.item(self.index).setText(self.row_text(self.index))
+        if self.reviews.pop(self.index,None) is not None:
+            self.output_path=None
+        self.refresh_rows()
         self.controls()
 
     def confirm(self):
@@ -347,13 +515,17 @@ class Wizard(QWidget):
         try:
             n=parse_answer_number(self.number.text().strip(),maximum=self.maximum.value())
         except ValueError:
-            self.info.setText("番号を入力してください（例：12、十二）。"); return
+            self.info.setText(f"1〜{self.maximum.value()}の番号を入力してください（例：12、十二）。"); return
+        if self.reviews.get(self.index,{}).get("number")!=n:
+            self.output_path=None
         self.reviews[self.index]={"number":n,"confirmed":True}
-        self.page_list.item(self.index).setText(self.row_text(self.index))
+        self.refresh_rows()
+        others=[i for i in self.duplicates().get(n,()) if i!=self.index]
+        self.info.setText(f"番号{n}は、{'と'.join(self.page_name(i) for i in others)}にもあります。" if others else "")
         remaining=[i for i in range(len(self.results)) if i not in self.reviews]
         if remaining:
             self.page_list.setCurrentRow(next((i for i in remaining if i>self.index),remaining[0]))
-        else:
+        elif not self.duplicates():
             self.info.setText("全ページ確認済み。並べ替え結果へ進んでください。")
         self.controls()
 
@@ -368,9 +540,9 @@ class Wizard(QWidget):
             return
         index=self.stack.currentIndex()
         if index==3:
-            self.stage(2); self.output_path=None
+            self.enter_review()
         elif index==2:
-            self.reviews={}; self.review_ready=False; self.stage(1)
+            self.stage(1)
         elif index==1:
             self.stage(0)
 
@@ -383,7 +555,9 @@ class Wizard(QWidget):
             return
         if Path(dest).suffix.lower()!=".pdf":
             dest=str(Path(dest).with_suffix(".pdf"))
-        if QMessageBox.question(self,"保存確認",f"{len(order)}ページを別名保存します。原本は変更しません。",
+        missing=self.missing_numbers()
+        if QMessageBox.question(self,"保存確認",f"{len(order)}ページを別名保存します。原本は変更しません。"+
+                                (f"\n答案がない番号：{missing}" if missing else ""),
                                 QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
                                 QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
             return
@@ -392,18 +566,50 @@ class Wizard(QWidget):
                     maximum=self.maximum.value(),destination=dest),lambda r:self.saved(dest,r))
 
     def saved(self,dest,result):
-        self.output_path=dest; self.info.setText(f"保存完了：{result['pages']}ページ")
+        self.output_path=dest
+        self.info.setText(f"保存しました：{Path(dest).name}（{result['pages']}ページ）")
+
+    def open_saved(self):
+        if self.job is None and self.output_path:
+            self.open_requested.emit(self.output_path)
+
+    def can_close(self):
+        """Ask before confirmed numbers are lost; then stop the background reader."""
+        if self.job:
+            self.cancel_job(); self.info.setText("処理終了後に閉じてください。")
+            return False
+        if self.reviews and not self.output_path and QMessageBox.question(
+                self,"確認した番号",f"確認した番号（{len(self.reviews)}件）は、まだPDFに保存していません。閉じると消えます。閉じますか？",
+                QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
+            return False
+        self.stop_loader()
+        return True
+
+    def stop_loader(self):
+        if self.loader:
+            loader,self.loader=self.loader,None
+            loader.finished.disconnect(self.loader_finished)
+            loader.cancelled.set(); loader.wait(5000); loader.deleteLater()
+        self.loader_failed=True
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if self.isWindow():
+            fit_to_screen(self)
 
     def closeEvent(self,event):
-        if self.job:
-            self.cancel_job(); event.ignore(); self.info.setText("処理終了後に閉じてください。")
-        else:
+        if self.can_close():
             event.accept()
+        else:
+            event.ignore()
 
 
 def main():
+    from .typography import font_for_preset, load_local_fonts
     mp.freeze_support()
     app=QApplication([])
+    app.setStyle("Fusion"); load_local_fonts("standard"); app.setFont(font_for_preset("standard"))
     window=Wizard(); window.show()
     return app.exec()
 

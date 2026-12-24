@@ -60,3 +60,45 @@ def test_changed_source_is_refused(tmp_path):
         page_preview([path],report,0)
     with pytest.raises(ValueError):
         export_sorted([path],report,[{"number":1,"confirmed":True}],tmp_path/"out.pdf")
+
+
+@pytest.mark.parametrize("kind, reason", [("broken","開けません"),("missing","見つかりません"),
+                                          ("locked","パスワード"),("outline","しおり")])
+def test_refused_file_is_named_with_the_reason(tmp_path,kind,reason):
+    path=tmp_path/"answer.pdf"
+    if kind=="broken":
+        path.write_bytes(b"not a pdf")
+    elif kind!="missing":
+        with fitz.open() as d:
+            d.new_page()
+            if kind=="outline":
+                d.set_toc([[1,"x",1]])
+            d.save(path,**(dict(encryption=fitz.PDF_ENCRYPT_AES_256,user_pw="u",owner_pw="o") if kind=="locked" else {}))
+    with pytest.raises(ValueError,match=reason) as caught:
+        inventory([path])
+    assert "answer.pdf" in str(caught.value)
+
+
+def test_shared_image_is_written_once(tmp_path):
+    source=tmp_path/"s.pdf"; dest=tmp_path/"d.pdf"
+    noise=np.random.default_rng(1).integers(0,256,(400,400,3),np.uint8)
+    image=cv2.imencode(".png",noise)[1].tobytes()
+    with fitz.open() as d:
+        xref=0
+        for _ in range(20):
+            xref=d.new_page().insert_image(fitz.Rect(0,0,200,200),stream=image,xref=xref)
+        d.save(source,garbage=3,deflate=True)
+    reviews=[{"number":20-i,"confirmed":True} for i in range(20)]
+    export_sorted([source],inventory([source]),reviews,dest)
+    assert dest.stat().st_size<source.stat().st_size*1.2
+
+
+def test_touched_but_identical_source_is_still_accepted(tmp_path):
+    import os
+    path=tmp_path/"source.pdf"
+    with fitz.open() as d:
+        d.new_page(); d.save(path)
+    report=inventory([path]); os.utime(path,(1,1))
+    from pdf_works.core.smart_align.sort_only import page_images
+    assert set(page_images([path],report,[0]))=={0}
+    export_sorted([path],report,[{"number":1,"confirmed":True}],tmp_path/"out.pdf")

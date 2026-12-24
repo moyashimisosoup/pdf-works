@@ -9,7 +9,7 @@ import fitz
 import numpy as np
 
 from ..alignment import _visual_only_issues
-from ..file_commit import publish_new_file
+from ..file_commit import publish_new_file, require_free_space
 from .digits import MnistOnnx, propose_number
 from .export import fingerprint
 from .model_assets import MODEL_SHA256
@@ -42,10 +42,29 @@ def find_boxes(gray):
 
 
 def _paths(values):
+    for value in values:
+        if not Path(value).is_file():
+            raise ValueError(f"ファイルが見つかりません：{Path(value).name}")
     paths = tuple(Path(p).resolve(strict=True) for p in values)
     if not 1 <= len(paths) <= 32 or len(set(paths)) != len(paths):
         raise ValueError("1〜32個の重複しないPDFを選択してください。")
     return paths
+
+
+def _open_named(path):
+    """Say which file cannot be used, and why, in the user's language."""
+    try:
+        doc = fitz.open(path)
+    except Exception as exc:
+        raise ValueError(f"PDFとして開けません：{path.name}") from exc
+    reason = ("PDFではありません" if not doc.is_pdf else
+              "パスワード付きのPDFは使えません" if doc.needs_pass or doc.is_encrypted else
+              "ページがありません" if len(doc) < 1 else
+              "1つのPDFは500ページまでです" if len(doc) > 500 else None)
+    if reason:
+        doc.close()
+        raise ValueError(f"{reason}：{path.name}")
+    return doc
 
 
 def _geometry(page):
@@ -53,9 +72,21 @@ def _geometry(page):
             list(page.bleedbox), list(page.trimbox), list(page.artbox)]
 
 
-def _check(doc):
-    if _visual_only_issues(doc) or doc.get_toc():
-        raise ValueError("注釈・リンク・署名・添付・しおり等のあるPDFは対象外です。")
+ISSUES = {"signature": "電子署名", "attachments": "添付ファイル", "links": "リンク",
+          "annotations": "注釈", "widgets": "入力欄"}
+
+
+def _check(doc, name):
+    found = [ISSUES[issue] for issue in _visual_only_issues(doc)]
+    if doc.get_toc():
+        found.append("しおり")
+    if found:
+        raise ValueError(f"{'・'.join(found)}のあるPDFは並べ替えできません：{name}")
+
+
+def _stat(path):
+    info = path.stat()
+    return [info.st_size, info.st_mtime_ns]
 
 
 def _unchanged(paths, report):
@@ -66,20 +97,58 @@ def _unchanged(paths, report):
         raise ValueError("答案PDFが変更されました。再取り込みしてください。")
 
 
+def _not_touched(paths, report):
+    """Cheap check for display. Analysis and export compare the full hashes."""
+    if report.get("schema") != "sort-only-v1":
+        raise ValueError("再取り込みが必要です。")
+    if [_stat(p) for p in paths] != report["source_stat"]:
+        _unchanged(paths, report)
+
+
+def _content(report):
+    return {key: value for key, value in report.items() if key != "source_stat"}
+
+
 def inventory(scan_paths):
     paths = _paths(scan_paths)
+    stats = [_stat(p) for p in paths]
     hashes = [fingerprint(p) for p in paths]
     pages = []
     for source, path in enumerate(paths, 1):
-        with _open(path) as doc:
-            _check(doc)
+        with _open_named(path) as doc:
+            _check(doc, path.name)
             if len(pages) + len(doc) > 500:
                 raise ValueError("合計500ページまでです。")
             for index, page in enumerate(doc, 1):
                 pages.append({"source": source, "page": index, "geometry": _geometry(page)})
-    report = {"schema": "sort-only-v1", "source_sha256": hashes, "pages": pages}
+    report = {"schema": "sort-only-v1", "source_sha256": hashes, "source_stat": stats, "pages": pages}
     _unchanged(paths, report)
     return report
+
+
+def open_sources(scan_paths):
+    """Inventory and the first page in one task."""
+    report = inventory(scan_paths)
+    return {"report": report, "preview": page_preview(scan_paths, report, 0)}
+
+
+def page_images(scan_paths, report, indices):
+    """Images of several pages, for showing the next answers without waiting."""
+    paths = _paths(scan_paths)
+    _not_touched(paths, report)
+    if not 1 <= len(indices) <= 16 or any(not 0 <= i < len(report["pages"]) for i in indices):
+        raise ValueError("ページがありません。")
+    images = {}
+    with ExitStack() as stack:
+        docs = {}
+        for index in indices:
+            item = report["pages"][index]
+            source = item["source"] - 1
+            if source not in docs:
+                docs[source] = stack.enter_context(_open(paths[source]))
+            images[index] = _image(docs[source][item["page"] - 1], 144)
+    _not_touched(paths, report)
+    return images
 
 
 def _gray(image):
@@ -111,7 +180,10 @@ def analyze(scan_paths, report, roi, model=None, progress=lambda *_: None):
     paths = _paths(scan_paths)
     _unchanged(paths, report)
     _rect(roi, (1000, 1000))
-    predictor = MnistOnnx(model, MODEL_SHA256) if model else None
+    try:
+        predictor = MnistOnnx(model, MODEL_SHA256) if model else None
+    except Exception as exc:
+        raise ValueError("数字認識モデルを使えません。検証済みのファイルを選び直してください。") from exc
     results = []
     first = report["pages"][0]["geometry"]
     with ExitStack() as stack:
@@ -139,7 +211,7 @@ def export_sorted(scan_paths, report, reviews, destination, maximum=40):
     paths = _paths(scan_paths)
     _unchanged(paths, report)
     actual = inventory(paths)
-    if actual != report:
+    if _content(actual) != _content(report):
         raise ValueError("ページ構成が変わりました。")
     if len(reviews) != len(report["pages"]):
         raise ValueError("全ページを確認してください。")
@@ -162,8 +234,10 @@ def export_sorted(scan_paths, report, reviews, destination, maximum=40):
                 item = report["pages"][int(key)]
                 doc = docs[item["source"]-1]
                 page = item["page"]-1
-                out.insert_pdf(doc, from_page=page, to_page=page, links=False, annots=False)
+                # final=0 keeps the copy map, so shared fonts and images are written once.
+                out.insert_pdf(doc, from_page=page, to_page=page, links=False, annots=False, final=0)
                 expected.append(item["geometry"])
+            require_free_space(dest.parent, sum(p.stat().st_size for p in paths))
             with tempfile.NamedTemporaryFile(prefix=".smart-sort-", suffix=".pdf",
                                              dir=dest.parent, delete=False) as stream:
                 temp = Path(stream.name)

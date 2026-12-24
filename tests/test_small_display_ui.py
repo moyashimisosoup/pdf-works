@@ -14,7 +14,7 @@ from pdf_works.ui.editor_window import EditWindow
 from pdf_works.ui.geometry_dialog import GeometryDialog
 from pdf_works.ui.print_dialog import PrintDialog
 from pdf_works.ui.process_dialog import ProcessDialog
-from pdf_works.ui.smart_align_dialog import SmartAlignDialog
+from pdf_works.ui.smart_align_dialog import SmartAlignDialog, SortWizardDialog
 from pdf_works.workers.bridge import PdfBridge
 
 WIDTH, HEIGHT = 910, 432
@@ -33,6 +33,12 @@ def window(monkeypatch):
     app.processEvents()
 
 
+class Showing(SortWizardDialog):
+    def __init__(self, window):
+        super().__init__(window)
+        self.next_button, self.back_button = self.wizard.next, self.wizard.back
+
+
 @pytest.mark.parametrize("make, buttons", [
     (GeometryDialog, ("apply_button", "close_button", "save_button", "preview_button")),
     (lambda w: ProcessDialog(w, "quality"), ("preview_button", "save_button")),
@@ -40,6 +46,7 @@ def window(monkeypatch):
     (PrintDialog, ("print_button", "cancel_button", "update_preview")),
     (AlignmentDialog, ("save_button", "close_button")),
     (SmartAlignDialog, ()),
+    (lambda w: Showing(w), ("next_button", "back_button")),
 ])
 def test_dialog_fits_and_keeps_its_buttons(window, make, buttons):
     dialog = make(window)
