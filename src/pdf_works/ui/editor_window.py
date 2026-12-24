@@ -690,6 +690,7 @@ class EditWindow(MainWindow):
         dialog=(SortWizardDialog if wizard else SmartAlignDialog)(self,[source] if source else [])
         if position_only:
             dialog.trial.sort_mode.setCurrentIndex(1)
+            dialog.trial.correction.setCurrentIndex(1)
         self._smart_align_dialog=dialog
         self._update_controls()
         output=None

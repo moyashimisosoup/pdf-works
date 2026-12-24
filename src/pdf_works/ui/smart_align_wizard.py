@@ -145,8 +145,8 @@ class Wizard(QWidget):
         remove=QPushButton("選択したファイルを除外")
         remove.clicked.connect(self.remove_file); layout.addWidget(remove)
         self.sort=QCheckBox("並べ替え：出席番号順に並べる"); self.sort.setChecked(True)
-        self.position=QCheckBox("位置補正：この画面ではまだ使えません")
-        self.size=QCheckBox("サイズ補正：この画面ではまだ使えません")
+        self.position=QCheckBox("位置補正：「答案整列」の見本を使う画面で選べます")
+        self.size=QCheckBox("サイズ補正：「答案整列」の見本を使う画面で選べます")
         for box in (self.sort,self.position,self.size):
             layout.addWidget(box); box.toggled.connect(self.controls); box.toggled.connect(self.hint)
         self.position.setEnabled(False); self.size.setEnabled(False)
