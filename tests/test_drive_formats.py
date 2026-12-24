@@ -201,4 +201,4 @@ def test_write_protected_drive(tmp_path):
     document.close()
     saved = save_document(registry, [(0, 90)], None, None, tmp_path / "ok.pdf")
     assert saved["status"] == "ok"  # Reading from it and saving elsewhere works.
-    refused_quickly(Path(READONLY), Path(shutil.copy(source, tmp_path / "a.pdf")), "書き込み禁止")
+    refused_quickly(Path(READONLY), make(tmp_path / "a.pdf"), "書き込み禁止")
