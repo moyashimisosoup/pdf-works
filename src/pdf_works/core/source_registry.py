@@ -128,32 +128,33 @@ class SourceRegistry:
         with TemporaryDirectory(prefix="pdfworks-assemble-") as folder:
             path = Path(folder) / "assembled.pdf"
             with fitz.open() as output:
-                current = None
-                opened = None
-                validated = set()
+                opened = {}
                 try:
-                    for (source, local), delta in entries:
+                    slot = 0
+                    while slot < len(entries):
+                        source, local = entries[slot][0]
+                        slot += 1
                         if source.path is None:
                             width, height = source.sizes[local]
                             output.new_page(width=width, height=height)
                             continue
-                        if source != current:
-                            if opened is not None:
-                                opened.close()
-                            opened = None
+                        if source not in opened:
                             source.verify()
-                            opened = fitz.open(source.path)
-                            current = source
-                            if source not in validated:
-                                validate_assembly(opened, [i for (src, i), _ in entries if src is source])
-                                validated.add(source)
-                        output.insert_pdf(opened, from_page=local, to_page=local,
-                                          links=True, annots=True)
+                            opened[source] = fitz.open(source.path)
+                            validate_assembly(opened[source], [i for (src, i), _ in entries if src is source])
+                        last = local
+                        while slot < len(entries) and entries[slot][0] == (source, last + 1):
+                            last += 1
+                            slot += 1
+                        # final=0 keeps the record of copied fonts and images, so
+                        # pages inserted later refer to them instead of copying again.
+                        output.insert_pdf(opened[source], from_page=local, to_page=last,
+                                          links=True, annots=True, final=0)
                     drop_unused_images(output)
                     output.save(str(path), garbage=1)
                 finally:
-                    if opened is not None:
-                        opened.close()
+                    for doc in opened.values():
+                        doc.close()
             for src in used:
                 src.verify()
             yield str(path), [(i, delta) for i, (_, delta) in enumerate(entries)]

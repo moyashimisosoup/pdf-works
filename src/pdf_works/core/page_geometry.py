@@ -111,7 +111,7 @@ def transformed_many(registry, pages, fine, configs):
             for i in range(len(original)):
                 config=configs[i]
                 if config is None:
-                    output.insert_pdf(original,from_page=i,to_page=i)
+                    output.insert_pdf(original,from_page=i,to_page=i,final=0)
                     continue
                 page = original[i]
                 page.remove_rotation()
