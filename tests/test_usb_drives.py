@@ -63,7 +63,7 @@ def test_changing_file_ids_do_not_look_like_an_edit(tmp_path, monkeypatch):
     document, registry = open_document(str(path))
     document.close()
     registry.sources[0].verify()
-    os.utime(path, ns=(1, 1))
+    os.utime(path, (10**9, 10**9))  # FAT has no dates before 1980.
     with pytest.raises(ValueError, match="変更されました"):
         registry.sources[0].verify()
 

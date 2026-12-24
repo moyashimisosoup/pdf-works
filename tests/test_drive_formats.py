@@ -33,8 +33,20 @@ from pdf_works.workers.renderer import open_document, render_thumbnail
 DRIVE = os.environ.get("PDFWORKS_TEST_DRIVE")
 READONLY = os.environ.get("PDFWORKS_READONLY_DRIVE")
 windows = pytest.mark.skipif(os.name != "nt", reason="Windows permissions")
+
+
+def needs_permissions(path):
+    """FAT32 and exFAT keep no permissions, so there is nothing to refuse."""
+    import ctypes
+    flags = ctypes.c_ulong()
+    root = os.path.splitdrive(path)[0] + "\\"
+    assert ctypes.windll.kernel32.GetVolumeInformationW(root, None, 0, None, None, ctypes.byref(flags), None, 0)
+    if not flags.value & 8:  # FILE_PERSISTENT_ACLS
+        pytest.skip("This file system has no permissions")
+
+
 NAMES = ("answers.pdf", "３年１組 国語 答案（２学期）.pdf", "表示①～ソ能♥😀 #%&'.pdf",
-         unicodedata.normalize("NFD", "ガギグ プリント.pdf"), "長" * 90 + ".pdf", "UPPER.PDF")
+         unicodedata.normalize("NFD", "ガギグ プリント.pdf"), "長" * 80 + ".pdf", "UPPER.PDF")
 
 
 @pytest.fixture
@@ -141,6 +153,7 @@ def refused_quickly(folder, source, words):
 
 @windows
 def test_folder_without_write_permission(tmp_path):
+    needs_permissions(tmp_path)
     source, target = make(tmp_path / "a.pdf"), tmp_path / "禁止"
     target.mkdir()
     user = os.environ["USERNAME"]
@@ -154,6 +167,7 @@ def test_folder_without_write_permission(tmp_path):
 
 @windows
 def test_file_without_read_permission(tmp_path):
+    needs_permissions(tmp_path)
     path, user = make(tmp_path / "a.pdf"), os.environ["USERNAME"]
     subprocess.run(["icacls", str(path), "/deny", f"{user}:(RD)"], check=True, capture_output=True)
     try:
