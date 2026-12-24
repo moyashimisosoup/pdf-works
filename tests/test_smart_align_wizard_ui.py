@@ -1,7 +1,7 @@
 import pytest
 
 pytest.importorskip("cv2")
-pytest.importorskip("fitz")
+fitz=pytest.importorskip("fitz")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 from pdf_works.ui.smart_align_wizard import Wizard
@@ -243,3 +243,46 @@ def test_saved_file_is_handed_to_the_main_window():
     dialog.wizard.open_saved()
     assert dialog.output_path=="sorted.pdf" and dialog.result()==1
     dialog.deleteLater(); app.processEvents()
+
+
+@pytest.mark.parametrize("name", ("Trial","Wizard"))
+def test_window_may_vanish_right_after_its_job(name,tmp_path):
+    """Destroying it before the job was released crashed the whole process."""
+    import gc
+    from pdf_works.ui.smart_align_trial import Trial
+    path=tmp_path/"a.pdf"
+    with fitz.open() as d:
+        d.new_page(); d.save(path)
+    app=QApplication.instance() or QApplication([])
+    for _ in range(3):
+        win=Trial() if name=="Trial" else Wizard(initial_paths=[str(path)])
+        win.show()
+        win.set_reference(str(path)) if name=="Trial" else win.go_next()
+        job=win.job
+        while win.job is not None:
+            app.processEvents()
+        assert job.parent() is None
+        win.close()
+        del win,job
+        gc.collect()
+        app.processEvents()
+
+
+def test_window_may_close_while_pages_load(tmp_path):
+    import gc
+    path=tmp_path/"a.pdf"
+    with fitz.open() as d:
+        d.new_page(); d.save(path)
+    app=QApplication.instance() or QApplication([])
+    win=Wizard(initial_paths=[str(path)])
+    win.show(); win.go_next()
+    while win.job is not None:
+        app.processEvents()
+    win.stack.setCurrentIndex(2); win.load_ahead()
+    assert win.loader is not None
+    win.close()
+    assert win.loader is None
+    del win
+    gc.collect()
+    for _ in range(20):
+        app.processEvents()

@@ -98,7 +98,7 @@ def test_touched_but_identical_source_is_still_accepted(tmp_path):
     path=tmp_path/"source.pdf"
     with fitz.open() as d:
         d.new_page(); d.save(path)
-    report=inventory([path]); os.utime(path,(1,1))
+    report=inventory([path]); os.utime(path,(10**9,10**9))
     from pdf_works.core.smart_align.sort_only import page_images
     assert set(page_images([path],report,[0]))=={0}
     export_sorted([path],report,[{"number":1,"confirmed":True}],tmp_path/"out.pdf")
