@@ -1,0 +1,68 @@
+name: Read and save on NTFS, FAT32 and exFAT
+
+on:
+  pull_request:
+    paths:
+      - "src/pdf_works/core/**"
+      - "src/pdf_works/workers/**"
+      - "tests/test_drive_formats.py"
+      - "tests/test_usb_drives.py"
+      - ".github/workflows/drive-formats.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pdf-drives-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drive:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [ntfs, fat32, exfat]
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"  # The version inside the released EXE.
+      - run: python -m pip install -e ".[dev]"
+      - name: Create a normal and a write-protected volume
+        shell: pwsh
+        run: |
+          function Invoke-DiskPart($lines) {
+            $lines | Set-Content -Encoding ascii script.txt
+            diskpart /s script.txt
+            if ($LASTEXITCODE) { throw "diskpart failed" }
+          }
+          foreach ($d in @(@("V", 700), @("W", 100))) {
+            Invoke-DiskPart @("create vdisk file=$env:RUNNER_TEMP\$($d[0]).vhd maximum=$($d[1]) type=expandable",
+              "attach vdisk", "create partition primary",
+              "format fs=${{ matrix.format }} label=PDFTEST quick", "assign letter=$($d[0])")
+          }
+          python -c "import fitz; d=fitz.open(); d.new_page().insert_text((50,50),'x'); open('W:/答案.pdf','wb').write(d.tobytes())"
+          Invoke-DiskPart @("select vdisk file=$env:RUNNER_TEMP\W.vhd", "detach vdisk", "attach vdisk readonly")
+          Start-Sleep 3
+          $w = Get-Volume -FileSystemLabel PDFTEST | Where-Object DriveLetter -ne "V"
+          if (-not $w.DriveLetter) { throw "The write-protected volume has no letter" }
+          Get-Volume -FileSystemLabel PDFTEST | Format-Table DriveLetter, FileSystemType, DriveType, Size
+          "PDFWORKS_TEST_DRIVE=V:\" >> $env:GITHUB_ENV
+          "PDFWORKS_READONLY_DRIVE=$($w.DriveLetter):\" >> $env:GITHUB_ENV
+      - name: Read and save, each on its own
+        run: python -m pytest tests/test_drive_formats.py tests/test_usb_drives.py -v
+      - name: Run the other backend tests with their files on this volume
+        run: python -m pytest tests -q --basetemp=V:\t
+      - name: Record how the main branch behaves here
+        if: always()
+        shell: pwsh
+        run: |
+          git fetch --depth 1 origin main
+          git worktree add "$env:RUNNER_TEMP\before" FETCH_HEAD
+          $env:PYTHONPATH = "$env:RUNNER_TEMP\before\src"
+          python scripts/probe_drive.py V:\ $env:PDFWORKS_READONLY_DRIVE

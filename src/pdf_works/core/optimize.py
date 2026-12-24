@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import tempfile
 
+from .file_access import partial_file, real_path
 from .file_commit import publish_new_file
 
 
@@ -51,7 +51,7 @@ def optimize_pdf_lossless(
     """
     import fitz
 
-    src = Path(source).resolve(strict=True)
+    src = real_path(source)
     dst = Path(destination).resolve(strict=False)
     if not src.is_file() or src.suffix.lower() != ".pdf":
         raise ValueError("Source must be an existing PDF")
@@ -79,9 +79,8 @@ def optimize_pdf_lossless(
                 )
             before = _pdf_signature(original)
             source_size = src.stat().st_size
-            with tempfile.NamedTemporaryFile(
+            with partial_file(
                 dir=dst.parent, prefix=".pdfworks-opt-", suffix=".pdf",
-                delete=False,
             ) as temp:
                 temp_name = temp.name
             original.save(

@@ -1,9 +1,9 @@
 """Local scan enhancement and text stamping as new PDF outputs."""
 from math import ceil
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from .printing import edited_document, MAX_PAGES, MAX_PIXELS
 from .source_registry import validate_plain
+from .file_access import partial_file
 from .file_commit import FLUSH_BYTES, publish_new_file, require_free_space, write_batch
 
 
@@ -181,7 +181,7 @@ def export_processed(registry,pages,fine,configs,settings,destination,apply_indi
     try:
         with edited_document(registry,pages,fine,configs) as doc:
             sizes=[(p.rect.width,p.rect.height) for p in doc]
-            with NamedTemporaryFile(dir=dst.parent,prefix=".pdfworks-process-",suffix=".pdf",delete=False) as fh:
+            with partial_file(dir=dst.parent,prefix=".pdfworks-process-",suffix=".pdf") as fh:
                 temp=Path(fh.name)
             if kind=="quality":
                 if max(pixel_count(doc[i],settings["dpi"]) for i in indices)>MAX_PIXELS:

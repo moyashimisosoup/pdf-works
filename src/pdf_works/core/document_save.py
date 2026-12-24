@@ -13,7 +13,8 @@ import tempfile
 
 from .export import (check_destination, drop_unused_images, save_edited_pdf,
                      temporary_prefix)
-from .file_commit import publish_new_file
+from .file_access import partial_file
+from .file_commit import explain_full_drive, publish_new_file
 
 # Losing accessibility tags is reported afterwards; everything else is asked first.
 NOTICE_ONLY = frozenset({"tags"})
@@ -263,8 +264,8 @@ def save_document(registry, pages, fine, configs, destination, approved=None, to
               and all(source is primary or source.path is None for source in used))
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(prefix=temporary_prefix(token), suffix=".pdf",
-                                         dir=target.parent, delete=False) as file:
+        with partial_file(prefix=temporary_prefix(token), suffix=".pdf",
+                                         dir=target.parent) as file:
             temporary = Path(file.name)
         if direct:
             try:
@@ -285,6 +286,9 @@ def save_document(registry, pages, fine, configs, destination, approved=None, to
             return {"status": "confirm", "lost": lost}
         publish_new_file(temporary, target)
         return {"status": "ok", "count": len(pages), "notice": notice}
+    except Exception as exc:
+        explain_full_drive(target.parent, exc)
+        raise
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

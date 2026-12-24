@@ -205,7 +205,7 @@ def test_failed_open_keeps_current_document(app, window, messages, tmp_path, mon
     broken.write_bytes(b"this is not a pdf")
     locked = make(tmp_path / "locked.pdf", encryption=fitz.PDF_ENCRYPT_AES_256,
                   user_pw="u", owner_pw="o")
-    for path in (broken, locked):
+    for path in (broken, locked, tmp_path / "unplugged.pdf"):
         messages.clear()
         window.open_pdf(str(path))
         wait(app, lambda: window._pending_open is None and any(t == "PDFを開けませんでした" for t, _ in messages))

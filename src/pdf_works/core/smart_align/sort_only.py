@@ -2,13 +2,13 @@
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
-import tempfile
 
 import cv2
 import fitz
 import numpy as np
 
 from ..alignment import _visual_only_issues
+from ..file_access import partial_file, real_path, why_unreadable
 from ..file_commit import publish_new_file, require_free_space
 from .digits import MnistOnnx, propose_number
 from .export import fingerprint
@@ -45,7 +45,7 @@ def _paths(values):
     for value in values:
         if not Path(value).is_file():
             raise ValueError(f"ファイルが見つかりません：{Path(value).name}")
-    paths = tuple(Path(p).resolve(strict=True) for p in values)
+    paths = tuple(real_path(p) for p in values)
     if not 1 <= len(paths) <= 32 or len(set(paths)) != len(paths):
         raise ValueError("1〜32個の重複しないPDFを選択してください。")
     return paths
@@ -56,7 +56,7 @@ def _open_named(path):
     try:
         doc = fitz.open(path)
     except Exception as exc:
-        raise ValueError(f"PDFとして開けません：{path.name}") from exc
+        raise ValueError(f"開けません。{why_unreadable(path)}：{path.name}") from exc
     reason = ("PDFではありません" if not doc.is_pdf else
               "パスワード付きのPDFは使えません" if doc.needs_pass or doc.is_encrypted else
               "ページがありません" if len(doc) < 1 else
@@ -238,8 +238,8 @@ def export_sorted(scan_paths, report, reviews, destination, maximum=40):
                 out.insert_pdf(doc, from_page=page, to_page=page, links=False, annots=False, final=0)
                 expected.append(item["geometry"])
             require_free_space(dest.parent, sum(p.stat().st_size for p in paths))
-            with tempfile.NamedTemporaryFile(prefix=".smart-sort-", suffix=".pdf",
-                                             dir=dest.parent, delete=False) as stream:
+            with partial_file(prefix=".smart-sort-", suffix=".pdf",
+                                             dir=dest.parent) as stream:
                 temp = Path(stream.name)
             out.save(temp, garbage=1, deflate=False)
         with fitz.open(temp) as check:

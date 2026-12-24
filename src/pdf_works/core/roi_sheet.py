@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import struct
 from pathlib import Path
-import tempfile
 from typing import Sequence
 
+from .file_access import partial_file, real_path
 from .file_commit import publish_new_file
 
 ROWS, COLUMNS = 4, 2
@@ -43,7 +43,7 @@ def save_roi_contact_sheet(
 
     paths = []
     for raw in image_files:
-        source = Path(raw).resolve(strict=True)
+        source = real_path(raw)
         if source.suffix.lower() != ".png" or not source.is_file():
             raise ValueError("All ROI inputs must be PNG files")
         if source.stat().st_size > MAX_IMAGE_BYTES:
@@ -108,9 +108,9 @@ def save_roi_contact_sheet(
                 caption = f"{idx+1:03d}  /  Original page {source_id+1}"
                 page.insert_text((x0+10, y0+tile_height-9), caption, fontsize=9,
                                  fontname="helv", color=(.22, .16, .27))
-            with tempfile.NamedTemporaryFile(
+            with partial_file(
                 prefix=".pdfworks-contact-", suffix=".pdf",
-                dir=target.parent, delete=False,
+                dir=target.parent,
             ) as tmp:
                 temp_name = tmp.name
             output.save(temp_name, garbage=3, deflate=True)

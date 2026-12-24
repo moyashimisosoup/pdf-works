@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .export import save_edited_pdf
+from .file_access import real_path
 
 MAX_PARTS = 500
 
@@ -74,8 +75,8 @@ def export_partitioned_pdf(
     boundaries: Sequence[int] | None = None,
 ) -> list[Path]:
     """Preflight every destination and roll back only files created by this run."""
-    src = Path(source).resolve(strict=True)
-    directory = Path(folder).resolve(strict=True)
+    src = real_path(source)
+    directory = real_path(folder)
     if not src.is_file() or src.suffix.lower() != ".pdf":
         raise ValueError("Source must be a PDF")
     if not directory.is_dir():
