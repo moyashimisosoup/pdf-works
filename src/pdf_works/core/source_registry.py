@@ -70,7 +70,9 @@ class SourceRegistry:
 
     def add(self, paths, remaining):
         import fitz
-        if not paths or len(self.sources) + len(paths) > 32:
+        # Blank pages are sources too, but only files count towards the limit.
+        files = sum(source.path is not None for source in self.sources)
+        if not paths or files + len(paths) > 32:
             raise ValueError("PDF原本は32件までです")
         pending = []
         count = 0
@@ -99,9 +101,10 @@ class SourceRegistry:
 
     def add_blank(self, width, height, remaining):
         import math
-        if (len(self.sources) >= 32 or len(self.slots) >= 10000 or remaining < 1
-                or not all(type(x) in (int, float) and math.isfinite(x) and 1 <= x <= 14400 for x in (width, height))):
-            raise ValueError("白紙の寸法またはページ数が上限外です")
+        if len(self.slots) >= 10000 or remaining < 1:
+            raise ValueError("ページ数の上限（10000）を超えます")
+        if not all(type(x) in (int, float) and math.isfinite(x) and 1 <= x <= 14400 for x in (width, height)):
+            raise ValueError("白紙の寸法が範囲外です")
         src = Source(len(self.sources), None, ((float(width), float(height)),), (0,), ())
         self._append(src)
         return list(src.sizes), [(src.number, 0, "白紙")]
