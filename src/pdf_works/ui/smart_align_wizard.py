@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from .smart_align_trial import Canvas, Job
+from .smart_align_trial import Canvas, Job, release
 from .button_theme import BUTTON_STYLE
 from .dialog_theme import fit_to_screen
 from ..core.smart_align.model_assets import bundled_model
@@ -314,7 +314,7 @@ class Wizard(QWidget):
         self.progress.setRange(0,total); self.progress.setValue(done)
 
     def finished(self,job,callback):
-        self.job=None; self.progress.hide(); job.deleteLater()
+        self.job=None; self.progress.hide(); release(job)
         if self.error:
             self.info.setText(plain_error(self.error))
         elif job.cancelled.is_set():
@@ -489,7 +489,8 @@ class Wizard(QWidget):
         self.info.setText(plain_error(text))
 
     def loader_finished(self):
-        self.loader.deleteLater(); self.loader=None
+        loader,self.loader=self.loader,None
+        release(loader)
         self.load_ahead()
 
     def show_page(self):
@@ -590,7 +591,7 @@ class Wizard(QWidget):
         if self.loader:
             loader,self.loader=self.loader,None
             loader.finished.disconnect(self.loader_finished)
-            loader.cancelled.set(); loader.wait(5000); loader.deleteLater()
+            loader.cancelled.set(); release(loader)
         self.loader_failed=True
 
     def showEvent(self,event):
