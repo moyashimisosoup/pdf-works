@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabe
     QPushButton,QSpinBox,QLineEdit,QCheckBox,QWidget)
 from .image_io_dialog import choices
 from .print_dialog import raster_image
-from .dialog_theme import polish_dialog
+from .dialog_theme import SettingsScroll, polish_dialog
 
 
 class ProcessDialog(QDialog):
@@ -30,7 +30,6 @@ class ProcessDialog(QDialog):
         body=QHBoxLayout()
         outer.addLayout(body,1)
         self.controls=QWidget()
-        body.addWidget(self.controls)
         form=QFormLayout(self.controls)
         self.scope=choices([("全ページ","all")]+
             ([(f"選択ページ（{len(self.selected)}枚）","selected")] if self.selected else [])+
@@ -94,12 +93,13 @@ class ProcessDialog(QDialog):
             spin("start","開始番号",1,99999,1)
             spin("size","文字サイズ",8,72,12," pt")
             spin("opacity","不透明度",10,100,70,"%")
+        body.addWidget(SettingsScroll(self.controls))
         for title,attr in (("加工前","before"),("加工後","after")):
             column=QVBoxLayout()
             column.addWidget(QLabel(title))
             label=QLabel("未表示")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label.setMinimumSize(220,320)
+            label.setMinimumSize(220,160)
             label.setProperty("previewSurface", True)
             column.addWidget(label,1)
             body.addLayout(column,1)

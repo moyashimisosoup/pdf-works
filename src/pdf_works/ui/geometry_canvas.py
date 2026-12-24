@@ -17,7 +17,7 @@ class GeometryCanvas(QWidget):
         self.start=None
         self.end=None
         self.message="画像を読み込んでください"
-        self.setMinimumSize(260,280)
+        self.setMinimumSize(260,150)
 
     def set_image(self,pix,size_mm):
         self.pix=pix

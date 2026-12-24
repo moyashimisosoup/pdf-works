@@ -126,7 +126,7 @@ class SpoolThread(Thread):
             self.events.put((outcome, sent, detail))
 
 
-from .dialog_theme import polish_dialog
+from .dialog_theme import SettingsScroll, polish_dialog
 
 
 class PrintDialog(QDialog):
@@ -159,7 +159,7 @@ class PrintDialog(QDialog):
         root.addLayout(left, 3)
         root.addLayout(right, 2)
         self.preview = QLabel()
-        self.preview.setMinimumSize(360, 410)
+        self.preview.setMinimumSize(360, 220)
         self.preview.setProperty("previewSurface", True)
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left.addWidget(self.preview, 1)
@@ -173,7 +173,6 @@ class PrintDialog(QDialog):
             nav.addWidget(w)
         left.addLayout(nav)
         self.settings = QWidget()
-        right.addWidget(self.settings)
         form = QFormLayout(self.settings)
         self.printer_label = QLabel()
         self.printer_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -199,6 +198,7 @@ class PrintDialog(QDialog):
         form.addRow("倍率", self.mode)
         self.orientation = choices([("ドライバー設定に従う","fixed"),("ページごとに自動","auto")])
         form.addRow("用紙方向", self.orientation)
+        right.addWidget(SettingsScroll(self.settings), 1)
         self.update_preview = QPushButton("プレビューを作成")
         self.update_preview.clicked.connect(self.inspect)
         right.addWidget(self.update_preview)
@@ -209,7 +209,6 @@ class PrintDialog(QDialog):
         hint = QLabel("設定画面では印刷されません。最後の確認後に印刷を開始します。原本は変更しません。")
         hint.setWordWrap(True)
         right.addWidget(hint)
-        right.addStretch(1)
         self.print_button, self.cancel_button = QPushButton("印刷…"), QPushButton("閉じる")
         self.print_button.clicked.connect(self.confirm)
         self.cancel_button.clicked.connect(self.reject)
