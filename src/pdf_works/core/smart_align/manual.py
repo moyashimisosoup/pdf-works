@@ -28,3 +28,47 @@ def parameters(matrix,source_size,reference_size):
     return (math.degrees(math.atan2(c,a)),100*math.hypot(a,c),
             (a*sw/2+b*sh/2+tx-rw/2)*25.4/72,
             (c*sw/2+d*sh/2+ty-rh/2)*25.4/72)
+
+
+CORRECTIONS=("both","position","size")
+
+
+def corrected_matrix(matrix,correction,source_size,reference_size,focus):
+    """Apply only the requested part of a position, tilt and size match.
+
+    position: tilt and place, but keep the printed size exactly. The focus (a
+              point on the reference, the middle of the anchors) stays matched,
+              so the remaining size difference spreads evenly around it.
+    size:     match the size around the middle of the paper. The paper is only
+              turned upright; its tilt and offset stay as scanned.
+    """
+    if correction not in CORRECTIONS:
+        raise ValueError("unknown correction")
+    (a,b,tx),(c,d,ty)=matrix
+    if correction=="both":
+        return [[a,b,tx],[c,d,ty]]
+    scale=math.hypot(a,c)
+    if correction=="size":
+        turn=round(math.degrees(math.atan2(c,a))/90)*90
+        return centered_matrix(source_size,reference_size,turn,scale*100,0,0)
+    fx,fy=focus
+    # Source point shown at the focus: inverse of a uniform similarity.
+    sx=(a*(fx-tx)+c*(fy-ty))/scale**2
+    sy=(b*(fx-tx)+d*(fy-ty))/scale**2
+    a,b,c,d=(v/scale for v in (a,b,c,d))
+    return [[a,b,fx-a*sx-b*sy],[c,d,fy-c*sx-d*sy]]
+
+
+def moved_box(box,matched,applied,reference_size):
+    """Where a box on the reference (fractions of it) lies after `applied`."""
+    w,h=reference_size
+    (a,b,tx),(c,d,ty)=matched
+    (e,f,ux),(g,i,uy)=applied
+    k=a*a+c*c
+    points=[]
+    for x,y in ((box[0],box[1]),(box[2],box[1]),(box[0],box[3]),(box[2],box[3])):
+        x,y=x*w-tx,y*h-ty
+        sx,sy=(a*x+c*y)/k,(b*x+d*y)/k
+        points.append(((e*sx+f*sy+ux)/w,(g*sx+i*sy+uy)/h))
+    xs,ys=zip(*points)
+    return tuple(min(1.,max(0.,v)) for v in (min(xs),min(ys),max(xs),max(ys)))

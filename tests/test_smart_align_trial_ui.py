@@ -139,3 +139,83 @@ def test_integrated_source_gate_and_output(tmp_path):
     d.trial.open_saved()
     assert d.output_path==output
     assert d.result()==int(d.DialogCode.Accepted)
+
+
+def test_corrections_are_separate_from_order(tmp_path,monkeypatch):
+    app=QApplication.instance() or QApplication([])
+    h,w=720,520
+    anchors=((45,45,155,100),(350,65,465,120),(55,480,165,535),(350,600,465,655))
+    ref,scan=tmp_path/"ref.pdf",tmp_path/"scan.pdf"
+    def draw(page,number=None):
+        for (x,y,xx,yy),label in zip(anchors,("FORM A","ID BOX","Q 12","END 7")):
+            page.draw_rect(fitz.Rect(x+4,y+4,xx-5,yy-5),width=2)
+            page.insert_text((x+12,y+32),label,fontsize=18)
+        page.draw_rect(fitz.Rect(210,190,320,265))
+        if number:
+            page.insert_text((245,240),number,fontsize=36)
+    with fitz.open() as d:
+        draw(d.new_page(width=w,height=h))
+        d.save(ref)
+    with fitz.open() as plain, fitz.open() as d:
+        draw(plain.new_page(width=w,height=h),"7")
+        # 95 % of the reference, moved right and down.
+        d.new_page(width=w,height=h).show_pdf_page(fitz.Rect(20,25,20+.95*w,25+.95*h),plain,0)
+        d.save(scan)
+    win=Trial()
+    win.show()
+    try:
+        win.set_reference(str(ref))
+        wait(app,lambda:win.job is None,window=win)
+        win.scans=[str(scan)]
+        win.roi=(210/w,190/h,320/w,265/h)
+        win.anchors=[(x/w,y/h,xx/w,yy/h) for x,y,xx,yy in anchors]
+        win.update_controls()
+        win.start_analysis()
+        wait(app,lambda:win.job is None and win.preview is not None,window=win)
+        win.accept_anchors.setChecked(True)
+        ready=lambda:win.job is None and win.preview is not None
+        boxes={}
+        for row,name in ((1,"position"),(2,"size"),(0,"both")):
+            win.clipping.setChecked(True)
+            win.number.setText("7")
+            win.confirm()
+            wait(app,ready,window=win)
+            assert win.save_button.isEnabled()
+            win.correction.setCurrentIndex(row)
+            assert not win.reviews and not win.save_button.isEnabled()
+            wait(app,ready,window=win)
+            crop=win.number_image.image
+            dark=[(x,y) for y in range(crop.height()) for x in range(crop.width())
+                  if crop.pixelColor(x,y).red()<90]
+            inner=[p for p in dark if .15*crop.width()<p[0]<.85*crop.width()
+                   and .15*crop.height()<p[1]<.85*crop.height()]
+            assert len(inner)>50,name  # The digit stays inside the shown box.
+            win.clipping.setChecked(True)
+            win.number.setText("7")
+            win.confirm()
+            dest=tmp_path/f"{name}.pdf"
+            monkeypatch.setattr(QFileDialog,"getSaveFileName",lambda *_,d=dest:(str(d),"PDF"))
+            monkeypatch.setattr(QMessageBox,"question",lambda *_:QMessageBox.StandardButton.Yes)
+            wait(app,ready,window=win)
+            win.save()
+            wait(app,lambda:win.job is None,window=win)
+            assert dest.exists(),win.status.text()
+            with fitz.open(dest) as out:
+                boxes[name]=max((p["rect"] for p in out[0].get_drawings()),key=lambda r:r.width*r.height)
+        # The answer box is 110 points wide on the reference and 104.5 on the scan.
+        assert boxes["both"].width==pytest.approx(110,abs=.8)
+        assert boxes["both"].x0==pytest.approx(210,abs=1)
+        assert boxes["position"].width==pytest.approx(104.5,abs=.05)
+        # The middle of the anchors stays matched; the rest is 95 % away from it.
+        fx=sum(x+xx for x,_,xx,_ in anchors)/8
+        fy=sum(y+yy for _,y,_,yy in anchors)/8
+        assert boxes["position"].x0==pytest.approx(fx+.95*(210-fx),abs=1)
+        assert boxes["position"].y0==pytest.approx(fy+.95*(190-fy),abs=1)
+        assert boxes["size"].width==pytest.approx(110,abs=.8)
+        # Scaled around the middle of the paper; the scan's offset remains.
+        assert boxes["size"].x0==pytest.approx(260+(20+.95*210-260)/.95,abs=1)
+    finally:
+        if win.job:
+            win.cancel()
+            wait(app,lambda:win.job is None)
+        win.close()
