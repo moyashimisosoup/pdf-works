@@ -7,10 +7,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import math
 from pathlib import Path
-import tempfile
 from typing import Iterable
 
-from .file_access import real_path
+from .file_access import partial_file, real_path
 from .file_commit import publish_new_file
 
 MAX_OUTPUT_PIXELS = 16_000_000
@@ -102,9 +101,8 @@ def export_region_pngs(
                         raise ValueError("Rendered ROI exceeds pixel budget")
                     temporary_name = None
                     try:
-                        with tempfile.NamedTemporaryFile(
+                        with partial_file(
                             dir=outdir, prefix=".pdfworks-roi-", suffix=".png",
-                            delete=False,
                         ) as tmp:
                             temporary_name = tmp.name
                         pix.save(temporary_name)

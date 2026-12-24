@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from math import isfinite
 from .alignment import POINTS_PER_MM as P
+from .file_access import partial_file
 from .file_commit import publish_new_file
 from .source_registry import validate_plain
 from .export import save_edited_pdf
@@ -175,12 +176,11 @@ def export(registry,pages,fine,config,destination):
     registry.protect_target(target)
     if target.suffix.lower() != ".pdf" or target.exists() or not target.parent.is_dir():
         raise ValueError("既存ファイルと異なるPDF保存先を指定してください")
-    import tempfile
     temporary=None
     try:
         with transformed(registry,pages,fine,config) as doc:
             expected=[(p.rect.width,p.rect.height) for p in doc]
-            with tempfile.NamedTemporaryFile(dir=target.parent,prefix=".pdfworks-geometry-",suffix=".pdf",delete=False) as file:
+            with partial_file(dir=target.parent,prefix=".pdfworks-geometry-",suffix=".pdf") as file:
                 temporary=Path(file.name)
             doc.save(str(temporary),garbage=1,deflate=False)
         with fitz.open(temporary) as check:

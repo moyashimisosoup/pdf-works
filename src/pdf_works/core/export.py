@@ -5,10 +5,9 @@ import os
 from pathlib import Path
 import re
 import shutil
-import tempfile
 from typing import Sequence
 
-from .file_access import real_path
+from .file_access import partial_file, real_path
 from .file_commit import publish_new_file
 
 
@@ -125,9 +124,9 @@ def save_edited_pdf(
                             "微調整ではこれらを保持できないため保存を中止しました"
                         )
 
-            with tempfile.NamedTemporaryFile(
+            with partial_file(
                 prefix=temporary_prefix(temporary_token), suffix=".pdf",
-                dir=dst.parent, delete=False,
+                dir=dst.parent,
             ) as tmp:
                 temp_name = tmp.name
 

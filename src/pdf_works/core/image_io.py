@@ -1,9 +1,9 @@
 """Local image conversion; only called in the spawned PDF worker."""
 from pathlib import Path
-from tempfile import TemporaryDirectory, NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from math import ceil
 import struct
-from .file_access import fingerprint, real_path
+from .file_access import fingerprint, partial_file, real_path
 from .file_commit import FLUSH_BYTES, publish_new_file, require_free_space, write_batch
 from .page_partition import safe_output_prefix
 from .page_geometry import session_source, PAPERS
@@ -47,7 +47,7 @@ def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, 
                     pix=page.get_pixmap(dpi=dpi,colorspace=fitz.csRGB,alpha=False)
                     temporary=None
                     try:
-                        with NamedTemporaryFile(dir=folder,prefix=".pdfworks-image-",suffix="."+fmt,delete=False) as out:
+                        with partial_file(dir=folder,prefix=".pdfworks-image-",suffix="."+fmt) as out:
                             temporary=Path(out.name)
                         if fmt=="png":
                             pix.save(str(temporary),output="png")
@@ -126,7 +126,7 @@ def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=
         raise ValueError("既存ファイルと異なるPDF保存先を指定してください")
     temporary=None
     try:
-        with NamedTemporaryFile(dir=target.parent,prefix=".pdfworks-import-",suffix=".pdf",delete=False) as out:
+        with partial_file(dir=target.parent,prefix=".pdfworks-import-",suffix=".pdf") as out:
             temporary=Path(out.name)
         doc=fitz.open()
         try:

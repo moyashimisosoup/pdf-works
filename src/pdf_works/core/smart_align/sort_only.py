@@ -2,14 +2,13 @@
 from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
-import tempfile
 
 import cv2
 import fitz
 import numpy as np
 
 from ..alignment import _visual_only_issues
-from ..file_access import real_path, why_unreadable
+from ..file_access import partial_file, real_path, why_unreadable
 from ..file_commit import publish_new_file, require_free_space
 from .digits import MnistOnnx, propose_number
 from .export import fingerprint
@@ -239,8 +238,8 @@ def export_sorted(scan_paths, report, reviews, destination, maximum=40):
                 out.insert_pdf(doc, from_page=page, to_page=page, links=False, annots=False, final=0)
                 expected.append(item["geometry"])
             require_free_space(dest.parent, sum(p.stat().st_size for p in paths))
-            with tempfile.NamedTemporaryFile(prefix=".smart-sort-", suffix=".pdf",
-                                             dir=dest.parent, delete=False) as stream:
+            with partial_file(prefix=".smart-sort-", suffix=".pdf",
+                                             dir=dest.parent) as stream:
                 temp = Path(stream.name)
             out.save(temp, garbage=1, deflate=False)
         with fitz.open(temp) as check:

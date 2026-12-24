@@ -1,4 +1,5 @@
 """Reach files on drives that only offer the basics (some USB and virtual drives)."""
+import secrets
 from pathlib import Path
 
 UNPLUGGED = "USBメモリーなどが外れていないか確かめて、開き直してください"
@@ -33,12 +34,15 @@ def fingerprint(path):
     return second
 
 
-def _error_code(path, exc):
-    """Windows' own code; open() reports a file in use as plain 'denied'."""
+def _error_code(path, exc, create=False):
+    """Windows' own code; open() reports most refusals as plain 'denied'."""
     try:
         import _winapi
-        _winapi.CloseHandle(_winapi.CreateFile(str(path), _winapi.GENERIC_READ, 7, 0,
-                                               _winapi.OPEN_EXISTING, 0, 0))
+        access, disposition = ((_winapi.GENERIC_WRITE, 1) if create  # CREATE_NEW
+                               else (_winapi.GENERIC_READ, _winapi.OPEN_EXISTING))
+        _winapi.CloseHandle(_winapi.CreateFile(str(path), access, 7, 0, disposition, 0, 0))
+        if create:
+            Path(path).unlink(missing_ok=True)
     except ImportError:
         pass
     except OSError as actual:
@@ -68,3 +72,31 @@ def why_unreadable(path):
     if b"%PDF" not in head:
         return "PDFではないか、ファイルが壊れている可能性があります"
     return "PDFとして読み取れませんでした。ファイルが壊れている可能性があります"
+
+
+def why_unwritable(code):
+    """Plain reason why nothing can be written, from the system's error code."""
+    if code in (19, 30):
+        return "保存先は書き込み禁止です。USBメモリーなら書き込み禁止のスイッチを確かめるか、別の場所に保存してください"
+    if code in (5, 13):
+        return "保存先に書き込む権限がありません。別のフォルダーを選んでください"
+    if code in (28, 39, 112):
+        return "保存先の空き容量が足りません。空きを増やすか、別の場所に保存してください"
+    return f"保存先に書き込めませんでした（エラー {code}）。USBメモリーなどが外れていないか確かめてください"
+
+
+def partial_file(*, dir, prefix, suffix, mode="w+b", **options):
+    """A new file beside the destination, to be published when complete.
+
+    tempfile is not used: up to Python 3.12 it retries a refusal on Windows
+    almost without end, so saving to a write-protected USB stick would hang.
+    """
+    for _ in range(20):
+        path = Path(dir).absolute() / f"{prefix}{secrets.token_hex(4)}{suffix}"
+        try:
+            return open(path, mode.replace("w", "x"), **options)
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            raise OSError(why_unwritable(_error_code(path, exc, create=True))) from exc
+    raise OSError("保存先に一時ファイルを作れませんでした")

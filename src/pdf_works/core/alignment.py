@@ -9,9 +9,8 @@ from __future__ import annotations
 import math
 import os
 from pathlib import Path
-import tempfile
 
-from .file_access import real_path
+from .file_access import partial_file, real_path
 from .file_commit import publish_new_file
 
 POINTS_PER_MM = 72.0 / 25.4
@@ -200,9 +199,9 @@ def export_aligned(
                         fitz.Rect(*rect), source, index,
                         keep_proportion=False, overlay=True,
                     )
-                with tempfile.NamedTemporaryFile(
+                with partial_file(
                     prefix=".pdfworks-align-", suffix=".pdf",
-                    dir=target.parent, delete=False,
+                    dir=target.parent,
                 ) as tmp:
                     temp_name = tmp.name
                 result.save(temp_name, garbage=1, deflate=False)

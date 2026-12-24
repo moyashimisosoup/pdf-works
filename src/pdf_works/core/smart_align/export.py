@@ -8,13 +8,12 @@ from contextlib import ExitStack
 from hashlib import sha256
 import math
 from pathlib import Path
-import tempfile
 
 import fitz
 import numpy as np
 
 from ..alignment import _visual_only_issues
-from ..file_access import real_path
+from ..file_access import partial_file, real_path
 from ..file_commit import publish_new_file
 from .pdf_probe import _open
 
@@ -117,8 +116,8 @@ def export_reviewed(scan_paths, report, reviews, destination):
                 page=source[key[1]-1]
                 place_page(out,source,key[1]-1,p["display_points_matrix"],size,
                            allow_clipping=r.get("allow_paper_clipping") is True)
-            with tempfile.NamedTemporaryFile(prefix=".smart-align-",suffix=".pdf",
-                                             dir=dest.parent,delete=False) as stream:
+            with partial_file(prefix=".smart-align-",suffix=".pdf",
+                                             dir=dest.parent) as stream:
                 temp=Path(stream.name)
             out.save(temp,garbage=1,deflate=False)
         with fitz.open(temp) as check:
