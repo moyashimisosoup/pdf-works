@@ -24,6 +24,7 @@ class EditSession:
         self._next_id = page_count + 1
         self._redo: list[list[PageSpec]] = []
         self._history: list[list[PageSpec]] = []
+        self._tilting: tuple[int, ...] | None = None
 
     @property
     def pages(self) -> tuple[PageSpec, ...]:
@@ -76,7 +77,12 @@ class EditSession:
     def insert_sources(self, at, indices):
         return self.insert_specs(at, [PageSpec(i) for i in indices])
 
+    def end_tilting(self):
+        """The next tilt change starts a new undo step, for example after saving."""
+        self._tilting = None
+
     def _record(self):
+        self._tilting = None
         self._redo.clear()
         self._history.append(self._pages.copy())
         if len(self._history) > 100:
@@ -116,7 +122,13 @@ class EditSession:
             raise ValueError("加工設定を解除してから傾きを変更してください")
         if all(self._pages[i].fine_tenths == tenths for i in selected):
             return
-        self._record()
+        # Repeated 0.1 degree steps on the same pages are one undo step; a value
+        # that was typed in stays a step of its own.
+        small = all(abs(self._pages[i].fine_tenths - tenths) <= 1 for i in selected)
+        target = tuple(self._pages[i].instance_id for i in selected)
+        if not small or self._tilting != target:
+            self._record()
+        self._tilting = target if small else None
         for i in selected:
             old = self._pages[i]
             self._pages[i] = replace(old, fine_tenths=tenths)
@@ -162,9 +174,25 @@ class EditSession:
         self._record()
         self._pages.insert(to_index, self._pages.pop(from_index))
 
+    def move_block(self, indices, at: int) -> bool:
+        """Gather pages, in order, before the page now at `at`. One undo step."""
+        selected = self._indices(indices)
+        if type(at) is not int or not 0 <= at <= len(self._pages):
+            raise IndexError("Invalid insertion position")
+        chosen = set(selected)
+        rest = [page for i, page in enumerate(self._pages) if i not in chosen]
+        position = at - sum(i < at for i in selected)
+        moved = rest[:position] + [self._pages[i] for i in selected] + rest[position:]
+        if moved == self._pages:
+            return False
+        self._record()
+        self._pages = moved
+        return True
+
     def undo(self) -> bool:
         if not self._history:
             return False
+        self._tilting = None
         self._redo.append(self._pages.copy())
         self._pages = self._history.pop()
         return True
@@ -172,6 +200,7 @@ class EditSession:
     def redo(self) -> bool:
         if not self._redo:
             return False
+        self._tilting = None
         self._history.append(self._pages.copy())
         self._pages = self._redo.pop()
         return True

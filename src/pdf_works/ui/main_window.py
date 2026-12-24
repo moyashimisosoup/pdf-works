@@ -5,8 +5,9 @@ from pathlib import Path
 from PySide6.QtCore import QTimer,QSize,Qt,QSettings
 from PySide6.QtGui import QFont,QFontDatabase,QIcon,QImage,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QApplication,QComboBox,QFileDialog,
-    QFrame,QHBoxLayout,QLabel,QListWidget,QListWidgetItem,QMainWindow,
+    QFrame,QHBoxLayout,QLabel,QListWidgetItem,QMainWindow,
     QMessageBox,QPushButton,QSplitter,QVBoxLayout,QWidget)
+from .page_list import PageList
 from .viewer import PdfViewer
 from .zooming import sync_zoom_combo
 from .button_theme import BUTTON_STYLE
@@ -135,7 +136,7 @@ class MainWindow(QMainWindow):
         v=QVBoxLayout(left)
         v.setContentsMargins(9,10,9,10)
         v.addWidget(QLabel("ページ一覧"))
-        self.page_list=QListWidget()
+        self.page_list=PageList()
         self.page_list.setIconSize(QSize(86,105))
         self.page_list.setSpacing(2)
         self.page_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -151,6 +152,8 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(6,6,6,6)
         self.viewer=PdfViewer()
         self.viewer.region_requested.connect(self._request_visible_region)
+        self.viewer.page_step.connect(self._step_page)
+        self.viewer.page_edge.connect(self._go_to_edge)
         self.viewer.zoom_changed.connect(lambda value: sync_zoom_combo(self.zoom_combo, value, 100.0))
         v.addWidget(self.viewer)
         self.splitter.addWidget(right)
@@ -335,6 +338,16 @@ class MainWindow(QMainWindow):
     def _update_controls(self):
         self.prev_button.setEnabled(bool(self._sizes) and self._current_page>0)
         self.next_button.setEnabled(bool(self._sizes) and self._current_page+1<len(self._sizes))
+
+    def _step_page(self,step):
+        index=self._current_page+step
+        if not 0<=index<len(self._sizes): return
+        self._select_page(index)
+        bar=self.viewer.verticalScrollBar()
+        bar.setValue(bar.minimum() if step>0 else bar.maximum())
+
+    def _go_to_edge(self,edge):
+        if self._sizes: self._select_page(0 if edge==0 else len(self._sizes)-1)
 
     def _on_zoom_change(self,index:int):
         value = self.zoom_combo.itemData(index)

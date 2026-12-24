@@ -99,11 +99,24 @@ class WorkspaceShell(QObject):
             self._size_group.addAction(action)
             sizes.addAction(action)
             action.setChecked(key == "medium")
+        view.addSeparator()
+        for key, label, slot, shortcuts in (
+            ("zoom_in", "拡大", lambda *_: w.viewer.zoom_by(1.25), ("Ctrl++", "Ctrl+=", "Ctrl+Shift+;")),
+            ("zoom_out", "縮小", lambda *_: w.viewer.zoom_by(0.8), ("Ctrl+-",)),
+            ("zoom_fit", "ページ全体を表示", lambda *_: w.viewer.fit_page(), ("Ctrl+0",)),
+            ("zoom_actual", "100%で表示", lambda *_: w.viewer.set_zoom(1.0), ("Ctrl+1",)),
+        ):
+            action = self._action(key, label, slot, shortcut=shortcuts[0])
+            action.setShortcuts([QKeySequence(s) for s in shortcuts])
+            view.addAction(action)
+        view.addSeparator()
         view.addAction(self._action("pages", "ページ欄", self.set_pages_visible, checkable=True))
         view.addAction(self._action("inspector", "調整パネル", self.set_inspector, checkable=True))
         view.addAction(self._action("fullscreen", "全画面", lambda *_: self.toggle_fullscreen(),
                                     shortcut="F11", checkable=True))
         page = menu.addMenu("ページ")
+        page.addAction(self._action("go_to", "ページ番号へ移動…", lambda *_: w._go_to_page(), shortcut="Ctrl+G"))
+        page.addSeparator()
         for key, label in (("left", "左へ90°回転"), ("right", "右へ90°回転"),
                            ("up", "上へ移動"), ("down", "下へ移動"), ("delete", "選択ページを削除")):
             page.addAction(self._bind(key, label, w._edit_buttons[key], key))
@@ -463,7 +476,7 @@ class WorkspaceShell(QObject):
             elif any(w._session.pages[i].geometry_json is not None for i in w._selected_rows()):
                 hint = "用紙加工済み：回転・傾きは加工を解除すると変更できます。"
             elif selected > 1:
-                hint = f"{selected}ページ選択中。順序の移動は1ページずつ。"
+                hint = f"{selected}ページ選択中。順序はまとめて移動します。"
             else:
                 hint = "選択した1ページを調整できます。"
             self.inspector_hint.setText(hint)
@@ -547,6 +560,7 @@ class WorkspaceShell(QObject):
             self.inspector.setVisible(self.inspector_wanted)
             if self._split_sizes:
                 w.splitter.setSizes(self._split_sizes)
+        pages.enable_page_drag()
         self.actions["overview"].setChecked(visible)
         self.actions["inspector"].setEnabled(not visible)
         if pages.currentItem() is not None:
