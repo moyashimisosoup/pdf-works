@@ -101,6 +101,10 @@ class EditWindow(MainWindow):
         self.page_list.currentRowChanged.connect(self._on_page_current_changed)
         self.page_list.itemSelectionChanged.connect(self._on_page_selection_changed)
         self.setAcceptDrops(True)
+        self.page_list.can_drag = lambda: self._session is not None and not self._page_output_busy()
+        # Rebuild the list only after Qt has finished delivering the drop.
+        self.page_list.pages_dropped.connect(
+            lambda at: self._edit(("move_to", at)), Qt.ConnectionType.QueuedConnection)
         self.page_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.page_list.customContextMenuRequested.connect(self._page_menu)
         self.viewer.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -236,9 +240,64 @@ class EditWindow(MainWindow):
 
     def _page_menu(self, pos):
         item = self.page_list.itemAt(pos)
-        if item is not None:
-            self._show_page_menu(self.page_list.row(item),
-                                 self.page_list.viewport().mapToGlobal(pos))
+        if item is None:
+            return
+        point = self.page_list.viewport().mapToGlobal(pos)
+        if item.isSelected() and len(self._selected_rows()) > 1:
+            self._show_selection_menu(point)
+        else:
+            self._show_page_menu(self.page_list.row(item), point)
+
+    def _go_to_page(self):
+        if not self._sizes:
+            return
+        number, ok = QInputDialog.getInt(
+            self, "ページ番号へ移動", f"ページ番号（1〜{len(self._sizes)}）",
+            self._current_page + 1, 1, len(self._sizes))
+        if ok:
+            self._select_page(number - 1)
+
+    def _tilt_selection(self):
+        rows = self._selected_rows()
+        if not rows:
+            return
+        angle, ok = QInputDialog.getDouble(
+            self, "選択ページの傾き", f"選択中の{len(rows)}ページの傾き（°）",
+            self._session.pages[rows[0]].fine_tenths / 10, -10.0, 10.0, 1)
+        if ok:
+            self._edit(("fine", int(round(angle * 10))))
+
+    def _selection_menu(self):
+        """Every entry acts on all selected pages, as its title says."""
+        rows = self._selected_rows()
+        total = len(self._session.pages)
+        locked = any(self._session.pages[i].geometry_json is not None for i in rows)
+        menu = QMenu(self)
+        menu.addAction(f"選択中の{len(rows)}ページ").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction(icon("extract"), "1つのPDFに書き出す…", self.extract_button.click).setEnabled(
+            self.extract_button.isEnabled())
+        menu.addSeparator()
+        for glyph, label, slot in (
+            ("left", "左へ90°回転", lambda: self._edit(("rotate", -90))),
+            ("right", "右へ90°回転", lambda: self._edit(("rotate", 90))),
+            ("tilt", "傾き微調整…", self._tilt_selection),
+            ("undo", "傾きを0°に戻す", lambda: self._edit(("fine", 0))),
+        ):
+            menu.addAction(icon(glyph), label, slot).setEnabled(not locked)
+        menu.addSeparator()
+        menu.addAction("先頭へ移動", lambda: self._edit(("move_to", 0))).setEnabled(
+            rows != list(range(len(rows))))
+        menu.addAction("末尾へ移動", lambda: self._edit(("move_to", total))).setEnabled(
+            rows != list(range(total - len(rows), total)))
+        menu.addAction("複製", lambda: self._edit(("duplicate",)))
+        menu.addAction(icon("delete"), "削除…", lambda: self._edit(("delete",))).setEnabled(
+            len(rows) < total)
+        return menu
+
+    def _show_selection_menu(self, global_pos):
+        if self._session is not None and not self._page_output_busy():
+            self._selection_menu().exec(global_pos)
 
     def _focus_single_page(self, row):
         self._select_page(row)
@@ -1266,6 +1325,7 @@ class EditWindow(MainWindow):
                 # Exporting one page must not mark the entire session saved.
                 if not single:
                     self._saved_snapshot = self._session.snapshot() if self._session else None
+                    if self._session: self._session.end_tilting()
                     self._saved_fine = self._session.fine_snapshot() if self._session else None
                     self._saved_geometry = self._session.geometry_snapshot() if self._session else None
                 self.statusBar().showMessage(
@@ -1388,6 +1448,9 @@ class EditWindow(MainWindow):
             self._list_navigation = False
         self._update_controls()
 
+    def _row_of(self, page):
+        return next(i for i, p in enumerate(self._session.pages) if p.instance_id == page.instance_id)
+
     def _repeats_form(self, added):
         counts = Counter(p.source_index for p in (*self._session.pages, *added))
         return any(counts[index] > 1 for index in self._form_sources)
@@ -1453,10 +1516,16 @@ class EditWindow(MainWindow):
                 selected_sources.clear()
                 idx = min(rows[0], len(self._session.pages) - 1)
             elif operation == "move":
-                if len(rows) != 1:
+                if not rows:
                     return
-                idx = rows[0] + action[1]
-                self._session.move(rows[0], idx)
+                at = max(0, rows[0] - 1) if action[1] < 0 else min(len(before), rows[-1] + 2)
+                if not self._session.move_block(rows, at):
+                    return
+                idx = self._row_of(before[rows[0]])
+            elif operation == "move_to":
+                if not rows or not self._session.move_block(rows, action[1]):
+                    return
+                idx = self._row_of(before[rows[0]])
             elif operation in ("copy", "cut"):
                 if not rows:
                     return
@@ -1509,7 +1578,6 @@ class EditWindow(MainWindow):
         rows = self._selected_rows() if ready else []
         total = len(self._session.pages) if self._session else 0
         self.selection_label.setText(f"選択 {len(rows)}/{total} ページ")
-        index = rows[0] if len(rows) == 1 else self._current_page
         locked = bool(rows and any(self._session.pages[i].geometry_json is not None for i in rows))
         for key, button in self._edit_buttons.items():
             active = ready and bool(rows)
@@ -1518,9 +1586,9 @@ class EditWindow(MainWindow):
             if key == "delete":
                 active = active and len(rows) < total
             if key == "up":
-                active = active and len(rows) == 1 and index > 0
+                active = active and rows != list(range(len(rows)))
             if key == "down":
-                active = active and len(rows) == 1 and index < total - 1
+                active = active and rows != list(range(total - len(rows), total))
             if key == "undo":
                 active = ready and self._session.can_undo
             button.setEnabled(active)
@@ -1541,8 +1609,7 @@ class EditWindow(MainWindow):
                 elif key == "delete":
                     reason = "PDFには最低1ページ必要です"
                 elif key in ("up", "down"):
-                    reason = ("1ページだけ選択してください" if len(rows) != 1 else
-                              "すでに先頭ページです" if key == "up" else "すでに末尾ページです")
+                    reason = "すでに先頭にあります" if key == "up" else "すでに末尾にあります"
             button.setToolTip(reason)
             button.setAccessibleDescription(reason)
         self.save_button.setEnabled(ready)

@@ -12,10 +12,15 @@ from .zooming import apply_view_scale, wheel_factor
 from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView
 
 
+MIN_ZOOM, MAX_ZOOM = 0.2, 3.0
+
+
 class PdfViewer(QGraphicsView):
     region_requested = Signal(tuple, float)
     roi_changed = Signal(tuple)
     zoom_changed = Signal(float)
+    page_step = Signal(int)  # -1 previous, +1 next
+    page_edge = Signal(int)  # 0 first, -1 last
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -100,16 +105,28 @@ class PdfViewer(QGraphicsView):
         self.roi_changed.emit(())
 
     def set_zoom(self, value: float, anchor=None):
-        if not 0.5 <= value <= 3.0:
+        if not MIN_ZOOM <= value <= MAX_ZOOM:
             return
         self._zoom = value
         apply_view_scale(self, value, anchor)
         self.zoom_changed.emit(value)
         self._schedule()
 
+    def zoom_by(self, factor: float):
+        self.set_zoom(max(MIN_ZOOM, min(MAX_ZOOM, self._zoom * factor)))
+
+    def fit_page(self):
+        """Show the whole page once; later zooming is free."""
+        if self._dimensions is None:
+            return
+        room = self.maximumViewportSize()
+        width, height = self._dimensions
+        value = min((room.width() - 8) / width, (room.height() - 8) / height)
+        self.set_zoom(max(MIN_ZOOM, min(MAX_ZOOM, value)))
+
     def wheelEvent(self, event):
         if self._dimensions and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            value = max(0.5, min(3.0, self._zoom * wheel_factor(event)))
+            value = max(MIN_ZOOM, min(MAX_ZOOM, self._zoom * wheel_factor(event)))
             self.set_zoom(value, anchor=event.position().toPoint())
             event.accept()
             return
@@ -127,6 +144,21 @@ class PdfViewer(QGraphicsView):
                 scrollbar.setValue(scrollbar.value() + delta * step)
             event.accept()
             return
+        if self._dimensions and not event.modifiers():
+            bar = self.verticalScrollBar()
+            step = {Qt.Key.Key_PageUp: -1, Qt.Key.Key_PageDown: 1}.get(event.key())
+            if step is not None:
+                # Scroll within the page first, then go to the next page.
+                if bar.value() != (bar.maximum() if step > 0 else bar.minimum()):
+                    bar.setValue(bar.value() + step * bar.pageStep())
+                else:
+                    self.page_step.emit(step)
+                event.accept()
+                return
+            if event.key() in (Qt.Key.Key_Home, Qt.Key.Key_End):
+                self.page_edge.emit(0 if event.key() == Qt.Key.Key_Home else -1)
+                event.accept()
+                return
         super().keyPressEvent(event)
 
     def set_fine_rotation(self, degrees: float):

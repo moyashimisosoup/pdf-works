@@ -83,3 +83,30 @@ def test_replace_blank_reverse(tmp_path):
     assert model.snapshot() == [(0,0)]
     assert model.redo()
     assert model.snapshot() == [(1,0)]
+
+
+def test_blank_pages_do_not_use_up_the_file_limit(tmp_path):
+    import fitz
+    import pytest
+    from pdf_works.core.source_registry import SourceRegistry
+    paths = []
+    for number in range(33):
+        paths.append(tmp_path / f"{number}.pdf")
+        with fitz.open() as doc:
+            doc.new_page()
+            doc.save(paths[-1])
+    registry = SourceRegistry()
+    with fitz.open(paths[0]) as doc:
+        registry.register_initial(paths[0], doc)
+    for _ in range(40):
+        registry.add_blank(595, 842, 100)
+    registry.add(paths[1:32], 100)
+    with pytest.raises(ValueError, match="32件"):
+        registry.add(paths[32:], 100)
+    with pytest.raises(ValueError, match="寸法"):
+        registry.add_blank(0, 842, 100)
+    with pytest.raises(ValueError, match="ページ数"):
+        registry.add_blank(595, 842, 0)
+    with registry.export_source([(i, 0) for i in range(41)]) as (path, _):
+        with fitz.open(path) as doc:
+            assert len(doc) == 41
