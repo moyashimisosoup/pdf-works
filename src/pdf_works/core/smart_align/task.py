@@ -6,6 +6,17 @@ def execute(action, args, progress=lambda *_:None):
     from .pdf_probe import _open, analyze
     from .review import _image, preview_page
     from .export import export_reviewed, fingerprint
+    if action.startswith("sort_"):
+        from . import sort_only
+        if action == "sort_open":
+            return sort_only.open_sources(**args)
+        if action == "sort_images":
+            return sort_only.page_images(**args)
+        if action == "sort_analyze":
+            return sort_only.analyze(**args, progress=progress)
+        if action == "sort_export":
+            return sort_only.export_sorted(**args)
+        raise ValueError("unknown sort-only task")
     if action=="reference":
         path=args["path"]
         digest=fingerprint(path)

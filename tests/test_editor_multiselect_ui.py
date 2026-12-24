@@ -339,6 +339,9 @@ def test_answer_sort_menu_and_toolbar(editor, monkeypatch):
                   if button.text() == "答案整列")
     assert not button.icon().isNull()
     assert shell.actions["smart_align"] in button.menu().actions()
+    assert shell.actions["sort_answers"] in menu.actions()
+    assert shell.actions["sort_answers"] in button.menu().actions()
     shell.actions["smart_align"].trigger()
     shell.actions["smart_align_position"].trigger()
-    assert calls == [{}, {"position_only": True}]
+    shell.actions["sort_answers"].trigger()
+    assert calls == [{}, {"position_only": True}, {"wizard": True}]

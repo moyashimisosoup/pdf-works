@@ -41,7 +41,7 @@ class Job(QThread):
             started=True
             sender.close()
             while True:
-                if self.cancelled.is_set() and self.action!="export":
+                if self.cancelled.is_set() and self.action not in ("export","sort_export"):
                     return
                 if receiver.poll(.10):
                     kind,value=receiver.recv()
@@ -67,6 +67,24 @@ class Job(QThread):
                     process.terminate()
                     process.join(2)
                 process.close()
+
+
+_unfinished=set()
+
+
+def release(job):
+    """Let go of an ended job before its window can disappear.
+
+    Qt crashes when a window is destroyed while one of its children still waits
+    for deleteLater, so the job leaves the window first.
+    """
+    job.setParent(None)
+    if job.wait(5000):
+        job.deleteLater()
+        return
+    # A thread that still runs must outlive the window.
+    _unfinished.add(job)
+    job.finished.connect(lambda:(_unfinished.discard(job),job.deleteLater()))
 
 
 def to_image(data):
@@ -330,7 +348,7 @@ class Trial(QWidget):
             self.status.setText("処理を中止しました。")
         elif self.pending_result is not None:
             callback(self.pending_result)
-        job.deleteLater()
+        release(job)
         self.update_controls()
 
     def cancel(self):

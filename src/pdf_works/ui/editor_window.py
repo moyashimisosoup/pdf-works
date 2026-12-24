@@ -672,11 +672,11 @@ class EditWindow(MainWindow):
             dialog.deleteLater()
             self._update_controls()
 
-    def _open_smart_align(self, *, position_only=False):
+    def _open_smart_align(self, *, position_only=False, wizard=False):
         if self._page_output_busy():
             return
         try:
-            from .smart_align_dialog import SmartAlignDialog, current_source
+            from .smart_align_dialog import SmartAlignDialog, SortWizardDialog, current_source
             import cv2
             import numpy
         except ImportError:
@@ -687,7 +687,7 @@ class EditWindow(MainWindow):
         except ValueError as exc:
             QMessageBox.information(self,"答案自動整列",str(exc))
             return
-        dialog=SmartAlignDialog(self,[source] if source else [])
+        dialog=(SortWizardDialog if wizard else SmartAlignDialog)(self,[source] if source else [])
         if position_only:
             dialog.trial.sort_mode.setCurrentIndex(1)
         self._smart_align_dialog=dialog
