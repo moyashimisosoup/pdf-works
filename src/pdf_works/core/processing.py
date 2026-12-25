@@ -2,9 +2,9 @@
 from math import ceil
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from .printing import edited_document, MAX_PAGES, MAX_PIXELS, MAX_TOTAL_PIXELS
+from .printing import edited_document, MAX_PAGES, MAX_PIXELS
 from .source_registry import validate_plain
-from .file_commit import publish_new_file
+from .file_commit import FLUSH_BYTES, publish_new_file, require_free_space, write_batch
 
 
 def validate_settings(c):
@@ -132,6 +132,36 @@ def preview(registry,pages,fine,configs,settings,index):
     return dict(before=before,after=after)
 
 
+def _write_corrected(doc,settings,sizes,targets,path):
+    """Write corrected pages in batches, so that memory use stays bounded."""
+    import fitz
+    output=fitz.open()
+    try:
+        for i,(width,height) in enumerate(sizes):
+            if i in targets:
+                output.new_page(width=width,height=height)
+            else:
+                output.insert_pdf(doc,from_page=i,to_page=i,links=False,annots=False,final=0)
+        output=write_batch(output,path)
+        gathered=0
+        for i in sorted(targets):
+            pix=corrected_pixmap(doc[i],settings,settings["dpi"])
+            size=pix.stride*pix.height
+            require_free_space(Path(path).parent,gathered+size)
+            page=output[i]
+            page.insert_image(page.rect,pixmap=pix,keep_proportion=False)
+            gathered+=size
+            del page,pix
+            if gathered>=FLUSH_BYTES:
+                output=write_batch(output,path)
+                gathered=0
+        if gathered:
+            output=write_batch(output,path)
+    finally:
+        if not output.is_closed:
+            output.close()
+
+
 def export_processed(registry,pages,fine,configs,settings,destination,apply_indices=None):
     import fitz
     kind=validate_settings(settings)
@@ -154,18 +184,9 @@ def export_processed(registry,pages,fine,configs,settings,destination,apply_indi
             with NamedTemporaryFile(dir=dst.parent,prefix=".pdfworks-process-",suffix=".pdf",delete=False) as fh:
                 temp=Path(fh.name)
             if kind=="quality":
-                counts=[pixel_count(doc[i],settings["dpi"]) for i in indices]
-                if max(counts)>MAX_PIXELS or sum(counts)>MAX_TOTAL_PIXELS:
-                    raise ValueError("画素数上限を超えます。ページ数または解像度を減らしてください")
-                with fitz.open() as output:
-                    for i,(width,height) in enumerate(sizes):
-                        if i not in order:
-                            output.insert_pdf(doc,from_page=i,to_page=i,links=False,annots=False)
-                            continue
-                        pix=corrected_pixmap(doc[i],settings,settings["dpi"])
-                        page=output.new_page(width=width,height=height)
-                        page.insert_image(page.rect,pixmap=pix,keep_proportion=False)
-                    output.save(temp,garbage=3,deflate=True)
+                if max(pixel_count(doc[i],settings["dpi"]) for i in indices)>MAX_PIXELS:
+                    raise ValueError("1ページの画素数上限を超えます。解像度を下げてください")
+                _write_corrected(doc,settings,sizes,set(order),temp)
             else:
                 for i in indices:
                     stamp_page(doc[i],settings,order[i])

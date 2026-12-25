@@ -22,6 +22,7 @@ from .workspace_icons import icon
 from .button_theme import BUTTON_STYLE
 from .theme import COMBO_STYLE
 from .widgets.combo_box import SoftComboBox
+from .dialog_theme import SettingsScroll, fit_to_screen
 from .window_chrome import apply_native_chrome
 from ..workers.bridge import PdfBridge
 
@@ -35,7 +36,7 @@ class AlignmentDialog(QDialog):
         self.setStyleSheet(BUTTON_STYLE + COMBO_STYLE)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.resize(1050, 770)
-        self.setMinimumSize(740, 590)
+        self.setMinimumSize(740, 400)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self._source: Path | None = None
         self._reference: Path | None = None
@@ -70,13 +71,14 @@ class AlignmentDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        fit_to_screen(self)
         apply_native_chrome(self)
 
     @staticmethod
     def _preview_label(message: str) -> QLabel:
         label = QLabel(message)
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        label.setMinimumSize(180, 270)
+        label.setMinimumSize(180, 180)
         label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         label.setStyleSheet(
             "background:#FFFFFF;border:1px solid #D8D0D4;"
@@ -110,8 +112,12 @@ class AlignmentDialog(QDialog):
         return frame, name, select
 
     def _build(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(15, 14, 15, 12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(15, 14, 15, 12)
+        outer.setSpacing(10)
+        content = QWidget()
+        root = QVBoxLayout(content)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
 
         heading = QHBoxLayout()
@@ -293,7 +299,8 @@ class AlignmentDialog(QDialog):
         self.close_button.clicked.connect(self.close)
         footer.addWidget(self.save_button)
         footer.addWidget(self.close_button)
-        root.addLayout(footer)
+        outer.addWidget(SettingsScroll(content), 1)
+        outer.addLayout(footer)
 
         self._change_mode()
         self._controls()

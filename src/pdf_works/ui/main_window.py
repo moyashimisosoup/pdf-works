@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView,QApplication,QComboBox,QFileDia
 from .viewer import PdfViewer
 from .zooming import sync_zoom_combo
 from .button_theme import BUTTON_STYLE
+from .dialog_theme import fit_to_screen
 from .theme import COMBO_STYLE
 from .widgets.combo_box import SoftComboBox
 from .typography import PRESETS, font_for_preset, font_status
@@ -45,7 +46,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("pdf-works | Soft Outline")
         self.resize(1160,780)
-        self.setMinimumSize(560,440)
+        self.setMinimumSize(560,400)
         self.setStyleSheet(STYLE + BUTTON_STYLE + COMBO_STYLE)
         self._pdf_path=None
         self._generation=0
@@ -308,6 +309,11 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Retry)
         if answer==QMessageBox.StandardButton.Retry:
             self._retry_worker()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not event.spontaneous():
+            fit_to_screen(self)
 
     def _retry_worker(self):
         self.statusBar().showMessage("PDF処理を再開しています…")

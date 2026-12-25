@@ -1,6 +1,13 @@
 """Modal host for the existing local Smart Align review UI."""
-from PySide6.QtWidgets import QDialog,QVBoxLayout
+from PySide6.QtWidgets import QDialog,QVBoxLayout,QWidget
+from .dialog_theme import SettingsScroll, fit_to_screen
 from .smart_align_trial import Trial
+
+
+class _Host(QWidget):
+    """The trial reports a finished file to its parent widget; pass it on."""
+    def accept_output(self,path):
+        self.window().accept_output(path)
 
 
 class SmartAlignDialog(QDialog):
@@ -12,7 +19,11 @@ class SmartAlignDialog(QDialog):
         self.trial=Trial(self,initial_scans=initial_scans,integrated=True)
         layout=QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
-        layout.addWidget(self.trial)
+        layout.addWidget(SettingsScroll(self.trial,360,viewport=_Host()))
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        fit_to_screen(self)
 
     def accept_output(self,path):
         if self.trial.job is None and path==self.trial.output_path:

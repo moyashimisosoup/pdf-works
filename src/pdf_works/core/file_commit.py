@@ -27,3 +27,32 @@ def publish_new_file(temporary: str | Path, destination: str | Path) -> None:
         # POSIX rename replaces existing files; exclusive link preserves the
         # existing no-overwrite guarantee instead.
         os.link(source, target)
+
+
+def require_free_space(folder, needed):
+    """Stop before a page is written when the destination cannot hold it."""
+    import shutil
+    if shutil.disk_usage(folder).free < needed + 50_000_000:
+        raise OSError("保存先の空き容量が足りません。空きを増やすか、解像度または対象ページ数を減らしてください")
+
+
+# Inserted images stay uncompressed in memory until they are written.
+FLUSH_BYTES = 100_000_000
+# A PDF cross reference table cannot address more than ten decimal digits.
+MAX_OUTPUT_BYTES = 8_000_000_000
+
+
+def write_batch(doc, path):
+    """Write what was added so far and reopen, releasing the image data."""
+    import fitz
+    from pathlib import Path
+    path = Path(path)
+    if doc.name:
+        doc.save(str(path), incremental=True, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+    else:
+        # No garbage option: it would merge the equal resource lists of empty pages.
+        doc.save(str(path), deflate=True)
+    doc.close()
+    if path.stat().st_size > MAX_OUTPUT_BYTES:
+        raise ValueError("出力ファイルが大きすぎます。解像度または対象ページ数を減らしてください")
+    return fitz.open(path)

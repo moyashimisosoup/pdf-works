@@ -180,7 +180,7 @@ def save_edited_pdf(
                                 original,
                                 from_page=source_indices[slot],
                                 to_page=source_indices[end],
-                                links=True, annots=True,
+                                links=True, annots=True, final=0,
                             )
                             for page_slot in range(slot, end + 1):
                                 output[page_slot].set_rotation(
