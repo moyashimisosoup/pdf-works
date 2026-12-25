@@ -87,3 +87,68 @@ def smoke_model(model_path, image_path, label_path, *, require_builtin=False):
             assert bytes(pix.samples)==preview["corrected"]["samples"]
     return 0
 
+
+def smoke_local_sequence(bundle):
+    """Frozen worker wiring with constant synthetic ONNX, NOT OCR accuracy."""
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import cv2
+    import fitz
+    import numpy as np
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from pdf_works.ui.smart_align_trial import Job, Trial
+    from pdf_works.core.smart_align.export import fingerprint
+    app=QApplication([])
+    ordinary=Trial(integrated=True,local_ctc_evaluation=True)
+    assert ordinary.numeral_row.isHidden()
+    ordinary.close()
+    win=Trial(local_ctc_evaluation=True)
+    assert not win.numeral_row.isHidden()
+    win.number_mode.setCurrentIndex(win.number_mode.findData("sequence_local"))
+    assert win.number_mode.currentData()=="sequence_local"
+    win.close()
+    def task(action,args):
+        state={}
+        job=Job(action,args)
+        job.result.connect(lambda value:state.update(result=value))
+        job.error.connect(lambda value:state.update(error=value))
+        job.finished.connect(app.quit)
+        timer=QTimer();timer.setSingleShot(True)
+        timer.timeout.connect(job.cancelled.set);timer.start(35000)
+        job.start();app.exec();timer.stop()
+        if not job.wait(5000) or "result" not in state:
+            raise RuntimeError("frozen local CTC task failed: "+str(state.get("error","timeout")))
+        return state["result"]
+    with TemporaryDirectory(prefix="smart-align-ctc-smoke-") as folder:
+        ref,scan,dest=(Path(folder)/n for n in ("ref.pdf","scan.pdf","out.pdf"))
+        h,w=720,520
+        anchors=((45,45,155,100),(350,65,465,120),(55,480,165,535),(350,600,465,655))
+        base=np.full((h,w),255,np.uint8)
+        for (x,y,xx,yy),label in zip(anchors,("FORM A","ID BOX","Q 12","END 7")):
+            cv2.rectangle(base,(x+4,y+4),(xx-5,yy-5),0,2)
+            cv2.putText(base,label,(x+7,y+32),cv2.FONT_HERSHEY_SIMPLEX,.55,0,1,cv2.LINE_AA)
+        marked=base.copy();marked[211:214,230:260]=0;marked[226:229,230:260]=0
+        for path,pages in ((ref,[(base,0)]),(scan,[(marked,180),(base,0)])):
+            with fitz.open() as doc:
+                for image,angle in pages:
+                    page=doc.new_page(width=w,height=h)
+                    page.insert_image(page.rect,stream=cv2.imencode(".png",image)[1].tobytes())
+                    page.set_rotation(angle)
+                doc.save(path)
+        original=(fingerprint(ref),fingerprint(scan))
+        report=task("analyze",dict(reference_path=str(ref),scan_paths=[str(scan)],
+                    reference_sha256=original[0],anchors=[(x/w,y/h,xx/w,yy/h) for x,y,xx,yy in anchors],
+                    number_roi=(215/w,195/h,275/w,245/h),dpi=72,
+                    number_mode="sequence_local",sequence_bundle=str(bundle),number_maximum=40))
+        assert report["pages"][0]["number"]["text"]=="二"
+        assert report["pages"][1]["number"]["text"] is None
+        assert all(p["review_required"] and p["display_points_matrix"] is not None for p in report["pages"])
+        preview=task("preview",dict(reference_path=str(ref),scan_paths=[str(scan)],report=report,source=1,page=1,dpi=72))
+        assert preview["corrected"] is not None
+        result=task("export",dict(reference_path=str(ref),scan_paths=[str(scan)],report=report,
+                    reviews=[dict(source=1,page=i,confirmed=True,allow_paper_clipping=True) for i in (2,1)],
+                    destination=str(dest)))
+        assert result["pages"]==2 and (fingerprint(ref),fingerprint(scan))==original
+        with fitz.open(dest) as out:assert len(out)==2
+    return 0

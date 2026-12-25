@@ -139,3 +139,76 @@ def test_integrated_source_gate_and_output(tmp_path):
     d.trial.open_saved()
     assert d.output_path==output
     assert d.result()==int(d.DialogCode.Accepted)
+
+
+def test_experimental_numeral_controls_invalidate_and_require_model(monkeypatch,tmp_path):
+    app=QApplication.instance() or QApplication([])
+    win=Trial()
+    try:
+        win.reference="reference.pdf"
+        win.reference_sha="a"*64
+        win.scans=["scan.pdf"]
+        win.roi=(.1,.1,.2,.2)
+        win.update_controls()
+        assert win.number_mode.currentData()=="arabic"
+        assert win.analyze_button.isEnabled()
+        win.report={"pages":[{}]}
+        win.reviews={0:{"number":1}}
+        win.number_mode.setCurrentIndex(1)
+        assert win.report is None and not win.reviews
+        assert not win.analyze_button.isEnabled()
+        monkeypatch.setattr(QFileDialog,"getOpenFileName",lambda *_:(str(tmp_path/"ppocr.onnx"),"ONNX"))
+        win.choose_numeral_model()
+        assert win.analyze_button.isEnabled()
+        sent=[]
+        monkeypatch.setattr(win,"launch",lambda action,args,callback:sent.append((action,args)))
+        win.start_analysis()
+        assert sent[0][0]=="analyze"
+        assert sent[0][1]["number_mode"]=="kanji"
+        assert sent[0][1]["numeral_model"].endswith("ppocr.onnx")
+        assert sent[0][1]["number_maximum"]==40
+        win.model=None
+        win.number_mode.setCurrentIndex(2)
+        assert not win.analyze_button.isEnabled()
+        win.model="mnist.onnx"
+        win.update_controls()
+        assert win.analyze_button.isEnabled()
+        win.number_mode.setCurrentIndex(0)
+        assert win.analyze_button.isEnabled()
+    finally:
+        win.close()
+
+def test_local_sequence_mode_requires_bundle_and_range(monkeypatch,tmp_path):
+    app=QApplication.instance() or QApplication([])
+    win=Trial()
+    try:
+        win.reference="reference.pdf";win.reference_sha="a"*64
+        win.scans=["scan.pdf"];win.roi=(.1,.1,.2,.2)
+        index=win.number_mode.findData("sequence_local")
+        assert index>=0
+        win.number_mode.setCurrentIndex(index)
+        assert not win.analyze_button.isEnabled()
+        monkeypatch.setattr(QFileDialog,"getExistingDirectory",lambda *_:str(tmp_path))
+        win.choose_numeral_model()
+        win.maximum.setValue(40)
+        assert win.analyze_button.isEnabled()
+        sent=[]
+        monkeypatch.setattr(win,"launch",lambda action,args,callback:sent.append((action,args)))
+        win.start_analysis()
+        assert sent[0][1]["sequence_bundle"]==str(tmp_path)
+        assert sent[0][1]["number_mode"]=="sequence_local"
+        assert not win.save_button.isEnabled()
+    finally:win.close()
+
+def test_frozen_ctc_evaluation_visibility_is_explicit(monkeypatch):
+    import sys
+    app=QApplication.instance() or QApplication([])
+    monkeypatch.setattr(sys,"frozen",True,raising=False)
+    normal=Trial();local=Trial(local_ctc_evaluation=True)
+    integrated=Trial(integrated=True,local_ctc_evaluation=True)
+    try:
+        assert normal.numeral_row.isHidden()
+        assert not local.numeral_row.isHidden()
+        assert integrated.numeral_row.isHidden()
+    finally:
+        normal.close();local.close();integrated.close()
