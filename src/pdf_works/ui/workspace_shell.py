@@ -452,7 +452,9 @@ class WorkspaceShell(QObject):
         ready = bool(w._session) and not w._page_output_busy()
         selected = len(w._selected_rows()) if ready else 0
         if hasattr(self, "inspector_hint"):
-            if w._page_output_busy():
+            if getattr(w._bridge, "state", "running") == "stopped":
+                hint = "PDF処理が停止しています。右下の「PDF処理を再開」を押してください。"
+            elif w._page_output_busy():
                 hint = "処理中です。完了すると操作できます。"
             elif not w._session:
                 hint = "PDFを開くとページ調整ができます。"

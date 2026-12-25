@@ -1,6 +1,8 @@
 """Non-destructive page editor on top of the alpha viewer."""
 from __future__ import annotations
+from collections import Counter
 from pathlib import Path
+from uuid import uuid4
 from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
@@ -18,8 +20,21 @@ from ..core.page_extract import selected_page_specs
 from ..core.file_size import format_file_size
 
 
+LOSS_NAMES = (
+    ("bookmarks", "しおり（{}件）"), ("attachments", "添付ファイル（{}件）"),
+    ("title", "題名などの文書情報"), ("layers", "レイヤー（{}件）"),
+    ("labels", "ページ番号の表示設定"), ("links", "リンク（{}件）"),
+    ("annotations", "注釈（{}件）"), ("form", "入力欄（{}件）"),
+    ("protection", "印刷や編集の制限"), ("signature", "電子署名の効力"),
+)
+
+
 class EditWindow(MainWindow):
     def __init__(self):
+        self._output_job = None
+        self._broken_pages = set()
+        self._form_sources = set()
+        self._interrupted_text = ""
         self._session: EditSession | None = None
         self._source_sizes: list[tuple[float, float]] = []
         self._edit_epoch = 0
@@ -70,6 +85,11 @@ class EditWindow(MainWindow):
         self.update_button.setIconSize(QSize(18, 18))
         # Updates remain accessible in Help; keep the status bar for document state.
         self.update_button.hide()
+        self.retry_button = QPushButton("PDF処理を再開")
+        self.retry_button.setToolTip("停止したPDF処理をもう一度始めます。編集内容は残っています")
+        self.retry_button.clicked.connect(self._retry_worker)
+        self.statusBar().addPermanentWidget(self.retry_button)
+        self.retry_button.hide()
 
     def _build_ui(self):
         super()._build_ui()
@@ -410,23 +430,112 @@ class EditWindow(MainWindow):
                 and not (self._alignment_dialog and self._alignment_dialog.isVisible())
                 and not (self._gallery and self._gallery.isVisible()))
 
-    def _on_worker_failed(self, message):
-        if self._process_dialog is not None:
-            self._process_dialog.failed(message)
-        if self._print_dialog is not None:
-            self._print_dialog.failed(message)
-        if self._geometry_dialog is not None:
-            self._geometry_dialog.failed(message)
-        self._add_request = None
-        self._saving = self._roi_exporting = self._sheet_exporting = False
-        self._page_exporting = self._optimizing = False
-        self._update_controls()
-        super()._on_worker_failed(message)
+    def _busy_text(self):
+        state = getattr(self._bridge, "state", "running")
+        return {"stopped": "PDF処理が停止しています",
+                "recovering": "PDF処理を再開しています"}.get(state, "処理中です")
 
-    def _page_output_busy(self):
+    def _worker_unavailable(self):
+        return getattr(self._bridge, "state", "running") in ("recovering", "stopped")
+
+    def _on_worker_interrupted(self, info):
+        """The worker died. Release every waiting request; edits stay here."""
+        request = info.get("request") or {}
+        if (request.get("op") in ("render", "thumb")
+                and request.get("generation") == self._generation):
+            self._broken_pages.add(request["page"])
+        self._interrupted_text = self._release_requests()
+        for dialog in (self._process_dialog, self._print_dialog, self._geometry_dialog):
+            if dialog is not None:
+                dialog.failed("PDF処理が途中で止まりました。もう一度操作してください。")
+        super()._on_worker_interrupted(info)
+
+    def _release_requests(self):
+        text = ""
+        if self._pending_open is not None:
+            text = f"{Path(self._pending_open['path']).name} は開けませんでした。"
+        elif self._add_request is not None:
+            text = "PDFや白紙の追加は行われませんでした。"
+        elif self._saving or self._page_exporting:
+            text = self._interrupted_output()
+        elif self._optimizing or self._roi_exporting or self._sheet_exporting:
+            text = "書き出しは完了していません。もう一度実行してください。"
+        self._pending_open = self._add_request = self._output_job = None
+        self._save_request = self._page_export_request = self._page_export_operation = None
+        self._optimize_request = self._sheet_request = self._roi_request = None
+        self._roi_sources_pending = []
+        self._saving = self._roi_exporting = self._sheet_exporting = False
+        self._page_exporting = self._optimizing = self._single_page_export = False
+        return text
+
+    def _interrupted_output(self):
+        options = self._output_job[1] if self._output_job else {}
+        if "destination" not in options:
+            return ("書き出しの途中で止まりました。保存先のフォルダに、"
+                    "途中までのファイルが残っていることがあります。")
+        target = Path(options["destination"])
+        if options.get("token"):
+            # Only the partial file of this very save.
+            for partial in target.parent.glob(f".pdf-works-{options['token']}-*.pdf"):
+                try:
+                    partial.unlink()
+                except OSError:
+                    pass
+        if target.exists():
+            return (f"保存の終わりで処理が止まりました。{target.name} はできています。"
+                    "開いて内容を確かめてください。")
+        return "保存は完了していません。編集内容は残っています。もう一度保存してください。"
+
+    def _on_worker_restored(self):
+        super()._on_worker_restored()
+        text, self._interrupted_text = self._interrupted_text, ""
+        if text:
+            QMessageBox.warning(self, "PDF処理を再開しました", text)
+        elif self._session is not None:
+            self.statusBar().showMessage("PDF処理を再開しました。編集内容は残っています。")
+
+    def _on_worker_failed(self, message):
+        self._release_requests()
+        for dialog in (self._process_dialog, self._print_dialog, self._geometry_dialog):
+            if dialog is not None:
+                dialog.failed(message)
+        text, self._interrupted_text = self._interrupted_text, ""
+        super()._on_worker_failed(f"{message}\n{text}" if text else message)
+
+    def _job_running(self):
         return (self._smart_align_dialog is not None or self._process_dialog is not None or self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
+
+    def _page_output_busy(self):
+        return (self._job_running() or self._pending_open is not None
+                or self._worker_unavailable())
+
+    def _confirm_loss(self, lost):
+        names = [text.format(lost[key]) for key, text in LOSS_NAMES if lost.get(key)]
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("保存前の確認")
+        box.setText("このまま保存すると、次のものがなくなります。\n\n・" + "\n・".join(names)
+                    + "\n\n元のPDFは変わりません。")
+        save = box.addButton("保存する", QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton("やめる", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is save
+
+    def _resend_after_loss(self, job, lost):
+        """Ask about document data that cannot be kept; nothing is saved yet."""
+        operation, options, single = job
+        if not self._confirm_loss(lost):
+            self.statusBar().showMessage("保存をやめました。")
+            return
+        options = {**options, "approved": lost}
+        if operation == "export":
+            self._send_save(options, single)
+        else:
+            self._start_image_io(operation, **options)
 
     def _add_pdfs(self, paths=None, *, replace_current=False):
         if self._session is None or self._page_output_busy():
@@ -593,7 +702,9 @@ class EditWindow(MainWindow):
             if target.exists() or target.is_symlink() or target.resolve()==source.resolve():
                 QMessageBox.warning(self,"保存先を確認","元PDFや既存ファイルには上書きできません。")
                 return
-            self._start_image_io("output_pdf",destination=str(target),**common)
+            whole=rows==list(range(len(self._session.pages)))
+            self._start_image_io("output_pdf",destination=str(target),token=uuid4().hex,
+                                 purpose="document" if whole else "extract",**common)
             return
         folder=QFileDialog.getExistingDirectory(self,"書き出し先フォルダ")
         if not folder:
@@ -648,6 +759,7 @@ class EditWindow(MainWindow):
         if rid is None:
             QMessageBox.warning(self,"処理中","PDFワーカーが混雑しています。")
             return
+        self._output_job=(op,options,False)
         self._page_exporting=True
         self._page_export_request=rid
         self._page_export_operation=op
@@ -983,10 +1095,15 @@ class EditWindow(MainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
             return
+        super().open_pdf(path)
+
+    def _switch_document(self, path, generation):
         self._session = None
         self._source_labels = []
         self._clipboard = ()
         self._source_sizes = []
+        self._broken_pages = set()
+        self._form_sources = set()
         self._saved_snapshot = None
         self._saved_fine = None
         self._saved_geometry = None
@@ -997,12 +1114,13 @@ class EditWindow(MainWindow):
         if self._gallery is not None:
             self._gallery.close()
         self._edit_epoch += 1
-        super().open_pdf(path)
+        super()._switch_document(path, generation)
         self.filename.setToolTip(str(path))
         self.roi_toggle.setChecked(False)
-        self._update_controls()
 
     def _on_worker_reply(self, response):
+        if response.get("op") == "open" and not self._finish_open(response):
+            return
         if response.get("generation") != self._generation:
             return
         op = response.get("op")
@@ -1069,6 +1187,11 @@ class EditWindow(MainWindow):
             self._page_exporting = False
             self._page_export_request = None
             self._page_export_operation = None
+            job, self._output_job = self._output_job, None
+            if response.get("status") == "confirm":
+                self._update_controls()
+                self._resend_after_loss(job, response["lost"])
+                return
             if response.get("status") == "ok":
                 done = response.get("count", 0)
                 result = {"process_export":"加工済みPDFを保存しました", "output_pdf":"PDFを保存しました", "output_split":"分割PDFを保存しました",
@@ -1134,13 +1257,21 @@ class EditWindow(MainWindow):
             self._save_request = None
             single = self._single_page_export
             self._single_page_export = False
+            job, self._output_job = self._output_job, None
+            if response.get("status") == "confirm":
+                self._update_controls()
+                self._resend_after_loss(job, response["lost"])
+                return
             if response.get("status") == "ok":
                 # Exporting one page must not mark the entire session saved.
                 if not single:
                     self._saved_snapshot = self._session.snapshot() if self._session else None
                     self._saved_fine = self._session.fine_snapshot() if self._session else None
                     self._saved_geometry = self._session.geometry_snapshot() if self._session else None
-                self.statusBar().showMessage("別名保存しました: " + response["destination"])
+                self.statusBar().showMessage(
+                    "別名保存しました: " + response["destination"]
+                    + ("（読み上げ用の構造情報は引き継いでいません）"
+                       if response.get("notice", {}).get("tags") else ""))
             else:
                 QMessageBox.warning(self, "保存できませんでした", response.get("message", "原因不明"))
             self._update_controls()
@@ -1148,6 +1279,7 @@ class EditWindow(MainWindow):
         if op == "open" and response.get("status") == "ok":
             self._source_sizes = [tuple(x) for x in response["sizes"]]
             self._source_labels = [(0, i, "") for i in range(len(self._source_sizes))]
+            self._form_sources = set(response.get("form_pages", ()))
             self._session = EditSession(len(self._source_sizes))
             self._saved_snapshot = self._session.snapshot()
             self._saved_fine = self._session.fine_snapshot()
@@ -1167,6 +1299,9 @@ class EditWindow(MainWindow):
         if self._session is None or not self._sizes:
             return
         page = self._session.pages[self._current_page]
+        if page.source_index in self._broken_pages:
+            self.statusBar().showMessage("このページは表示できません。ほかのページの操作と保存はできます。")
+            return
         rid = self._bridge.send("render", generation=self._generation,
             page=page.source_index, slot=self._current_page,
             rotation=page.rotation_delta, epoch=self._edit_epoch,
@@ -1186,6 +1321,13 @@ class EditWindow(MainWindow):
             return
         slot = self._thumb_queue.popleft()
         page = self._session.pages[slot]
+        while page.source_index in self._broken_pages:
+            self._thumb_failed.add(slot)
+            self.page_list.item(slot).setToolTip("このページは表示できません。ページ自体は選択できます。")
+            if not self._thumb_queue:
+                return
+            slot = self._thumb_queue.popleft()
+            page = self._session.pages[slot]
         rid = self._bridge.send("thumb", generation=self._generation,
             page=page.source_index, slot=slot,
             rotation=page.rotation_delta, epoch=self._edit_epoch,
@@ -1245,6 +1387,10 @@ class EditWindow(MainWindow):
         finally:
             self._list_navigation = False
         self._update_controls()
+
+    def _repeats_form(self, added):
+        counts = Counter(p.source_index for p in (*self._session.pages, *added))
+        return any(counts[index] > 1 for index in self._form_sources)
 
     def _edit(self, action):
         if self._session is None or self._page_output_busy():
@@ -1327,11 +1473,15 @@ class EditWindow(MainWindow):
             elif operation == "paste":
                 if not self._clipboard:
                     return
+                if self._repeats_form(self._clipboard):
+                    raise ValueError("入力欄のあるページは複製できません。同じ名前の入力欄が2つになるためです。")
                 idx = self._current_page + 1
                 selected_sources = set(self._session.insert_specs(idx, self._clipboard))
             elif operation == "duplicate":
                 if not rows:
                     return
+                if self._repeats_form([before[r] for r in rows]):
+                    raise ValueError("入力欄のあるページは複製できません。同じ名前の入力欄が2つになるためです。")
                 selected_sources = set(self._session.duplicate_many(rows))
                 idx = rows[-1] + 1
             elif operation == "reverse":
@@ -1379,7 +1529,7 @@ class EditWindow(MainWindow):
             reason = labels.get(key, key)
             if not active:
                 if self._page_output_busy():
-                    reason = "処理中です。完了後に操作できます"
+                    reason = self._busy_text()
                 elif not self._session:
                     reason = "PDFを開いてください"
                 elif key == "undo":
@@ -1396,14 +1546,14 @@ class EditWindow(MainWindow):
             button.setToolTip(reason)
             button.setAccessibleDescription(reason)
         self.save_button.setEnabled(ready)
-        save_reason = "別名保存" if ready else ("処理中です" if self._page_output_busy() else "PDFを開いてください")
+        save_reason = "別名保存" if ready else (self._busy_text() if self._page_output_busy() else "PDFを開いてください")
         self.save_button.setToolTip(save_reason)
         self.save_button.setAccessibleDescription(save_reason)
         self.align_button.setEnabled(not self._page_output_busy())
         for item in (self.fine_left, self.fine_right, self.fine_spin):
             item.setEnabled(ready and bool(rows) and not locked)
             reason = ("傾き微調整（0.1度単位）" if item.isEnabled() else
-                      "処理中です" if self._page_output_busy() else
+                      self._busy_text() if self._page_output_busy() else
                       "PDFを開いてください" if not self._session else
                       "対象ページを選択してください" if not rows else
                       "用紙加工を解除すると傾きを変更できます")
@@ -1445,7 +1595,7 @@ class EditWindow(MainWindow):
                     if button is self.gallery_button:
                         reason = "範囲の書き出し後に一覧を表示できます"
                     elif self._page_output_busy():
-                        reason = "処理中です"
+                        reason = self._busy_text()
                     elif not self._session:
                         reason = "PDFを開いてください"
                     elif button is not self.roi_clear and (has_tilt or self._complex_pages()):
@@ -1454,6 +1604,8 @@ class EditWindow(MainWindow):
                         reason = "先にPDF上で範囲を指定してください"
                 button.setToolTip(reason)
                 button.setAccessibleDescription(reason)
+        if hasattr(self, "retry_button"):
+            self.retry_button.setVisible(getattr(self._bridge, "state", "running") == "stopped")
         if hasattr(self, "_workspace"):
             self._workspace.sync()
 
@@ -1481,20 +1633,24 @@ class EditWindow(MainWindow):
         geometries = self._session.geometry_snapshot()
         if row is not None:
             pages, fine, geometries = [pages[row]], [fine[row]], [geometries[row]]
-        rid = self._bridge.send("export", generation=self._generation,
-            path=str(src), destination=str(target), pages=pages,
-            fine_angles=fine, geometries=geometries)
+        self._send_save(dict(path=str(src), destination=str(target), pages=pages,
+                             fine_angles=fine, geometries=geometries, token=uuid4().hex,
+                             purpose="document" if row is None else "extract"), row is not None)
+
+    def _send_save(self, options, single):
+        rid = self._bridge.send("export", generation=self._generation, **options)
         if rid is None:
             QMessageBox.warning(self, "保存できません", "PDF処理が混雑しています。少し待って再試行してください。")
             return
+        self._output_job = ("export", options, single)
         self._saving = True
-        self._single_page_export = row is not None
+        self._single_page_export = single
         self._save_request = rid
         self._update_controls()
         self.statusBar().showMessage("別名PDFを保存しています…")
 
     def closeEvent(self, event):
-        if self._page_output_busy():
+        if self._job_running():
             QMessageBox.information(self, "処理中", "書き出し終了後に閉じてください。")
             event.ignore()
             return

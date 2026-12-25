@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 from typing import Sequence
@@ -10,14 +11,14 @@ from typing import Sequence
 from .file_commit import publish_new_file
 
 
-def save_edited_pdf(
-    source: str | Path,
-    destination: str | Path,
-    pages: Sequence[tuple[int, int]],
-    fine_angles: Sequence[int] | None = None,
-) -> int:
-    import fitz
+def temporary_prefix(token: str = "") -> str:
+    """Name partial files so that an interrupted save can find only its own."""
+    if token and not (token.isascii() and token.isalnum()):
+        raise ValueError("Invalid temporary token")
+    return f".pdf-works-{token}-" if token else ".pdf-works-"
 
+
+def check_destination(source: str | Path, destination: str | Path) -> Path:
     src = Path(source).resolve(strict=True)
     dst = Path(destination).resolve(strict=False)
     if not src.is_file() or src.suffix.lower() != ".pdf":
@@ -30,6 +31,54 @@ def save_edited_pdf(
         raise FileExistsError(f"Destination already exists: {dst.name}")
     if not dst.parent.is_dir():
         raise FileNotFoundError("Destination folder does not exist")
+    return dst
+
+
+def drop_unused_images(doc) -> int:
+    """Blank images that pages list but never draw.
+
+    Pages can share one resource list.  Removing a page then leaves its scanned
+    image reachable from the remaining pages, so it would stay in the file.
+    """
+    used, listed = set(), {}
+    for page in doc:
+        contents = None
+        for image in page.get_images(full=True):
+            xref, name, referencer = image[0], image[7], image[9]
+            listed.setdefault(xref, page.number)
+            if xref in used:
+                continue
+            if referencer:
+                stream = doc.xref_stream(referencer) or b""
+            else:
+                if contents is None:
+                    contents = page.read_contents() or b""
+                stream = contents
+            if not name.isascii() or "#" in name or re.search(
+                    rb"/" + re.escape(name.encode()) + rb"(?![^\s/<>\[\](){}%])", stream):
+                used.add(xref)
+    unused = {xref for xref in listed if xref not in used}
+    if unused:
+        # An annotation or a pattern may draw the same image.
+        for xref in range(1, doc.xref_length()):
+            if doc.xref_is_stream(xref) and not doc.xref_is_image(xref):
+                unused -= {int(n) for n in re.findall(r"(\d+) 0 R", doc.xref_object(xref))}
+    for xref in unused:
+        doc[listed[xref]].delete_image(xref)
+    return len(unused)
+
+
+def save_edited_pdf(
+    source: str | Path,
+    destination: str | Path,
+    pages: Sequence[tuple[int, int]],
+    fine_angles: Sequence[int] | None = None,
+    temporary_token: str = "",
+) -> int:
+    import fitz
+
+    src = Path(source).resolve(strict=True)
+    dst = check_destination(src, destination)
     if not pages:
         raise ValueError("At least one page must remain")
     fine = list(fine_angles) if fine_angles is not None else [0] * len(pages)
@@ -76,7 +125,7 @@ def save_edited_pdf(
                         )
 
             with tempfile.NamedTemporaryFile(
-                prefix=".pdf-works-", suffix=".pdf",
+                prefix=temporary_prefix(temporary_token), suffix=".pdf",
                 dir=dst.parent, delete=False,
             ) as tmp:
                 temp_name = tmp.name
@@ -138,6 +187,8 @@ def save_edited_pdf(
                                     expected_rotations[page_slot]
                                 )
                             slot = end + 1
+                        if len(source_indices) < len(original):
+                            drop_unused_images(output)
                         # Compression is the separate Optimize action.
                         output.save(temp_name, garbage=1, deflate=False)
                 finally:

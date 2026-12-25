@@ -49,6 +49,8 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(STYLE + BUTTON_STYLE + COMBO_STYLE)
         self._pdf_path=None
         self._generation=0
+        self._last_generation=0
+        self._pending_open=None
         self._sizes=[]
         self._current_page=0
         self._latest_image_req=None
@@ -60,9 +62,11 @@ class MainWindow(QMainWindow):
         self._font_preset = "standard"
         if self._font_preset not in PRESETS:
             self._font_preset = "standard"
-        self._bridge=PdfBridge(self)
+        self._bridge=PdfBridge(self,recover=True)
         self._bridge.result_ready.connect(self._on_worker_reply)
         self._bridge.worker_failed.connect(self._on_worker_failed)
+        self._bridge.worker_interrupted.connect(self._on_worker_interrupted)
+        self._bridge.worker_restored.connect(self._on_worker_restored)
         self._build_ui()
         self._apply_font_preset(self._font_preset, save=False)
         QTimer.singleShot(0,self._start_worker)
@@ -194,7 +198,19 @@ class MainWindow(QMainWindow):
         if not Path(path).is_file():
             self.statusBar().showMessage("指定ファイルが見つかりません。")
             return
-        self._generation+=1
+        generation=self._last_generation+1
+        rid=self._bridge.send("open",path=path,generation=generation)
+        if rid is None:
+            self.statusBar().showMessage("PDF処理が混雑しています。少し待ってから開いてください。")
+            return
+        self._last_generation=generation
+        self._pending_open={"id":rid,"path":path,"generation":generation}
+        self.statusBar().showMessage("PDFを読み込み中…")
+        self._update_controls()
+
+    def _switch_document(self,path,generation):
+        """Called only after the worker has opened the new PDF."""
+        self._generation=generation
         self._pdf_path=path
         self._sizes=[]
         self._latest_image_req=None
@@ -209,17 +225,28 @@ class MainWindow(QMainWindow):
         self.viewer.reset_document()
         self.filename.setText(Path(path).name)
         self.size_label.setText("")
-        self.statusBar().showMessage("PDFを読み込み中…")
-        self._bridge.send("open",path=path,generation=self._generation)
+
+    def _finish_open(self,response):
+        """True when the window switched to the new document."""
+        pending=self._pending_open
+        if pending is None or response.get("id")!=pending["id"]:
+            return False
+        self._pending_open=None
+        if response.get("status")=="ok":
+            self._switch_document(pending["path"],pending["generation"])
+            return True
+        self._update_controls()
+        self.statusBar().showMessage("PDFを開けませんでした。")
+        kept="\n\n今開いているPDFと編集内容はそのままです。" if self._pdf_path else ""
+        QMessageBox.warning(self,"PDFを開けませんでした",
+            f"{Path(pending['path']).name}\n{response.get('message','不明なエラー')}{kept}")
+        return False
 
     def _on_worker_reply(self,response:dict):
         if response.get("generation")!=self._generation: return
         op=response.get("op")
         if response.get("status")!="ok":
-            if op=="open":
-                self.statusBar().showMessage("PDFを開けませんでした。")
-                QMessageBox.warning(self,"PDF読み込みエラー",response.get("message","不明なエラー"))
-            elif op=="thumb":
+            if op=="thumb":
                 failed = response.get("page")
                 self._pending_thumbs.discard(failed)
                 if isinstance(failed, int) and 0 <= failed < self.page_list.count():
@@ -243,7 +270,7 @@ class MainWindow(QMainWindow):
             if self._sizes:
                 self._select_page(0)
                 self._schedule_thumbnails()
-            self.statusBar().showMessage(f"{len(self._sizes)}ページを読み込みました。閲覧専用alpha版です。")
+            self.statusBar().showMessage(f"{len(self._sizes)}ページを読み込みました。")
         elif op=="render":
             if response["id"]!=self._latest_image_req or response["page"]!=self._current_page: return
             pic=response["image"]
@@ -259,9 +286,33 @@ class MainWindow(QMainWindow):
                 self._trim_thumbnails()
             self._send_next_thumbnail()
 
+    def _on_worker_interrupted(self,info):
+        self._pending_open=None
+        self._pending_thumbs.clear()
+        self._latest_image_req=None
+        self.statusBar().showMessage("PDF処理を再開しています…")
+        self._update_controls()
+
+    def _on_worker_restored(self):
+        self.statusBar().showMessage("PDF処理を再開しました。")
+        self._update_controls()
+        self._schedule_thumbnails()
+        self.viewer._schedule()
+
     def _on_worker_failed(self,message):
-        self.statusBar().showMessage("PDF処理が停止しました。アプリを再起動してください。")
-        QMessageBox.critical(self,"PDF処理エラー",message)
+        self.statusBar().showMessage("PDF処理が停止しています。")
+        self._update_controls()
+        answer=QMessageBox.critical(self,"PDF処理が停止しました",
+            f"{message}\n\n編集内容は画面に残っています。もう一度試すと、保存できる場合があります。",
+            QMessageBox.StandardButton.Retry|QMessageBox.StandardButton.Close,
+            QMessageBox.StandardButton.Retry)
+        if answer==QMessageBox.StandardButton.Retry:
+            self._retry_worker()
+
+    def _retry_worker(self):
+        self.statusBar().showMessage("PDF処理を再開しています…")
+        self._bridge.retry()
+        self._update_controls()
 
     def _select_page(self,index:int):
         if not 0<=index<len(self._sizes): return

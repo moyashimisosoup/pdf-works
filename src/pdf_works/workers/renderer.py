@@ -40,16 +40,81 @@ def render_thumbnail(document: Any, page_no: int, target_width: int=104) -> dict
               (2*target_width)/max(page.rect.height,1.0))
     return render_region(document,page_no,tuple(page.rect),scale)
 
-def run_worker(requests: Any, results: Any) -> None:
+def exit_with_parent(temp_dir: str|None, grace: float=2.0) -> None:
+    """End this process when the window's process is gone, even while waiting."""
+    import multiprocessing
+    import os
+    import shutil
+    import threading
+    import time
+    parent=multiprocessing.parent_process()
+    if parent is None:
+        return
+    def watch():
+        parent.join()
+        time.sleep(grace)
+        if temp_dir:
+            shutil.rmtree(temp_dir,ignore_errors=True)
+        os._exit(0)
+    threading.Thread(target=watch,daemon=True).start()
+
+def open_document(path: str) -> tuple[Any, Any]:
+    """Open and register a PDF completely before the caller switches to it."""
+    import fitz
+    from ..core.source_registry import SourceRegistry
+    try:
+        document=fitz.open(path)
+    except Exception as exc:
+        raise ValueError("PDFとして読み取れませんでした。ファイルが壊れている可能性があります") from exc
+    try:
+        if document.needs_pass:
+            raise ValueError("パスワード保護されたPDFには対応していません")
+        if not document.is_pdf:
+            raise ValueError("PDFを選択してください")
+        registry=SourceRegistry()
+        registry.register_initial(path,document)
+    except Exception:
+        document.close()
+        raise
+    return document,registry
+
+def form_pages(document: Any) -> list[int]:
+    if not document.is_form_pdf:
+        return []
+    return [p.number for p in document if any(True for _ in p.widgets() or ())]
+
+def restore_documents(journal: list[dict]) -> tuple[Any, Any]:
+    """Register the same originals in the same order, or fail as a whole."""
+    document,registry=open_document(journal[0]["path"])
+    try:
+        for entry in journal:
+            start=0 if entry["op"]=="open" else len(registry.sources)
+            if entry["op"]=="add_sources":
+                registry.add(entry["paths"],entry["remaining"])
+            elif entry["op"]=="add_blank":
+                registry.add_blank(entry["width"],entry["height"],entry["remaining"])
+            if [s.stamp for s in registry.sources[start:]]!=[tuple(s) for s in entry["stamps"]]:
+                raise ValueError("元PDFが変更されたため、編集を続けられません")
+    except Exception:
+        document.close()
+        raise
+    return document,registry
+
+def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None=None) -> None:
     """Communicate via dictionaries and bounded image bytes; no Qt objects."""
     import fitz
+    if temp_dir:
+        import tempfile
+        tempfile.tempdir=temp_dir
+    exit_with_parent(temp_dir)
     document=None
     generation=-1
-    original_rotations=[]
     from ..core.source_registry import SourceRegistry
     registry = SourceRegistry()
     deferred=deque()
     while True:
+        if active is not None:
+            active.value=0
         try:
             req=deferred.popleft() if deferred else requests.get()
         except (EOFError,OSError):
@@ -60,7 +125,7 @@ def run_worker(requests: Any, results: Any) -> None:
             while True:
                 try: later=requests.get_nowait()
                 except queue.Empty: break
-                if later.get("op") in ("open","stop"):
+                if later.get("op") in ("open","restore","stop"):
                     deferred.append(later)
                     break
                 if later.get("op")=="render" and later.get("generation")==req.get("generation"):
@@ -70,6 +135,8 @@ def run_worker(requests: Any, results: Any) -> None:
         op=req.get("op")
         if op=="stop":
             break
+        if active is not None:
+            active.value=req.get("id") or 0  # Names the culprit if this process dies.
         response={"id":req.get("id"),"op":op,"generation":req.get("generation"),
                   "slot":req.get("slot"),"epoch":req.get("epoch")}
         try:
@@ -165,31 +232,34 @@ def run_worker(requests: Any, results: Any) -> None:
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
                 sizes, labels = registry.add_blank(req["width"], req["height"], req["remaining"])
-                response.update(status="ok", sizes=sizes, labels=labels)
+                response.update(status="ok", sizes=sizes, labels=labels,
+                                stamps=[registry.sources[-1].stamp])
             elif op == "add_sources":
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")
+                before = len(registry.sources)
                 sizes, labels = registry.add(req["paths"], req["remaining"])
-                response.update(status="ok", sizes=sizes, labels=labels)
+                response.update(status="ok", sizes=sizes, labels=labels,
+                                stamps=[s.stamp for s in registry.sources[before:]])
             elif op=="open":
+                # Keep the current document until the new one is fully usable.
+                opened,opened_registry=open_document(req["path"])
+                try:
+                    import os
+                    response.update(status="ok",sizes=page_metadata(opened),
+                                    count=len(opened),form_pages=form_pages(opened),
+                                    stamps=[opened_registry.sources[0].stamp],
+                                    file_bytes=os.path.getsize(opened.name))
+                except Exception:
+                    opened.close()
+                    raise
                 if document is not None:
                     document.close()
-                    document=None
-                generation=req["generation"]
-                registry = SourceRegistry()
-                document=fitz.open(req["path"])
-                if document.needs_pass:
-                    document.close()
-                    document=None
-                    raise ValueError("パスワード保護されたPDFはalpha版では未対応です")
-                if not document.is_pdf:
-                    raise ValueError("PDFを選択してください")
-                registry.register_initial(req["path"], document)
-                original_rotations=[p.rotation for p in document]
-                import os
-                response.update(status="ok",sizes=page_metadata(document),
-                                count=len(document),
-                                file_bytes=os.path.getsize(document.name))
+                document,registry,generation=opened,opened_registry,req["generation"]
+            elif op=="restore":
+                document,registry=restore_documents(req["journal"])
+                generation=req["journal"][0]["generation"]
+                response.update(status="ok")
             elif op in ("render","thumb"):
                 if document is None or req.get("generation")!=generation:
                     continue
@@ -225,12 +295,19 @@ def run_worker(requests: Any, results: Any) -> None:
             elif op in ("export","output_pdf"):
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
-                from ..core.export import save_edited_pdf
                 registry.protect_target(req["destination"])
-                from ..core.page_geometry import session_source
-                with session_source(registry,req["pages"],req.get("fine_angles"),req.get("geometries")) as (path,pages,fine):
-                    count=save_edited_pdf(path,req["destination"],pages,fine_angles=fine)
-                response.update(status="ok",count=count,destination=req["destination"])
+                if req.get("purpose")=="document":
+                    from ..core.document_save import save_document
+                    response.update(save_document(registry,req["pages"],req.get("fine_angles"),
+                        req.get("geometries"),req["destination"],req.get("approved"),req.get("token","")))
+                else:
+                    from ..core.export import save_edited_pdf
+                    from ..core.page_geometry import session_source
+                    with session_source(registry,req["pages"],req.get("fine_angles"),req.get("geometries")) as (path,pages,fine):
+                        count=save_edited_pdf(path,req["destination"],pages,fine_angles=fine,
+                                              temporary_token=req.get("token",""))
+                    response.update(status="ok",count=count)
+                response.update(destination=req["destination"])
             elif op=="optimize_lossless":
                 if document is None or req.get("generation") != generation:
                     raise RuntimeError("PDF document is not open")

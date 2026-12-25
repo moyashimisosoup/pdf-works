@@ -18,6 +18,16 @@ def validate_plain(doc):
         raise ValueError("リンク・注釈・フォーム付きPDFは結合・複製出力に未対応です")
 
 
+def validate_assembly(doc, locals_used):
+    """Assembling copies pages; only repeated form fields cannot be represented."""
+    if not doc.is_pdf or doc.needs_pass:
+        raise ValueError("有効なPDFを指定してください")
+    if doc.is_form_pdf:
+        for local in {i for i in locals_used if locals_used.count(i) > 1}:
+            if any(True for _ in doc[local].widgets() or ()):
+                raise ValueError("入力欄のあるページは複製できません")
+
+
 @dataclass(frozen=True)
 class Source:
     number: int
@@ -105,6 +115,7 @@ class SourceRegistry:
     def export_source(self, pages):
         """Use legacy export unchanged for unique primary pages, stage other sets."""
         import fitz
+        from .export import drop_unused_images
         if not pages:
             raise ValueError("少なくとも1ページ必要です")
         entries = [(self.locate(i), delta) for i, delta in pages]
@@ -134,10 +145,11 @@ class SourceRegistry:
                             opened = fitz.open(source.path)
                             current = source
                             if source not in validated:
-                                validate_plain(opened)
+                                validate_assembly(opened, [i for (src, i), _ in entries if src is source])
                                 validated.add(source)
                         output.insert_pdf(opened, from_page=local, to_page=local,
-                                          links=False, annots=False)
+                                          links=True, annots=True)
+                    drop_unused_images(output)
                     output.save(str(path), garbage=1)
                 finally:
                     if opened is not None:
