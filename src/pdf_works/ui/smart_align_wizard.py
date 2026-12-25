@@ -1,4 +1,7 @@
-"""Four steps that put answer sheets in number order. The pages stay unchanged."""
+"""Four steps that put answer sheets in number order.
+
+The pages stay unchanged unless position or size correction is chosen.
+"""
 from collections import Counter
 import multiprocessing as mp
 from pathlib import Path
@@ -7,7 +10,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QShortcut, QKeySequence
 from PySide6.QtCore import QRectF
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QMessageBox, QPushButton, QProgressBar, QSpinBox,
     QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -15,6 +19,7 @@ from PySide6.QtWidgets import (
 from .smart_align_trial import Canvas, Job, release
 from .button_theme import BUTTON_STYLE
 from .dialog_theme import fit_to_screen
+from ..core.smart_align.manual import centered_matrix, moved_box, parameters, place
 from ..core.smart_align.model_assets import bundled_model
 from ..core.smart_align.number_text import parse_answer_number
 from ..core.smart_align.ordering import AnswerGroup, plan_order
@@ -125,6 +130,7 @@ class Wizard(QWidget):
         self.review_ready=False; self.output_path=None
         self.previous={}; self.analyzed_key=None; self.analyzed_roi=None
         self.images={}; self.loader=None; self.loader_failed=False
+        self.reference=None; self.base=None; self.alignment=None; self.placed=None; self.loader_placements=None
         self.integrated=integrated
         try:
             self.model=bundled_model()
@@ -145,11 +151,15 @@ class Wizard(QWidget):
         remove=QPushButton("選択したファイルを除外")
         remove.clicked.connect(self.remove_file); layout.addWidget(remove)
         self.sort=QCheckBox("並べ替え：出席番号順に並べる"); self.sort.setChecked(True)
-        self.position=QCheckBox("位置補正：「答案整列」の見本を使う画面で選べます")
-        self.size=QCheckBox("サイズ補正：「答案整列」の見本を使う画面で選べます")
+        self.position=QCheckBox("位置補正：紙のずれと傾きを直す")
+        self.size=QCheckBox("サイズ補正：印刷の大きさをそろえる")
         for box in (self.sort,self.position,self.size):
             layout.addWidget(box); box.toggled.connect(self.controls); box.toggled.connect(self.hint)
-        self.position.setEnabled(False); self.size.setEnabled(False)
+        self.base_row=QWidget(); row=QHBoxLayout(self.base_row); row.setContentsMargins(0,0,0,0)
+        self.base_label=QLabel(); self.base_label.setWordWrap(True); row.addWidget(self.base_label,1)
+        choose=QPushButton("見本PDFを選ぶ（任意）"); choose.clicked.connect(self.choose_reference); row.addWidget(choose)
+        self.no_reference=QPushButton("見本を外す"); self.no_reference.clicked.connect(lambda:self.set_reference(None))
+        row.addWidget(self.no_reference); layout.addWidget(self.base_row)
         self.stack.addWidget(first)
 
         second=QWidget(); layout=QVBoxLayout(second)
@@ -177,6 +187,9 @@ class Wizard(QWidget):
         row=QHBoxLayout(); self.review_canvas=Canvas(); row.addWidget(self.review_canvas,3)
         side=QVBoxLayout(); self.review_crop=Canvas(); self.review_crop.setMinimumSize(120,50)
         side.addWidget(self.review_crop,1)
+        self.clipping=QCheckBox("用紙の外へ切れる部分を確認した"); self.clipping.clicked.connect(self.invalidate_review)
+        self.clipping.hide(); side.addWidget(self.clipping)
+        self.adjust=QPushButton("位置を手で直す"); self.adjust.clicked.connect(self.adjust_page); side.addWidget(self.adjust)
         self.number=QLineEdit(); self.number.setPlaceholderText("番号（12 / 十二）")
         self.number.returnPressed.connect(self.confirm); side.addWidget(self.number)
         self.confirm_button=QPushButton("確認して次へ"); self.confirm_button.clicked.connect(self.confirm)
@@ -223,8 +236,22 @@ class Wizard(QWidget):
 
     def hint(self,*_):
         if self.stack.currentIndex()==0 and self.job is None:
-            self.info.setText("作業を選択してください。" if not self.sort.isChecked()
+            self.info.setText(("並べ替えずに補正だけをするときは、「答案整列」の見本を使う画面で作業します。" if self.correction()
+                               else "作業を選択してください。") if not self.sort.isChecked()
                               else "答案だけで作業できます。見本PDFは不要です。")
+
+    def correction(self):
+        """None, "both", "position" or "size"."""
+        return {(True,True):"both",(True,False):"position",(False,True):"size"}.get(
+            (self.position.isChecked(),self.size.isChecked()))
+
+    def choose_reference(self):
+        path,_=QFileDialog.getOpenFileName(self,"見本PDF（1ページ目を使います）","","PDF (*.pdf)")
+        if path:
+            self.set_reference(path)
+
+    def set_reference(self,path):
+        self.reference=path; self.controls()
 
     def controls(self,*_):
         index=self.stack.currentIndex()
@@ -235,8 +262,11 @@ class Wizard(QWidget):
         self.stack.setEnabled(idle)
         self.cancel.setVisible(not idle and self.job.action!="sort_export")
         self.back.setEnabled(idle and index>0)
+        self.base_row.setVisible(self.correction() is not None); self.no_reference.setVisible(self.reference is not None)
+        self.base_label.setText("基準：見本 "+Path(self.reference).name if self.reference else "基準：1枚目の答案")
+        self.adjust.setVisible(self.alignment is not None); self.adjust.setEnabled(idle and self.review_ready)
         self.next.setText(("次へ →","解析する","並べ替えを確認 →","別名保存")[index])
-        valid=(bool(self.paths) and self.sort.isChecked() and not self.position.isChecked() and not self.size.isChecked(),
+        valid=(bool(self.paths) and self.sort.isChecked(),
                self.roi is not None and self.report is not None,
                self.report is not None and len(self.reviews)==len(self.report["pages"]),
                self.report is not None and self.order()[0] is not None)[index]
@@ -332,10 +362,16 @@ class Wizard(QWidget):
             return
         index=self.stack.currentIndex()
         if index==0:
-            self.launch("sort_open",{"scan_paths":self.paths},self.loaded)
+            self.launch("sort_open",{"scan_paths":self.paths,"reference_path":self.sample()},self.loaded)
         elif index==1:
             if self.analyzed_key==self.analysis_key():
+                again=self.correction()!=self.placed and self.place_pages()
                 self.enter_review()
+                if again:
+                    self.info.setText("補正の内容を変えたので、もう一度確認してください。確認した番号は入力欄に残しています。")
+            elif self.correction():
+                self.launch("sort_align",dict(scan_paths=self.paths,report=self.report,roi=self.roi,model=self.model,
+                                              reference_path=self.sample()),self.analyzed)
             else:
                 self.launch("sort_analyze",dict(scan_paths=self.paths,report=self.report,roi=self.roi,model=self.model),self.analyzed)
         elif index==2:
@@ -348,7 +384,13 @@ class Wizard(QWidget):
                 self.before.addItem(self.row_text(i))
             for i in order:
                 self.after.addItem(self.row_text(int(i)))
-            text=f"確認済み {len(order)} ページ。紙面・倍率・向きは変更せず、順番のみ変更します。"
+            text=f"確認済み {len(order)} ページ。"+{
+                None:"紙面・倍率・向きは変更せず、順番のみ変更します。","both":"順番と、紙の位置・大きさをそろえます。",
+                "position":"順番と、紙の位置をそろえます。大きさは変えません。",
+                "size":"順番と、印刷の大きさをそろえます。ずれと傾きは直しません。"}[self.placed]
+            kept=[self.page_name(i) for i in range(len(self.results)) if self.unmatched(i)]
+            if kept:
+                text+=f"\n位置を合わせられず、元のまま保存するページ：{'、'.join(kept)}"
             missing=self.missing_numbers()
             if missing:
                 text+=f"\n答案がない番号：{missing}（1〜{self.maximum.value()}のうち）"
@@ -358,7 +400,67 @@ class Wizard(QWidget):
             self.save()
 
     def analysis_key(self):
-        return self.roi,self.model,self.page_keys(self.report)
+        return self.roi,self.model,self.page_keys(self.report),self.correction() is not None,self.base
+
+    def sample(self):
+        return self.reference if self.correction() else None
+
+    def unmatched(self,i):
+        if self.alignment is None:
+            return False
+        page=self.alignment["pages"][i]
+        return page["matched_matrix"] is None and not page.get("manual")
+
+    def ask_again(self):
+        """What was confirmed looks different now; keep the typed numbers."""
+        asked=bool(self.reviews)
+        self.previous.update({i:r["number"] for i,r in self.reviews.items()})
+        self.reviews={}; self.images={}; self.output_path=None; self.index=0
+        return asked
+
+    def place_pages(self):
+        self.placed=self.correction()
+        for page in self.alignment["pages"]:
+            page["manual"]=False
+            place(self.alignment,page,self.placed)
+        return self.ask_again()
+
+    def number_box(self,i):
+        """The number field on the page as shown."""
+        if self.alignment is None:
+            return self.results[i].get("roi",self.roi)
+        page=self.alignment["pages"][i]
+        if page["matched_matrix"] is None:
+            return self.roi if page.get("manual") else None
+        return moved_box(self.roi,page["matched_matrix"],page["display_points_matrix"],
+                         self.alignment["reference_size_points"])
+
+    def adjust_page(self):
+        if self.job or not self.review_ready or self.alignment is None:
+            return
+        page=self.alignment["pages"][self.index]
+        sizes=page["source_size_points"],self.alignment["reference_size_points"]
+        dialog=QDialog(self); dialog.setWindowTitle("位置を手で直す"); form=QFormLayout(dialog); spins=[]
+        for name,low,high,unit,value in zip(("右回りの角度","大きさ","右へ","下へ"),(-360,25,-100,-100),(360,400,100,100),
+                                            ("°","%"," mm"," mm"),parameters(page["display_points_matrix"],*sizes)):
+            spin=QDoubleSpinBox(); spin.setRange(low,high); spin.setDecimals(2); spin.setSuffix(unit); spin.setValue(value)
+            form.addRow(name,spin); spins.append(spin)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
+        accepted=dialog.exec()==QDialog.DialogCode.Accepted
+        values=[s.value() for s in spins]; dialog.deleteLater()
+        if accepted:
+            self.set_placement(values)
+
+    def set_placement(self,values):
+        page=self.alignment["pages"][self.index]
+        page["display_points_matrix"]=centered_matrix(page["source_size_points"],self.alignment["reference_size_points"],*values)
+        page["manual"]=True
+        done=self.reviews.pop(self.index,None)
+        if done:
+            self.previous[self.index]=done["number"]
+        self.output_path=None; self.images.pop(self.index,None)
+        self.refresh_rows(); self.review_page(self.index)
 
     @staticmethod
     def page_keys(report):
@@ -378,24 +480,35 @@ class Wizard(QWidget):
             self.results=[]; self.images={}; self.index=0; self.review_ready=False
             if old is None or old["pages"][0]["geometry"]!=self.report["pages"][0]["geometry"]:
                 self.history=[]; self.roi=None
+        base=self.report.get("reference_sha256")
+        if base!=self.base:
+            self.base=base; self.history=[]; self.roi=None
         preview=data["preview"]
         self.canvas.set_image(preview["image"]); self.canvas.boxes=preview["boxes"]; self.canvas.hover=None
         self.stage(1); self.draw_roi()
         self.info.setText(f"{len(keys)}ページを取り込みました。"+
                           ("番号欄を確かめてください。" if self.roi else "番号欄を指定してください。"))
 
-    def analyzed(self,results):
-        self.results=results
+    def analyzed(self,data):
+        aligned=self.correction() is not None
+        again=(aligned or self.alignment is not None) and self.ask_again()
+        self.alignment=data["alignment"] if aligned else None
+        self.results=data["results"] if aligned else data
+        self.placed=None
+        if aligned:
+            self.place_pages()
         moved=bool(self.reviews) and self.analyzed_roi!=self.roi
         if moved:
             # Confirmed against another field: ask again, but keep what was typed.
             self.previous.update({i:r["number"] for i,r in self.reviews.items()})
             self.reviews={}
         self.analyzed_key=self.analysis_key(); self.analyzed_roi=self.roi; self.output_path=None
-        self.index=next((i for i in range(len(results)) if i not in self.reviews),0)
+        self.index=next((i for i in range(len(self.results)) if i not in self.reviews),0)
         self.enter_review()
         if moved:
             self.info.setText("番号欄を変えたので、もう一度確認してください。前に確認した番号は入力欄に残しています。")
+        elif again:
+            self.info.setText("紙面の補正が変わったので、もう一度確認してください。前に確認した番号は入力欄に残しています。")
 
     def enter_review(self):
         self.stage(2)
@@ -436,7 +549,7 @@ class Wizard(QWidget):
         repeated=r and any(i in rows for rows in self.duplicates().values())
         mark="⚠" if repeated else "✓" if r else "△"
         return (f"{mark}  {self.page_name(i)}   番号 {r['number'] if r else self.previous.get(i) or suggestion or '未確認'}"
-                +("（重複）" if repeated else ""))
+                +("（重複）" if repeated else "")+("（位置は元のまま）" if self.unmatched(i) else ""))
 
     def refresh_rows(self):
         for i in range(self.page_list.count()):
@@ -451,7 +564,7 @@ class Wizard(QWidget):
             self.show_page()
         else:
             self.review_canvas.set_image(None); self.review_crop.set_image(None)
-            self.review_label.setText("紙面を読み込んでいます…")
+            self.review_label.setText("紙面を読み込んでいます…"); self.clipping.hide()
         self.load_ahead()
         self.controls()
 
@@ -467,8 +580,12 @@ class Wizard(QWidget):
         coming=self.coming_pages()
         if all(i in self.images for i in coming[:3]):
             return
-        self.loader=Job("sort_images",dict(scan_paths=self.paths,report=self.report,
-                        indices=[i for i in coming if i not in self.images]),self)
+        args=dict(scan_paths=self.paths,report=self.report,indices=[i for i in coming if i not in self.images])
+        if self.alignment is not None:
+            args["placements"]={i:self.alignment["pages"][i]["display_points_matrix"] for i in args["indices"]}
+            args["size"]=self.alignment["reference_size_points"]
+        self.loader_placements=args.get("placements")
+        self.loader=Job("sort_images",args,self)
         self.loader.result.connect(self.images_loaded); self.loader.error.connect(self.images_failed)
         self.loader.finished.connect(self.loader_finished)
         self.loader_report=self.report
@@ -477,6 +594,12 @@ class Wizard(QWidget):
     def images_loaded(self,images):
         if self.loader_report is not self.report:
             return
+        if (self.loader_placements is None)!=(self.alignment is None):
+            return
+        if self.alignment is not None:
+            # A page that was moved meanwhile is read again.
+            images={i:image for i,image in images.items()
+                    if self.loader_placements[i]==self.alignment["pages"][i]["display_points_matrix"]}
         self.images.update(images)
         keep=set(self.coming_pages())
         for i in [i for i in self.images if i not in keep][:max(0,len(self.images)-KEPT_IMAGES)]:
@@ -494,13 +617,17 @@ class Wizard(QWidget):
         self.load_ahead()
 
     def show_page(self):
-        roi=self.results[self.index].get("roi",self.roi)
+        roi=self.number_box(self.index)
         self.review_canvas.set_image(self.images[self.index]); self.review_canvas.roi=roi
         self.review_crop.image=cut_image(self.review_canvas.image,roi); self.review_crop.update()
         r=self.reviews.get(self.index)
         self.number.setText(str(r["number"] if r else self.previous.get(self.index)
                                 or self.results[self.index].get("text") or ""))
-        self.review_label.setText(f"答案 {self.index+1} / {len(self.results)}：番号を紙面で確認してください。欄がずれていても、紙面全体を見て入力できます。")
+        self.review_label.setText(f"答案 {self.index+1} / {len(self.results)}：番号を紙面で確認してください。欄がずれていても、紙面全体を見て入力できます。"
+            if self.alignment is None else f"答案 {self.index+1} / {len(self.results)}：この紙面のまま保存します。番号と位置を確認してください。"+
+            ("\n位置を合わせられませんでした。必要なら「位置を手で直す」を使ってください。" if self.unmatched(self.index) else ""))
+        self.clipping.setVisible(bool(self.images[self.index].get("lost")))
+        self.clipping.setChecked(bool(r and r.get("allow_clipping")))
         self.review_ready=True; self.number.setFocus(); self.number.selectAll()
         self.controls()
 
@@ -517,9 +644,12 @@ class Wizard(QWidget):
             n=parse_answer_number(self.number.text().strip(),maximum=self.maximum.value())
         except ValueError:
             self.info.setText(f"1〜{self.maximum.value()}の番号を入力してください（例：12、十二）。"); return
+        lost=bool(self.images[self.index].get("lost"))
+        if lost and not self.clipping.isChecked():
+            self.info.setText("筆跡か印刷が用紙の外へ切れます。位置を手で直すか、切れてよいことを確かめてチェックを入れてください。"); return
         if self.reviews.get(self.index,{}).get("number")!=n:
             self.output_path=None
-        self.reviews[self.index]={"number":n,"confirmed":True}
+        self.reviews[self.index]={"number":n,"confirmed":True,**({"allow_clipping":True} if lost else {})}
         self.refresh_rows()
         others=[i for i in self.duplicates().get(n,()) if i!=self.index]
         self.info.setText(f"番号{n}は、{'と'.join(self.page_name(i) for i in others)}にもあります。" if others else "")
@@ -564,7 +694,7 @@ class Wizard(QWidget):
             return
         self.launch("sort_export",dict(scan_paths=self.paths,report=self.report,
                     reviews=[self.reviews[i] for i in range(len(self.results))],
-                    maximum=self.maximum.value(),destination=dest),lambda r:self.saved(dest,r))
+                    maximum=self.maximum.value(),destination=dest,alignment=self.alignment),lambda r:self.saved(dest,r))
 
     def saved(self,dest,result):
         self.output_path=dest
