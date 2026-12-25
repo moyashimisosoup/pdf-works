@@ -14,6 +14,8 @@ def execute(action, args, progress=lambda *_:None):
             return sort_only.page_images(**args)
         if action == "sort_analyze":
             return sort_only.analyze(**args, progress=progress)
+        if action == "sort_align":
+            return sort_only.align(**args, progress=progress)
         if action == "sort_export":
             return sort_only.export_sorted(**args)
         raise ValueError("unknown sort-only task")

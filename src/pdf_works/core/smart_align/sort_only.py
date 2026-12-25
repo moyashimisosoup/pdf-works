@@ -106,7 +106,7 @@ def _not_touched(paths, report):
 
 
 def _content(report):
-    return {key: value for key, value in report.items() if key != "source_stat"}
+    return {key: value for key, value in report.items() if key not in ("source_stat", "reference_sha256")}
 
 
 def inventory(scan_paths):
@@ -126,14 +126,25 @@ def inventory(scan_paths):
     return report
 
 
-def open_sources(scan_paths):
-    """Inventory and the first page in one task."""
+def open_sources(scan_paths, reference_path=None):
+    """Inventory and the page for choosing the number field, in one task."""
     report = inventory(scan_paths)
-    return {"report": report, "preview": page_preview(scan_paths, report, 0)}
+    if reference_path is None:
+        return {"report": report, "preview": page_preview(scan_paths, report, 0)}
+    path = Path(reference_path)
+    if not path.is_file():
+        raise ValueError(f"見本PDFが見つかりません：{path.name}")
+    report["reference_sha256"] = fingerprint(path)
+    with _open_named(real_path(path)) as doc:
+        image = _image(doc[0], 144)
+    return {"report": report, "preview": {"image": image, "boxes": find_boxes(_gray(image)), "crop": None}}
 
 
-def page_images(scan_paths, report, indices):
-    """Images of several pages, for showing the next answers without waiting."""
+def page_images(scan_paths, report, indices, placements=None, size=None):
+    """Images of several pages, for showing the next answers without waiting.
+
+    With placements (matrices by index), they show the corrected pages.
+    """
     paths = _paths(scan_paths)
     _not_touched(paths, report)
     if not 1 <= len(indices) <= 16 or any(not 0 <= i < len(report["pages"]) for i in indices):
@@ -146,7 +157,11 @@ def page_images(scan_paths, report, indices):
             source = item["source"] - 1
             if source not in docs:
                 docs[source] = stack.enter_context(_open(paths[source]))
-            images[index] = _image(docs[source][item["page"] - 1], 144)
+            if placements is None:
+                images[index] = _image(docs[source][item["page"] - 1], 144)
+            else:
+                from .sort_align import corrected_image
+                images[index] = corrected_image(docs[source], item["page"] - 1, placements[index], size)
     _not_touched(paths, report)
     return images
 
@@ -171,6 +186,18 @@ def page_preview(scan_paths, report, index, roi=None):
         crop = {"width": patch.shape[1], "height": patch.shape[0], "samples": patch.tobytes()}
     _unchanged(paths, report)
     return {"image": image, "boxes": find_boxes(gray), "crop": crop}
+
+
+def align(scan_paths, report, roi, reference_path=None, model=None, progress=lambda *_: None):
+    """Like analyze, and match each page to the sample or to the first answer."""
+    from .sort_align import analyze_aligned, check_reference
+    paths = _paths(scan_paths)
+    _unchanged(paths, report)
+    if reference_path is not None:
+        reference_path = check_reference(reference_path, report["reference_sha256"])
+    result = analyze_aligned(paths, report, roi, reference_path, model, progress)
+    _unchanged(paths, report)
+    return result
 
 
 def analyze(scan_paths, report, roi, model=None, progress=lambda *_: None):
@@ -206,8 +233,11 @@ def analyze(scan_paths, report, roi, model=None, progress=lambda *_: None):
     return results
 
 
-def export_sorted(scan_paths, report, reviews, destination, maximum=40):
-    """Every page must be explicitly confirmed. Copy PDF pages without transforms."""
+def export_sorted(scan_paths, report, reviews, destination, maximum=40, alignment=None):
+    """Every page must be explicitly confirmed.
+
+    Without an alignment the PDF pages are copied without transforms.
+    """
     paths = _paths(scan_paths)
     _unchanged(paths, report)
     actual = inventory(paths)
@@ -215,6 +245,9 @@ def export_sorted(scan_paths, report, reviews, destination, maximum=40):
         raise ValueError("ページ構成が変わりました。")
     if len(reviews) != len(report["pages"]):
         raise ValueError("全ページを確認してください。")
+    if alignment is not None:
+        from .sort_align import export_aligned_sort
+        return export_aligned_sort(paths, alignment, reviews, destination, maximum)
     groups = [AnswerGroup((str(i),), r.get("number"), r.get("confirmed") is True)
               for i,r in enumerate(reviews)]
     order, issues = plan_order(groups, maximum=maximum)

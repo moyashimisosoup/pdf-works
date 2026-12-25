@@ -59,6 +59,26 @@ def corrected_matrix(matrix,correction,source_size,reference_size,focus):
     return [[a,b,fx-a*sx-b*sy],[c,d,fy-c*sx-d*sy]]
 
 
+def correct_page(report,page,correction):
+    """Derive the placement from the full match; no new analysis is needed."""
+    h,w=report["reference_shape"]
+    size=report["reference_size_points"]
+    boxes=report["anchors_pixels"]
+    focus=(sum(b[0]+b[2] for b in boxes)/len(boxes)/2/w*size[0],
+           sum(b[1]+b[3] for b in boxes)/len(boxes)/2/h*size[1])
+    page["display_points_matrix"]=corrected_matrix(
+        page["matched_matrix"],correction,page["source_size_points"],size,focus)
+
+
+def place(report,page,correction):
+    """Placement for the chosen correction; an unmatched page stays as it is."""
+    if page["matched_matrix"] is None:
+        page["display_points_matrix"]=centered_matrix(
+            page["source_size_points"],report["reference_size_points"],0,100,0,0)
+    else:
+        correct_page(report,page,correction)
+
+
 def moved_box(box,matched,applied,reference_size):
     """Where a box on the reference (fractions of it) lies after `applied`."""
     w,h=reference_size

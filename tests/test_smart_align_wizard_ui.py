@@ -15,9 +15,11 @@ def test_operation_choice_and_roi_undo():
         win.add_paths(["synthetic.pdf"])
         assert win.next.isEnabled()
         win.position.setChecked(True)
-        assert not win.next.isEnabled()
-        win.position.setChecked(False)
-        assert win.next.isEnabled()
+        assert win.next.isEnabled() and win.correction()=="position"
+        win.sort.setChecked(False)
+        assert not win.next.isEnabled() and "見本を使う画面" in win.info.text()
+        win.sort.setChecked(True); win.position.setChecked(False)
+        assert win.next.isEnabled() and win.correction() is None
         win.report={"pages":[{"source":1,"page":1}]}
         win.stage(1)
         assert not win.next.isEnabled()
@@ -286,3 +288,80 @@ def test_window_may_close_while_pages_load(tmp_path):
     gc.collect()
     for _ in range(20):
         app.processEvents()
+
+
+def aligned(unmatched=()):
+    return {"alignment":{"schema":2,"reference_size_points":(100.,100.),"reference_shape":(200,200),
+            "anchors_pixels":[(0,0,50,50),(150,150,200,200)],"pages":[
+                {"source":1,"page":i+1,"source_size_points":(100.,100.),"display_points_matrix":None,
+                 "matched_matrix":None if i in unmatched else [[1.1,0.,-5.],[0.,1.1,-5.]]} for i in range(4)]},
+            "results":[{"text":None} for _ in range(4)]}
+
+
+def show_pages(win,lost=()):
+    while win.jobs:
+        job=win.jobs.pop(0)
+        assert job.action=="sort_images" and set(job.args["placements"])==set(job.args["indices"])
+        job.finish({i:{**PIXEL,"lost":i in lost} for i in job.args["indices"]})
+
+
+def to_corrected(win,unmatched=(),lost=()):
+    win.position.setChecked(True); win.size.setChecked(True)
+    win.go_next(); win.jobs.pop().finish({"report":report_of("a"),"preview":{"image":PIXEL,"boxes":[]}})
+    win.set_roi((.1,.1,.3,.3)); win.go_next()
+    job=win.jobs.pop(); assert job.action=="sort_align"
+    job.finish(aligned(unmatched)); show_pages(win,lost)
+
+
+def confirm_all(win,*numbers):
+    for n in numbers:
+        win.number.setText(str(n)); win.confirm(); show_pages(win)
+
+
+def test_changing_the_correction_asks_again_without_new_analysis(review):
+    to_corrected(review); confirm_all(review,4,3,2,1)
+    both=review.alignment["pages"][0]["display_points_matrix"]
+    assert both[0][0]==1.1 and review.next.isEnabled()
+    review.go_back(); review.go_back(); review.size.setChecked(False)
+    review.go_next(); review.jobs.pop().finish({"report":report_of("a"),"preview":{"image":PIXEL,"boxes":[]}})
+    review.go_next(); show_pages(review)
+    assert review.stack.currentIndex()==2 and not review.reviews and "もう一度" in review.info.text()
+    assert review.alignment["pages"][0]["display_points_matrix"][0][0]==pytest.approx(1)
+    assert review.number.text()=="4" and not review.next.isEnabled()
+
+
+def test_unmatched_page_is_named_and_can_be_moved(review):
+    to_corrected(review,unmatched=(0,))
+    assert "合わせられません" in review.review_label.text() and "元のまま" in review.page_list.item(0).text()
+    confirm_all(review,4,3,2,1); review.go_next()
+    assert "元のまま保存するページ：1ページ" in review.summary.text()
+    review.go_back(); review.page_list.setCurrentRow(0); show_pages(review)
+    review.set_placement((0,100,5,0)); show_pages(review)
+    assert 0 not in review.reviews and review.number.text()=="4" and not review.unmatched(0)
+    confirm_all(review,4); review.go_next()
+    assert "元のまま保存" not in review.summary.text()
+
+
+def test_page_read_before_it_was_moved_is_not_shown(review):
+    to_corrected(review); review.images.clear(); review.review_page(0)
+    review.review_ready=True; review.set_placement((0,100,5,0))
+    assert not review.review_ready
+    review.jobs.pop(0).finish({i:PIXEL for i in range(4)})
+    assert 0 not in review.images and not review.review_ready
+    show_pages(review); assert review.review_ready
+
+
+def test_cut_off_page_needs_a_check(review):
+    to_corrected(review,lost=(0,))
+    assert not review.clipping.isHidden()
+    review.number.setText("4"); review.confirm()
+    assert not review.reviews and "切れます" in review.info.text()
+    review.clipping.setChecked(True); review.confirm(); show_pages(review)
+    assert review.reviews[0]=={"number":4,"confirmed":True,"allow_clipping":True} and review.clipping.isHidden()
+
+
+def test_other_base_needs_a_new_number_field(review):
+    to_corrected(review); review.go_back(); review.go_back(); review.set_reference("sample.pdf"); review.go_next()
+    job=review.jobs.pop(); assert job.args["reference_path"]=="sample.pdf"
+    job.finish({"report":{**report_of("a"),"reference_sha256":"s"},"preview":{"image":PIXEL,"boxes":[]}})
+    assert review.roi is None and not review.next.isEnabled()
