@@ -24,7 +24,7 @@ def save_roi_contact_sheet(
     destination: str | Path,
 ) -> int:
     """Save a new A4 PDF, eight ROI images per sheet, and return its page count."""
-    import fitz
+    import pymupdf as fitz
 
     if not image_files or len(image_files) != len(source_ids):
         raise ValueError("The sheet requires aligned nonempty image and page lists")

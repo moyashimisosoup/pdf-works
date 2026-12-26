@@ -1,7 +1,7 @@
 import pytest
 
 pytest.importorskip("cv2")
-fitz=pytest.importorskip("fitz")
+fitz=pytest.importorskip("pymupdf")
 pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication
 from pdf_works.ui.smart_align_wizard import Wizard
@@ -35,7 +35,7 @@ def test_operation_choice_and_roi_undo():
 
 def test_spawned_wizard_sort_and_save(tmp_path,monkeypatch):
     import time
-    import fitz
+    import pymupdf as fitz
     from PySide6.QtCore import QPoint,Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QFileDialog,QMessageBox

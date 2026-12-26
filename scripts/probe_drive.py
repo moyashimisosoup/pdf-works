@@ -18,7 +18,7 @@ CHECKS = ("read", "add", "save-as", "edit-save", "region-images")
 def check(name, source, folder):
     from pdf_works.core.crop import NormalizedROI, export_region_pngs
     from pdf_works.core.export import save_edited_pdf
-    import fitz
+    import pymupdf as fitz
     from pdf_works.core.source_registry import SourceRegistry
     if name in ("read", "add"):
         with fitz.open(source) as document:
@@ -44,7 +44,7 @@ def run(name, source, folder):
 
 
 def main(drive, protected=None):
-    import fitz
+    import pymupdf as fitz
     import pdf_works
     sys.stdout.reconfigure(encoding="utf-8")
     print("Python", sys.version.split()[0], "|", Path(pdf_works.__file__).parent)

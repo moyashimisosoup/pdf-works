@@ -4,7 +4,7 @@ import math
 import pytest
 
 np = pytest.importorskip("numpy")
-fitz = pytest.importorskip("fitz")
+fitz = pytest.importorskip("pymupdf")
 pytest.importorskip("cv2")
 from pdf_works.core.smart_align.export import export_reviewed, fingerprint
 from pdf_works.core.smart_align.manual import (centered_matrix, corrected_matrix, moved_box,

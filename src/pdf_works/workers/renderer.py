@@ -13,7 +13,7 @@ def page_metadata(document: Any) -> list[tuple[float,float]]:
     return [(float(p.rect.width),float(p.rect.height)) for p in document]
 
 def render_region(document: Any, page_no: int, clip: tuple[float,float,float,float], scale: float) -> dict:
-    import fitz
+    import pymupdf as fitz
     if not 0 <= page_no < len(document):
         raise ValueError("Page index out of range")
     if not math.isfinite(scale) or not 0 < scale <= MAX_SCALE:
@@ -61,7 +61,7 @@ def exit_with_parent(temp_dir: str|None, grace: float=2.0) -> None:
 
 def open_document(path: str) -> tuple[Any, Any]:
     """Open and register a PDF completely before the caller switches to it."""
-    import fitz
+    import pymupdf as fitz
     from ..core.file_access import why_unreadable
     from ..core.source_registry import SourceRegistry
     try:
@@ -104,7 +104,7 @@ def restore_documents(journal: list[dict]) -> tuple[Any, Any]:
 
 def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None=None) -> None:
     """Communicate via dictionaries and bounded image bytes; no Qt objects."""
-    import fitz
+    import pymupdf as fitz
     if temp_dir:
         import tempfile
         from pathlib import Path

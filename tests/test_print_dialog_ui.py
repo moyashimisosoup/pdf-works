@@ -28,7 +28,7 @@ def virtual_printer(printer, path):
 
 
 def test_virtual_pdf_print_physical_placement(app, tmp_path):
-    import fitz
+    import pymupdf as fitz
     path = tmp_path/"virtual.pdf"
     printer = virtual_printer(QPrinter(QPrinter.PrinterMode.HighResolution), path)
     full, area = layout_rects(printer)
@@ -105,7 +105,7 @@ def test_preview_gate_and_cancel_without_spool(app,tmp_path,monkeypatch):
 
 
 def test_spool_thread_virtual_pdf(app,tmp_path):
-    import fitz
+    import pymupdf as fitz
     from pdf_works.ui.print_dialog import SpoolThread
     path=tmp_path/"threaded.pdf"
     printer=virtual_printer(QPrinter(QPrinter.PrinterMode.HighResolution),path)
@@ -143,7 +143,7 @@ def test_spool_cancel_before_first_page(app,tmp_path):
 
 
 def test_spool_thread_mixed_orientation_virtual_pdf(app,tmp_path):
-    import fitz
+    import pymupdf as fitz
     from pdf_works.ui.print_dialog import SpoolThread
     target=tmp_path/"mixed.pdf"
     printer=virtual_printer(QPrinter(QPrinter.PrinterMode.HighResolution),target)

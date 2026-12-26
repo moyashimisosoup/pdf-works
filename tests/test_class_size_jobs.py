@@ -2,7 +2,7 @@
 import os
 from types import SimpleNamespace
 
-import fitz
+import pymupdf as fitz
 import pytest
 
 from pdf_works.core import file_commit, image_io, printing, processing

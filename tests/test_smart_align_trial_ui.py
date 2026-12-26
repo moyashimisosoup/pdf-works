@@ -4,7 +4,7 @@ import pytest
 
 np=pytest.importorskip("numpy")
 cv2=pytest.importorskip("cv2")
-fitz=pytest.importorskip("fitz")
+fitz=pytest.importorskip("pymupdf")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import Qt, QPoint
 from PySide6.QtTest import QTest

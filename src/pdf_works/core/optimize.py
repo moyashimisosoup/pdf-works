@@ -49,7 +49,7 @@ def optimize_pdf_lossless(
     Full rewrite can invalidate signatures and interactive forms, so these PDFs
     (plus embedded files) are deliberately refused in this beta mode.
     """
-    import fitz
+    import pymupdf as fitz
 
     src = real_path(source)
     dst = Path(destination).resolve(strict=False)

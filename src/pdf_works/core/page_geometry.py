@@ -69,7 +69,7 @@ def geometry(size, config):
 
 
 def validate_sources(registry, pages):
-    import fitz
+    import pymupdf as fitz
     used = {registry.locate(index)[0] for index,_ in pages}
     for source in used:
         source.verify()
@@ -101,7 +101,7 @@ def transformed(registry, pages, fine, config):
 
 @contextmanager
 def transformed_many(registry, pages, fine, configs):
-    import fitz
+    import pymupdf as fitz
     if (not pages or len(pages)>10000 or len(fine)!=len(pages)
             or len(configs)!=len(pages)):
         raise ValueError("ページ加工の指定が不正です")
@@ -124,7 +124,7 @@ def _staged(registry, pages, fine):
 
 
 def _compose(original, output, configs):
-    import fitz
+    import pymupdf as fitz
     for i,config in enumerate(configs):
         if config is None:
             output.insert_pdf(original,from_page=i,to_page=i,final=0)
@@ -140,7 +140,7 @@ def _compose(original, output, configs):
 
 def single_page(registry, page, fine, config):
     """One edited page as an open document without files; the caller closes it."""
-    import fitz
+    import pymupdf as fitz
     used = validate_sources(registry,[page])
     with _staged(registry,[page],[fine]) as stage:
         data = stage.read_bytes()
@@ -195,7 +195,7 @@ def session_source(registry,pages,fine=None,configs=None):
         return
     with TemporaryDirectory(prefix="pdfworks-session-") as folder:
         path=Path(folder)/"session.pdf"
-        import fitz
+        import pymupdf as fitz
         with transformed_many(registry,pages,fine,configs) as doc:
             expected=[(p.rect.width,p.rect.height,p.rotation) for p in doc]
             doc.save(str(path),garbage=1,deflate=False)
@@ -208,7 +208,7 @@ def session_source(registry,pages,fine=None,configs=None):
 
 
 def preview(registry,pages,fine,config):
-    import fitz
+    import pymupdf as fitz
     with transformed(registry,pages,fine,config) as doc:
         p=doc[0]
         w,h=p.rect.width,p.rect.height
@@ -227,7 +227,7 @@ def source_preview(registry,pages,fine):
 
 
 def export(registry,pages,fine,config,destination):
-    import fitz
+    import pymupdf as fitz
     target=Path(destination).resolve()
     registry.protect_target(target)
     if target.suffix.lower() != ".pdf" or target.exists() or not target.parent.is_dir():

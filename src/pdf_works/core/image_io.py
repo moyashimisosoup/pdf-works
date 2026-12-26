@@ -16,7 +16,7 @@ MAX_INPUT_BYTES = 256 * 1024 * 1024
 
 
 def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, dpi, quality=90):
-    import fitz
+    import pymupdf as fitz
     if (not pages or len(pages)>MAX_PAGES or len(rows)!=len(pages)
             or any(type(i) is not int or i<1 or i>10000 for i in rows)
             or rows!=sorted(set(rows))):
@@ -107,7 +107,7 @@ def image_dimensions(path):
 
 
 def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=300):
-    import fitz
+    import pymupdf as fitz
     if not paths or len(paths)>MAX_PAGES:
         raise ValueError("画像は1〜500枚です")
     if paper not in (*PAPERS,"image") or orientation not in ("auto","portrait","landscape"):

@@ -26,7 +26,7 @@ def test_print_pixel_budget():
 
 
 def test_print_edited_snapshot(tmp_path):
-    import fitz
+    import pymupdf as fitz
     from pdf_works.core.source_registry import SourceRegistry
     from pdf_works.core.printing import inspect_print, render_print
     src=tmp_path/"artificial.pdf"

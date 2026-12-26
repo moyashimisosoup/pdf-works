@@ -46,7 +46,7 @@ jobs:
               "attach vdisk", "create partition primary",
               "format fs=${{ matrix.format }} label=PDFTEST quick", "assign letter=$($d[0])")
           }
-          python -c "import fitz; d=fitz.open(); d.new_page().insert_text((50,50),'x'); open('W:/答案.pdf','wb').write(d.tobytes())"
+          python -c "import pymupdf as fitz; d=fitz.open(); d.new_page().insert_text((50,50),'x'); open('W:/答案.pdf','wb').write(d.tobytes())"
           Invoke-DiskPart @("select vdisk file=$env:RUNNER_TEMP\W.vhd", "detach vdisk", "attach vdisk readonly")
           Start-Sleep 3
           $w = Get-Volume -FileSystemLabel PDFTEST | Where-Object DriveLetter -ne "V"

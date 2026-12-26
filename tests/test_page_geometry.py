@@ -1,6 +1,6 @@
 import multiprocessing as mp
 from pathlib import Path
-import fitz
+import pymupdf as fitz
 import pytest
 from pdf_works.core.page_geometry import geometry,export,preview
 from pdf_works.core.source_registry import SourceRegistry
@@ -86,7 +86,7 @@ def test_session_geometry_history_and_output(tmp_path):
     from pdf_works.core.page_edit import EditSession
     from pdf_works.core.page_geometry import session_source
     from pdf_works.core.export import save_edited_pdf
-    import fitz
+    import pymupdf as fitz
     source=tmp_path/"source.pdf"
     with fitz.open() as doc:
         for text in ("ONE","TWO"):

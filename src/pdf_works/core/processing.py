@@ -44,7 +44,7 @@ def tone_table(c):
 
 
 def check_sources(registry,pages):
-    import fitz
+    import pymupdf as fitz
     seen=set()
     for slot,_ in pages:
         source,_=registry.locate(slot)
@@ -62,7 +62,7 @@ def pixel_count(page,dpi):
 
 
 def corrected_pixmap(page,c,dpi):
-    import fitz
+    import pymupdf as fitz
     if pixel_count(page,dpi)>MAX_PIXELS:
         raise ValueError("1ページの画素数上限を超えます")
     cs=fitz.csRGB if c["mode"]=="color" else fitz.csGRAY
@@ -86,7 +86,7 @@ def corrected_pixmap(page,c,dpi):
 
 
 def stamp_page(page,c,index):
-    import fitz
+    import pymupdf as fitz
     if page.rotation:
         page.remove_rotation()
     text=c["text"].strip()
@@ -107,14 +107,14 @@ def stamp_page(page,c,index):
 
 
 def image_data(pix):
-    import fitz
+    import pymupdf as fitz
     if pix.n==1:
         pix=fitz.Pixmap(fitz.csRGB,pix)
     return dict(width=pix.width,height=pix.height,stride=pix.stride,samples=pix.samples)
 
 
 def preview(registry,pages,fine,configs,settings,index):
-    import fitz
+    import pymupdf as fitz
     kind=validate_settings(settings)
     if len(pages)!=1 or type(index) is not int or not 0<=index<MAX_PAGES:
         raise ValueError("プレビュー対象が不正です")
@@ -134,7 +134,7 @@ def preview(registry,pages,fine,configs,settings,index):
 
 def _write_corrected(doc,settings,sizes,targets,path):
     """Write corrected pages in batches, so that memory use stays bounded."""
-    import fitz
+    import pymupdf as fitz
     output=fitz.open()
     try:
         for i,(width,height) in enumerate(sizes):
@@ -163,7 +163,7 @@ def _write_corrected(doc,settings,sizes,targets,path):
 
 
 def export_processed(registry,pages,fine,configs,settings,destination,apply_indices=None):
-    import fitz
+    import pymupdf as fitz
     kind=validate_settings(settings)
     if not 1<=len(pages)<=MAX_PAGES:
         raise ValueError("対象は1〜500ページです")

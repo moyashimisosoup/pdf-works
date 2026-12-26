@@ -4,7 +4,7 @@ import multiprocessing as mp
 from pathlib import Path
 import sys
 
-import fitz
+import pymupdf as fitz
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pdf_works.workers.renderer import run_worker
 

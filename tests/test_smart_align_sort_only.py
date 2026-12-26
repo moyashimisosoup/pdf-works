@@ -2,7 +2,7 @@ import pytest
 
 np=pytest.importorskip("numpy")
 cv2=pytest.importorskip("cv2")
-fitz=pytest.importorskip("fitz")
+fitz=pytest.importorskip("pymupdf")
 from pdf_works.core.smart_align.sort_only import inventory, page_preview, analyze, export_sorted, find_boxes
 
 

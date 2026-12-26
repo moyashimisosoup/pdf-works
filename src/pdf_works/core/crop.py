@@ -32,7 +32,7 @@ class NormalizedROI:
 
     def in_rect(self, displayed_rect):
         """Use the already-rotated visible page.rect; do not rotate twice."""
-        import fitz
+        import pymupdf as fitz
         r = displayed_rect
         return fitz.Rect(r.x0 + r.width * self.left,
                          r.y0 + r.height * self.top,
@@ -50,7 +50,7 @@ def export_region_pngs(
     Source rotations are preserved; only the local fitz document copy is
     mutated while rendering. Existing output filenames are never replaced.
     """
-    import fitz
+    import pymupdf as fitz
 
     if not isinstance(roi, NormalizedROI):
         raise TypeError("roi must be a NormalizedROI")

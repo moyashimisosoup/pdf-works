@@ -75,7 +75,7 @@ def save_edited_pdf(
     fine_angles: Sequence[int] | None = None,
     temporary_token: str = "",
 ) -> int:
-    import fitz
+    import pymupdf as fitz
 
     src = real_path(source)
     dst = check_destination(src, destination)

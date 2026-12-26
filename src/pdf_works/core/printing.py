@@ -41,7 +41,7 @@ def pixel_budget(rect, dpi):
 
 @contextmanager
 def edited_document(registry, pages, fine, configs):
-    import fitz
+    import pymupdf as fitz
     if not 1 <= len(pages) <= MAX_PAGES or len(fine)!=len(pages) or len(configs)!=len(pages):
         raise ValueError("印刷対象は1〜500ページです")
     with TemporaryDirectory(prefix="pdfworks-print-") as folder:
@@ -91,7 +91,7 @@ def inspect_print(registry,pages,fine,configs,area,mode):
 
 def render_print(registry,pages,fine,configs,area,mode,dpi):
     """Render one edited page at target physical size, never the whole job."""
-    import fitz
+    import pymupdf as fitz
     if len(pages)!=1:
         raise ValueError("印刷描画は1ページずつ行います")
     with edited_document(registry,pages,fine,configs) as doc:

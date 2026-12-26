@@ -72,7 +72,7 @@ class SourceRegistry:
         return self.slots[index]
 
     def add(self, paths, remaining):
-        import fitz
+        import pymupdf as fitz
         # Blank pages are sources too, but only files count towards the limit.
         files = sum(source.path is not None for source in self.sources)
         if not paths or files + len(paths) > 32:
@@ -124,7 +124,7 @@ class SourceRegistry:
     @contextmanager
     def export_source(self, pages):
         """Use legacy export unchanged for unique primary pages, stage other sets."""
-        import fitz
+        import pymupdf as fitz
         from .export import drop_unused_images
         if not pages:
             raise ValueError("少なくとも1ページ必要です")

@@ -9,7 +9,7 @@ from hashlib import sha256
 import math
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 import numpy as np
 
 from ..alignment import _visual_only_issues

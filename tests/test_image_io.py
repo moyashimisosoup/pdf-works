@@ -1,5 +1,5 @@
 import multiprocessing as mp
-import fitz
+import pymupdf as fitz
 import pytest
 from pdf_works.core.image_io import export_images,images_to_pdf
 from pdf_works.core.source_registry import SourceRegistry

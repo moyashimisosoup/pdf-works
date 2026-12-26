@@ -1,4 +1,4 @@
-import fitz
+import pymupdf as fitz
 import pytest
 from pdf_works.core.source_registry import SourceRegistry
 from pdf_works.core.page_edit import EditSession
@@ -86,7 +86,7 @@ def test_replace_blank_reverse(tmp_path):
 
 
 def test_blank_pages_do_not_use_up_the_file_limit(tmp_path):
-    import fitz
+    import pymupdf as fitz
     import pytest
     from pdf_works.core.source_registry import SourceRegistry
     paths = []

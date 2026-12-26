@@ -92,7 +92,7 @@ def _visual_only_issues(document) -> list[str]:
 
 def inspect_pair(a_path: str | Path, b_path: str | Path) -> dict:
     """Metadata only; called from the PDF worker, never the GUI thread."""
-    import fitz
+    import pymupdf as fitz
 
     a = real_path(a_path)
     b = real_path(b_path)
@@ -112,7 +112,7 @@ def inspect_pair(a_path: str | Path, b_path: str | Path) -> dict:
 
 def render_pair(a_path: str | Path, b_path: str | Path, width: int = 1050) -> dict:
     """Bounded first-page previews, with optional higher-resolution detail tier."""
-    import fitz
+    import pymupdf as fitz
 
     if type(width) is not int or not 100 <= width <= 2400:
         raise ValueError("Invalid preview width")
@@ -147,7 +147,7 @@ def export_aligned(
     allow_visual_only: bool = False,
 ) -> dict:
     """Place A's visible contents on B-sized pages without touching inputs."""
-    import fitz
+    import pymupdf as fitz
 
     a = real_path(a_path)
     b = real_path(b_path)

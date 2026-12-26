@@ -75,7 +75,7 @@ MAX_OUTPUT_BYTES = 8_000_000_000
 
 def write_batch(doc, path):
     """Write what was added so far and reopen, releasing the image data."""
-    import fitz
+    import pymupdf as fitz
     from pathlib import Path
     path = Path(path)
     if doc.name:

@@ -11,7 +11,7 @@ import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "windows" if sys.platform == "win32" else "offscreen")
 
-import fitz
+import pymupdf as fitz
 from PySide6.QtWidgets import QApplication, QLabel
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from pdf_works.core.page_edit import EditSession
