@@ -3,7 +3,7 @@
 **Lightweight PDF workbench for Windows**  
 軽量・高速・シンプルなPDF編集と、全ページ共通領域の切り出し・一覧化を目指すWindowsデスクトップアプリ。
 
-> **状態（2026-12-26）**：Windows用のプレビュー版です。公開中の版は[Releases](https://github.com/moyashimisosoup/pdf-works/releases)で確認できます。このブランチには、まだ公開していない変更も入っています。公開版との違いは[変更履歴](docs/CHANGELOG.md)の「未公開」の項目にあります。
+> **状態（2026-12-27）**：Windows用のプレビュー版です。公開中の版は[Releases](https://github.com/moyashimisosoup/pdf-works/releases)で確認できます。版ごとの変更は[変更履歴](docs/CHANGELOG.md)にあります。
 
 ## できること
 

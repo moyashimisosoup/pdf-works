@@ -17,11 +17,11 @@ Setup 1.0.1の公開EXEを固定SHA256で取得し、実公開v5.0.13を導入�
 
 ## 1.0.2 独立復旧候補
 初回専用制約を変更。正規1.0.1レイアウト（固定Programsリンク・同一ICO・runtimeフォルダ）または登録と所有receiptで既存導入を照合。最新版を別stageでハッシュ/試験起動検証後、旧本体をGUID付き別名フォルダへ保全して切替、移動失敗時に復元。既存アプリ本体を実行せず修復できる。同一版可。管理版名と登録版による降格防止。HKCUに独立メンテナンスEXEとアンインストール入口を登録。削除は保守的な隔離方式（旧本体・管理版・設定・メンテナンスEXEを保持、容量完全回収なし）。旧1.0.0未登録/独自配置、offline復旧、電源断復旧、実機は未対応/未検証。所有不明先・無関係リンク・異なる登録・reparse拒否。配布審査の追加条件は継続。
-## Setup 1.0.3 candidate (not released)
+## Setup 1.0.3 (released 2026-12-12)
 Checks exact runtime requirement marker from verified archive before changing active installation. Requires the tested Microsoft VC v14 x64 14.52.37029.0 or newer if the marker is present. Official download guidance only; user installs prerequisite separately. Existing v5.0.17 packages without marker remain supported. Smoke failure preserves existing installation; no automatic elevation or download/execute of third-party runtime. See docs/SYSTEM_RUNTIME_EVALUATION.md. No claim of minimum compatible version or clean-PC test.
 
-## プロキシへの対応（2026-12-26、未公開）
-Setup 1.0.3までは、Windowsのプロキシ設定を使わずに直接接続していた。次の版では、手動設定、自動構成スクリプト、自動検出のどれでもWindowsの設定に従う。通信先の制限、HTTPS、サイズとSHA-256の照合は変えていない。Windowsの認証情報は送らないので、認証が必要なプロキシには対応しない。その場合は、ZIP版の利用を案内する。版番号は公開の準備をするときに上げる。実際のプロキシ環境では未確認。
+## プロキシへの対応（Setup 1.0.4）
+Setup 1.0.3までは、Windowsのプロキシ設定を使わずに直接接続していた。Setup 1.0.4では、手動設定、自動構成スクリプト、自動検出のどれでもWindowsの設定に従う。通信先の制限、HTTPS、サイズとSHA-256の照合は変えていない。Windowsの認証情報は送らないので、認証が必要なプロキシには対応しない。その場合は、ZIP版の利用を案内する。実際のプロキシ環境では未確認。
 
-## 古い本体の片付け（2026-12-27、未公開）
+## 古い本体の片付け（Setup 1.0.4）
 修復・更新・削除のときに別名で残した本体（`.pdfworks-backup-…` と `.pdfworks-uninstalled-…`）を、Setupの画面から削除できる。自動では削除しない。対象は、配布物とSetupが置いたファイルだけが入っているフォルダーに限る。ほかのファイルやリンクが1つでもあるフォルダーは残す。削除は元に戻せないので、個数と容量を示して確認する。PDF Worksの起動中は実行しない。
