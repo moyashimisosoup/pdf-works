@@ -4,7 +4,11 @@ on:
     paths:
       - 'src/pdf_works/core/smart_align/**'
       - 'src/pdf_works/ui/smart_align_trial.py'
+      - 'src/pdf_works/ui/smart_align_wizard.py'
       - 'tests/test_smart_align_trial_ui.py'
+      - 'tests/test_smart_align_wizard_ui.py'
+      - 'tests/test_smart_align_sort_only.py'
+      - 'start-smart-align-wizard.cmd'
       - 'start-smart-align.cmd'
       - '.github/workflows/smart-align-ui.yml'
   workflow_dispatch:
@@ -27,4 +31,4 @@ jobs:
         env:
           SMART_ALIGN_PYTHON: ${{ env.pythonLocation }}\python.exe
         run: call start-smart-align.cmd --check
-      - run: python -m pytest tests/test_smart_align_trial_ui.py -q
+      - run: python -m pytest tests/test_smart_align_trial_ui.py tests/test_smart_align_wizard_ui.py tests/test_smart_align_sort_only.py -q

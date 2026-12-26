@@ -91,7 +91,10 @@ def _render(name, size, color):
         path.cubicTo(15.5, 21.5, 9, 21, 5.8, 17)
         p.drawPath(path)
         line((5, 4.5), (5, 10), (10.5, 10))
-    elif name == "undo":
+    elif name in ("undo", "redo"):
+        if name == "redo":
+            p.translate(24, 0)
+            p.scale(-1, 1)
         path = QPainterPath(QPointF(4, 10))
         path.lineTo(13, 10)
         path.cubicTo(18, 10, 20, 13, 20, 19)
@@ -127,6 +130,15 @@ def _render(name, size, color):
         else:
             line((6, 11), (12, 17), (18, 11))
             line((12, 4), (12, 17))
+    elif name == "panel":
+        rect(3, 4, 18, 16)
+        line((14, 4), (14, 20))
+        line((16.5, 9), (18.5, 9))
+        line((16.5, 13), (18.5, 13))
+    elif name == "add":
+        rect(4, 3, 12, 16)
+        line((19, 14), (19, 21))
+        line((15.5, 17.5), (22.5, 17.5))
     elif name == "align":
         rect(3, 3, 12, 14)
         rect(9, 7, 12, 14)

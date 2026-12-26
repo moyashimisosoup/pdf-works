@@ -66,7 +66,7 @@ class ImageExportDialog(QDialog):
         self.last.setEnabled(ranged)
         self.quality.setEnabled(self.format.currentData()=="jpg")
         n=len(self.rows())
-        self.info.setText(f"{n}枚を編集後のページ番号で保存します。画像出力は最大500枚。高解像度では画素数制限があります。")
+        self.info.setText(f"{n}枚を編集後のページ番号で保存します。画像出力は最大500枚。大きな用紙では、高い解像度を選べないことがあります。")
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(0<n<=500)
 
     def configuration(self):

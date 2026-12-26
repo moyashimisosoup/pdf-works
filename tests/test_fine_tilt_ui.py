@@ -44,7 +44,9 @@ def test_angle_controls_preview_undo_and_save_payload(app, tmp_path, monkeypatch
         view._edit(("undo",))
         assert view._session.fine_snapshot() == [1, 0, 0]
         assert view.fine_spin.value() == 0.1
-        assert not view.extract_button.isEnabled()
+        assert view.extract_button.isEnabled() and view.split_button.isEnabled()
+        assert not view.groups_button.isEnabled()
+        assert "傾き" in view.groups_button.toolTip()
         assert not view.roi_export.isEnabled()
 
         source = tmp_path / "synthetic.pdf"

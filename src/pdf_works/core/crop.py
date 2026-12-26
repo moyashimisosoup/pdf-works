@@ -6,10 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-import os
 from pathlib import Path
-import tempfile
 from typing import Iterable
+
+from .file_access import partial_file, real_path
+from .file_commit import publish_new_file
 
 MAX_OUTPUT_PIXELS = 16_000_000
 
@@ -31,7 +32,7 @@ class NormalizedROI:
 
     def in_rect(self, displayed_rect):
         """Use the already-rotated visible page.rect; do not rotate twice."""
-        import fitz
+        import pymupdf as fitz
         r = displayed_rect
         return fitz.Rect(r.x0 + r.width * self.left,
                          r.y0 + r.height * self.top,
@@ -49,7 +50,7 @@ def export_region_pngs(
     Source rotations are preserved; only the local fitz document copy is
     mutated while rendering. Existing output filenames are never replaced.
     """
-    import fitz
+    import pymupdf as fitz
 
     if not isinstance(roi, NormalizedROI):
         raise TypeError("roi must be a NormalizedROI")
@@ -57,8 +58,8 @@ def export_region_pngs(
         raise ValueError("DPI must be an integer in [36, 300]")
     if type(max_pixels) is not int or max_pixels < 1:
         raise ValueError("Invalid pixel budget")
-    src = Path(source).resolve(strict=True)
-    outdir = Path(destination_dir).resolve(strict=True)
+    src = real_path(source)
+    outdir = real_path(destination_dir)
     if src.suffix.lower() != ".pdf" or not src.is_file():
         raise ValueError("Source must be an existing PDF")
     if not outdir.is_dir():
@@ -100,14 +101,13 @@ def export_region_pngs(
                         raise ValueError("Rendered ROI exceeds pixel budget")
                     temporary_name = None
                     try:
-                        with tempfile.NamedTemporaryFile(
+                        with partial_file(
                             dir=outdir, prefix=".pdfworks-roi-", suffix=".png",
-                            delete=False,
                         ) as tmp:
                             temporary_name = tmp.name
                         pix.save(temporary_name)
-                        # NTFS / POSIX hard-link creation is exclusive. No overwrite.
-                        os.link(temporary_name, destination)
+                        # Never overwrites, and needs no hard links (FAT/exFAT USB).
+                        publish_new_file(temporary_name, destination)
                         created.append(destination)
                     finally:
                         if temporary_name:

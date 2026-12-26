@@ -5,11 +5,13 @@ from pathlib import Path
 from PySide6.QtCore import QTimer,QSize,Qt,QSettings
 from PySide6.QtGui import QFont,QFontDatabase,QIcon,QImage,QPixmap
 from PySide6.QtWidgets import (QAbstractItemView,QApplication,QComboBox,QFileDialog,
-    QFrame,QHBoxLayout,QLabel,QListWidget,QListWidgetItem,QMainWindow,
+    QFrame,QHBoxLayout,QLabel,QListWidgetItem,QMainWindow,
     QMessageBox,QPushButton,QSplitter,QVBoxLayout,QWidget)
+from .page_list import PageList
 from .viewer import PdfViewer
 from .zooming import sync_zoom_combo
 from .button_theme import BUTTON_STYLE
+from .dialog_theme import fit_to_screen
 from .theme import COMBO_STYLE
 from .widgets.combo_box import SoftComboBox
 from .typography import PRESETS, font_for_preset, font_status
@@ -45,7 +47,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("pdf-works | Soft Outline")
         self.resize(1160,780)
-        self.setMinimumSize(560,440)
+        self.setMinimumSize(560,400)
         self.setStyleSheet(STYLE + BUTTON_STYLE + COMBO_STYLE)
         self._pdf_path=None
         self._generation=0
@@ -67,6 +69,7 @@ class MainWindow(QMainWindow):
         self._bridge.worker_failed.connect(self._on_worker_failed)
         self._bridge.worker_interrupted.connect(self._on_worker_interrupted)
         self._bridge.worker_restored.connect(self._on_worker_restored)
+        self._bridge.worker_stalled.connect(self._on_worker_stalled)
         self._build_ui()
         self._apply_font_preset(self._font_preset, save=False)
         QTimer.singleShot(0,self._start_worker)
@@ -134,7 +137,7 @@ class MainWindow(QMainWindow):
         v=QVBoxLayout(left)
         v.setContentsMargins(9,10,9,10)
         v.addWidget(QLabel("ページ一覧"))
-        self.page_list=QListWidget()
+        self.page_list=PageList()
         self.page_list.setIconSize(QSize(86,105))
         self.page_list.setSpacing(2)
         self.page_list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -150,6 +153,8 @@ class MainWindow(QMainWindow):
         v.setContentsMargins(6,6,6,6)
         self.viewer=PdfViewer()
         self.viewer.region_requested.connect(self._request_visible_region)
+        self.viewer.page_step.connect(self._step_page)
+        self.viewer.page_edge.connect(self._go_to_edge)
         self.viewer.zoom_changed.connect(lambda value: sync_zoom_combo(self.zoom_combo, value, 100.0))
         v.addWidget(self.viewer)
         self.splitter.addWidget(right)
@@ -195,9 +200,8 @@ class MainWindow(QMainWindow):
         if path: self.open_pdf(path)
 
     def open_pdf(self,path:str):
-        if not Path(path).is_file():
-            self.statusBar().showMessage("指定ファイルが見つかりません。")
-            return
+        # The worker checks the file: a slow or missing drive must not stop the
+        # window, and its answer says why the file cannot be read.
         generation=self._last_generation+1
         rid=self._bridge.send("open",path=path,generation=generation)
         if rid is None:
@@ -293,6 +297,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("PDF処理を再開しています…")
         self._update_controls()
 
+    def _on_worker_stalled(self,info):
+        self.statusBar().showMessage(f"PDF処理に時間がかかっています（{info['seconds']}秒）。")
+
     def _on_worker_restored(self):
         self.statusBar().showMessage("PDF処理を再開しました。")
         self._update_controls()
@@ -308,6 +315,11 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Retry)
         if answer==QMessageBox.StandardButton.Retry:
             self._retry_worker()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not event.spontaneous():
+            fit_to_screen(self)
 
     def _retry_worker(self):
         self.statusBar().showMessage("PDF処理を再開しています…")
@@ -329,6 +341,16 @@ class MainWindow(QMainWindow):
     def _update_controls(self):
         self.prev_button.setEnabled(bool(self._sizes) and self._current_page>0)
         self.next_button.setEnabled(bool(self._sizes) and self._current_page+1<len(self._sizes))
+
+    def _step_page(self,step):
+        index=self._current_page+step
+        if not 0<=index<len(self._sizes): return
+        self._select_page(index)
+        bar=self.viewer.verticalScrollBar()
+        bar.setValue(bar.minimum() if step>0 else bar.maximum())
+
+    def _go_to_edge(self,edge):
+        if self._sizes: self._select_page(0 if edge==0 else len(self._sizes)-1)
 
     def _on_zoom_change(self,index:int):
         value = self.zoom_combo.itemData(index)
@@ -405,7 +427,8 @@ class MainWindow(QMainWindow):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if self.width()<850 and self.splitter.sizes()[0]>145:
-            self.splitter.setSizes([140,max(400,self.width()-200)])
+            sizes=self.splitter.sizes()
+            self.splitter.setSizes([140,max(400,self.width()-200),*sizes[2:]])
         self._schedule_thumbnails()
 
     def closeEvent(self,event):

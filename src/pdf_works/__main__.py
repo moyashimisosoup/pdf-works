@@ -44,7 +44,7 @@ def main() -> int:
             return 8
         if args != ["--update-smoke", updater.CURRENT]:
             return 2
-        import fitz
+        import pymupdf as fitz
         from .ui.editor_window import EditWindow
         if getattr(sys, "frozen", False):
             import cv2, numpy, onnxruntime

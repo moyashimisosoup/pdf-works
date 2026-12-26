@@ -4,13 +4,17 @@ import multiprocessing as mp
 import queue
 import shutil
 import tempfile
+import time
+from pathlib import Path
 from typing import Any
 from PySide6.QtCore import QObject,QTimer,Signal
-from .renderer import run_worker
+from ..core.file_access import remove_partials
+from .renderer import PARTIALS,run_worker
 
 # Requests that change which originals the worker knows, in order.
 JOURNALED=("open","add_sources","add_blank")
 MAX_CONSECUTIVE_FAILURES=2
+STALL_SECONDS=60  # one request; the next notices come after twice the time
 
 class PdfBridge(QObject):
     """States: idle, running, recovering, stopped, closed.
@@ -22,6 +26,7 @@ class PdfBridge(QObject):
     worker_failed=Signal(str)
     worker_interrupted=Signal(dict)
     worker_restored=Signal()
+    worker_stalled=Signal(dict)
 
     def __init__(self,parent: QObject|None=None,*,recover: bool=False):
         super().__init__(parent)
@@ -34,6 +39,9 @@ class PdfBridge(QObject):
         self._journal:list[dict]=[]
         self._sent:dict[int,dict]={}
         self._restore_id:int|None=None
+        self._watched=0
+        self._watched_since=0.0
+        self._next_notice=STALL_SECONDS
         self.state="idle"
         self._new_channel()
         self._timer=QTimer(self)
@@ -86,9 +94,39 @@ class PdfBridge(QObject):
             self._receive(response)
             if results is not self._results or self.state in ("stopped","closed"):
                 return
+        self._watch()
         self._health_ticks+=1
         if self._health_ticks%34==0 and self._process is not None and not self._process.is_alive():
             self._on_exit(self._process.exitcode)
+
+    def _watch(self):
+        """Tell the window when one request takes unusually long."""
+        active=self._active.value
+        now=time.monotonic()
+        if active!=self._watched:
+            self._watched,self._watched_since=active,now
+            self._next_notice=STALL_SECONDS
+        elif active and now-self._watched_since>=self._next_notice:
+            seconds=now-self._watched_since
+            self._next_notice=2*seconds
+            self.worker_stalled.emit({"id":active,"seconds":int(seconds)})
+
+    def cancel(self,*,stalled:bool=False)->bool:
+        """Stop the current request by replacing the process.
+
+        PDF libraries cannot be interrupted halfway. Originals are registered
+        again as after a crash, and edits live in the window. With stalled=True
+        the current request is reported, so that it is not repeated.
+        """
+        if self.state=="recovering":
+            self._give_up("処理を中止しました")
+            return True
+        if self.state!="running": return False
+        self._poll()  # It may have finished in the meantime.
+        if self.state!="running" or not self._sent: return False
+        culprit=self._sent.get(self._active.value) if stalled else None
+        self._interrupt("処理を中止しました",culprit,cancelled=True)
+        return True
 
     def _receive(self,response):
         request=self._sent.pop(response.get("id"),None)
@@ -113,16 +151,20 @@ class PdfBridge(QObject):
         message=f"PDF描画プロセスが終了しました（終了コード: {exitcode}）"
         culprit=self._sent.get(self._active.value)
         self._failures+=1
-        self._discard_process()
+        self._interrupt(message,culprit)
+
+    def _interrupt(self,message,culprit,cancelled=False):
+        partials=self._discard_process()
         if not self._recover:
             self._timer.stop()
             self.state="stopped"
             self.worker_failed.emit(message)
             return
         self.state="recovering"
-        self.worker_interrupted.emit({"message":message,"request":culprit})
+        self.worker_interrupted.emit({"message":message,"request":culprit,
+                                      "cancelled":cancelled,"partials":partials})
         if self.state!="recovering": return
-        if self._failures>=MAX_CONSECUTIVE_FAILURES:
+        if not cancelled and self._failures>=MAX_CONSECUTIVE_FAILURES:
             self._give_up(message)
         else:
             self._restart()
@@ -163,10 +205,14 @@ class PdfBridge(QObject):
         for channel in (self._requests,self._results):
             channel.cancel_join_thread()
             channel.close()
+        partials=[]
+        self._watched=0
         if self._temp_dir is not None:
+            partials=remove_partials(Path(self._temp_dir)/PARTIALS)
             # Stages of an interrupted job may contain page contents.
             shutil.rmtree(self._temp_dir,ignore_errors=True)
             self._temp_dir=None
+        return partials
 
     def close(self):
         if self.state=="closed": return

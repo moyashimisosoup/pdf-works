@@ -1,9 +1,12 @@
 """Worker-only vector geometry output; preview and export use identical math."""
+from collections import OrderedDict
 from contextlib import contextmanager
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from math import isfinite
 from .alignment import POINTS_PER_MM as P
+from .file_access import partial_file
 from .file_commit import publish_new_file
 from .source_registry import validate_plain
 from .export import save_edited_pdf
@@ -66,7 +69,7 @@ def geometry(size, config):
 
 
 def validate_sources(registry, pages):
-    import fitz
+    import pymupdf as fitz
     used = {registry.locate(index)[0] for index,_ in pages}
     for source in used:
         source.verify()
@@ -98,31 +101,85 @@ def transformed(registry, pages, fine, config):
 
 @contextmanager
 def transformed_many(registry, pages, fine, configs):
-    import fitz
+    import pymupdf as fitz
     if (not pages or len(pages)>10000 or len(fine)!=len(pages)
             or len(configs)!=len(pages)):
         raise ValueError("ページ加工の指定が不正です")
     used = validate_sources(registry,pages)
+    with _staged(registry,pages,fine) as stage:
+        with fitz.open(stage) as original, fitz.open() as output:
+            _compose(original,output,configs)
+            for source in used:
+                source.verify()
+            yield output
+
+
+@contextmanager
+def _staged(registry, pages, fine):
     with TemporaryDirectory(prefix="pdfworks-geometry-") as folder:
         stage = Path(folder)/"edited.pdf"
         with registry.export_source(pages) as (src,specs):
             save_edited_pdf(src,stage,specs,fine_angles=fine)
-        with fitz.open(stage) as original, fitz.open() as output:
-            for i in range(len(original)):
-                config=configs[i]
-                if config is None:
-                    output.insert_pdf(original,from_page=i,to_page=i)
-                    continue
-                page = original[i]
-                page.remove_rotation()
-                size,clip,target = geometry((page.rect.width,page.rect.height),config)
-                dest = output.new_page(width=size[0],height=size[1])
-                if page.get_contents():
-                    dest.show_pdf_page(fitz.Rect(*target),original,i,
-                                       clip=fitz.Rect(*clip),keep_proportion=False)
-            for source in used:
-                source.verify()
-            yield output
+        yield stage
+
+
+def _compose(original, output, configs):
+    import pymupdf as fitz
+    for i,config in enumerate(configs):
+        if config is None:
+            output.insert_pdf(original,from_page=i,to_page=i,final=0)
+            continue
+        page = original[i]
+        page.remove_rotation()
+        size,clip,target = geometry((page.rect.width,page.rect.height),config)
+        dest = output.new_page(width=size[0],height=size[1])
+        if page.get_contents():
+            dest.show_pdf_page(fitz.Rect(*target),original,i,
+                               clip=fitz.Rect(*clip),keep_proportion=False)
+
+
+def single_page(registry, page, fine, config):
+    """One edited page as an open document without files; the caller closes it."""
+    import pymupdf as fitz
+    used = validate_sources(registry,[page])
+    with _staged(registry,[page],[fine]) as stage:
+        data = stage.read_bytes()
+    output = fitz.open()
+    try:
+        with fitz.open("pdf",data) as original:
+            _compose(original,output,[config])
+        for source in used:
+            source.verify()
+    except BaseException:
+        output.close()
+        raise
+    return output
+
+
+class EditedPages:
+    """Recently shown edited pages, so that zooming does not build them again."""
+    def __init__(self, limit=8):
+        self.limit = limit
+        self._pages = OrderedDict()
+
+    def draw(self, registry, page, fine, config, render, *, keep=True):
+        """Pass a one-page document to render(). It is built only if needed."""
+        registry.locate(page[0])[0].verify()
+        key = (tuple(page),fine,json.dumps(config,sort_keys=True))
+        document = self._pages.pop(key,None)
+        if document is None:
+            document = single_page(registry,page,fine,config)
+            if not keep:
+                with document:
+                    return render(document)
+        self._pages[key] = document
+        while len(self._pages)>self.limit:
+            self._pages.popitem(last=False)[1].close()
+        return render(document)
+
+    def clear(self):
+        while self._pages:
+            self._pages.popitem()[1].close()
 
 
 @contextmanager
@@ -138,7 +195,7 @@ def session_source(registry,pages,fine=None,configs=None):
         return
     with TemporaryDirectory(prefix="pdfworks-session-") as folder:
         path=Path(folder)/"session.pdf"
-        import fitz
+        import pymupdf as fitz
         with transformed_many(registry,pages,fine,configs) as doc:
             expected=[(p.rect.width,p.rect.height,p.rotation) for p in doc]
             doc.save(str(path),garbage=1,deflate=False)
@@ -151,7 +208,7 @@ def session_source(registry,pages,fine=None,configs=None):
 
 
 def preview(registry,pages,fine,config):
-    import fitz
+    import pymupdf as fitz
     with transformed(registry,pages,fine,config) as doc:
         p=doc[0]
         w,h=p.rect.width,p.rect.height
@@ -170,17 +227,16 @@ def source_preview(registry,pages,fine):
 
 
 def export(registry,pages,fine,config,destination):
-    import fitz
+    import pymupdf as fitz
     target=Path(destination).resolve()
     registry.protect_target(target)
     if target.suffix.lower() != ".pdf" or target.exists() or not target.parent.is_dir():
         raise ValueError("既存ファイルと異なるPDF保存先を指定してください")
-    import tempfile
     temporary=None
     try:
         with transformed(registry,pages,fine,config) as doc:
             expected=[(p.rect.width,p.rect.height) for p in doc]
-            with tempfile.NamedTemporaryFile(dir=target.parent,prefix=".pdfworks-geometry-",suffix=".pdf",delete=False) as file:
+            with partial_file(dir=target.parent,prefix=".pdfworks-geometry-",suffix=".pdf") as file:
                 temporary=Path(file.name)
             doc.save(str(temporary),garbage=1,deflate=False)
         with fitz.open(temporary) as check:

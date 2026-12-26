@@ -7,7 +7,7 @@ def smoke():
     from pathlib import Path
     from tempfile import TemporaryDirectory
     import cv2
-    import fitz
+    import pymupdf as fitz
     import numpy
     import onnxruntime
     from PySide6.QtCore import QTimer

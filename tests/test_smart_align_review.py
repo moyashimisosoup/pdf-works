@@ -4,7 +4,7 @@ import pytest
 
 np=pytest.importorskip("numpy")
 cv2=pytest.importorskip("cv2")
-fitz=pytest.importorskip("fitz")
+fitz=pytest.importorskip("pymupdf")
 
 from pdf_works.core.smart_align.pdf_probe import analyze
 from pdf_works.core.smart_align.review import preview_page

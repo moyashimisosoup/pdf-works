@@ -3,7 +3,7 @@ from pdf_works.core.output import split_edited
 
 
 def test_split_edited_order_rotation_and_exclusive_output(tmp_path):
-    import fitz
+    import pymupdf as fitz
     from pdf_works.core.source_registry import SourceRegistry
     source=tmp_path/"source.pdf"
     with fitz.open() as doc:

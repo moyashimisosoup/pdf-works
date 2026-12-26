@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabe
     QComboBox,QDoubleSpinBox,QCheckBox,QPushButton,QFileDialog,QMessageBox,QGroupBox,QGridLayout,QTabWidget)
 from .geometry_canvas import GeometryCanvas
 from .main_window import rgb_to_pixmap
-from .dialog_theme import polish_dialog
+from .dialog_theme import SettingsScroll, polish_dialog
 from .widgets.combo_box import SoftComboBox
 
 
@@ -31,7 +31,7 @@ class GeometryDialog(QDialog):
         outer.addLayout(body,1)
         left=QGroupBox("調整")
         form=QFormLayout(left)
-        body.addWidget(left)
+        body.addWidget(SettingsScroll(left))
         self.scope=SoftComboBox()
         self.scope.addItem(f"全ページ（{len(self._pages)}枚）","all")
         if self._selection:

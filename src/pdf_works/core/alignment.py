@@ -9,8 +9,8 @@ from __future__ import annotations
 import math
 import os
 from pathlib import Path
-import tempfile
 
+from .file_access import partial_file, real_path
 from .file_commit import publish_new_file
 
 POINTS_PER_MM = 72.0 / 25.4
@@ -92,10 +92,10 @@ def _visual_only_issues(document) -> list[str]:
 
 def inspect_pair(a_path: str | Path, b_path: str | Path) -> dict:
     """Metadata only; called from the PDF worker, never the GUI thread."""
-    import fitz
+    import pymupdf as fitz
 
-    a = Path(a_path).resolve(strict=True)
-    b = Path(b_path).resolve(strict=True)
+    a = real_path(a_path)
+    b = real_path(b_path)
     if not a.is_file() or not b.is_file():
         raise ValueError("Choose two PDF files")
     with fitz.open(a) as da, fitz.open(b) as db:
@@ -112,7 +112,7 @@ def inspect_pair(a_path: str | Path, b_path: str | Path) -> dict:
 
 def render_pair(a_path: str | Path, b_path: str | Path, width: int = 1050) -> dict:
     """Bounded first-page previews, with optional higher-resolution detail tier."""
-    import fitz
+    import pymupdf as fitz
 
     if type(width) is not int or not 100 <= width <= 2400:
         raise ValueError("Invalid preview width")
@@ -147,10 +147,10 @@ def export_aligned(
     allow_visual_only: bool = False,
 ) -> dict:
     """Place A's visible contents on B-sized pages without touching inputs."""
-    import fitz
+    import pymupdf as fitz
 
-    a = Path(a_path).resolve(strict=True)
-    b = Path(b_path).resolve(strict=True)
+    a = real_path(a_path)
+    b = real_path(b_path)
     target = Path(destination).resolve(strict=False)
     if a.suffix.lower() != ".pdf" or b.suffix.lower() != ".pdf":
         raise ValueError("A and B must be PDFs")
@@ -199,9 +199,9 @@ def export_aligned(
                         fitz.Rect(*rect), source, index,
                         keep_proportion=False, overlay=True,
                     )
-                with tempfile.NamedTemporaryFile(
+                with partial_file(
                     prefix=".pdfworks-align-", suffix=".pdf",
-                    dir=target.parent, delete=False,
+                    dir=target.parent,
                 ) as tmp:
                     temp_name = tmp.name
                 result.save(temp_name, garbage=1, deflate=False)
