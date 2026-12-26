@@ -2,6 +2,10 @@
 import secrets
 from pathlib import Path
 
+# In the worker process: a list of the partial files it creates, so that the
+# window can remove exactly those when the process is ended halfway.
+partial_log = None
+
 UNPLUGGED = "USBメモリーなどが外れていないか確かめて、開き直してください"
 
 
@@ -85,6 +89,22 @@ def why_unwritable(code):
     return f"保存先に書き込めませんでした（エラー {code}）。USBメモリーなどが外れていないか確かめてください"
 
 
+def remove_partials(log):
+    """Delete the partial files named in log; return those that were still there."""
+    removed = []
+    try:
+        names = Path(log).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return removed
+    for name in names:
+        try:
+            Path(name).unlink()
+        except OSError:
+            continue  # Published under its final name, or already removed.
+        removed.append(name)
+    return removed
+
+
 def partial_file(*, dir, prefix, suffix, mode="w+b", **options):
     """A new file beside the destination, to be published when complete.
 
@@ -93,6 +113,10 @@ def partial_file(*, dir, prefix, suffix, mode="w+b", **options):
     """
     for _ in range(20):
         path = Path(dir).absolute() / f"{prefix}{secrets.token_hex(4)}{suffix}"
+        if partial_log is not None and not path.exists():
+            # Noted first: the process may end right after creating the file.
+            with open(partial_log, "a", encoding="utf-8") as log:
+                log.write(f"{path}\n")
         try:
             return open(path, mode.replace("w", "x"), **options)
         except FileExistsError:

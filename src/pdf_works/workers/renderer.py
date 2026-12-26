@@ -7,6 +7,7 @@ from typing import Any
 
 MAX_PIXELS = 6_000_000
 MAX_SCALE = 3.0
+PARTIALS = "partials.txt"
 
 def page_metadata(document: Any) -> list[tuple[float,float]]:
     return [(float(p.rect.width),float(p.rect.height)) for p in document]
@@ -106,12 +107,17 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
     import fitz
     if temp_dir:
         import tempfile
+        from pathlib import Path
+        from ..core import file_access
         tempfile.tempdir=temp_dir
+        file_access.partial_log=Path(temp_dir)/PARTIALS
     exit_with_parent(temp_dir)
     document=None
     generation=-1
     from ..core.source_registry import SourceRegistry
+    from ..core.page_geometry import EditedPages
     registry = SourceRegistry()
+    edited = EditedPages()
     deferred=deque()
     while True:
         if active is not None:
@@ -256,8 +262,10 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
                     raise
                 if document is not None:
                     document.close()
+                edited.clear()
                 document,registry,generation=opened,opened_registry,req["generation"]
             elif op=="restore":
+                edited.clear()
                 document,registry=restore_documents(req["journal"])
                 generation=req["journal"][0]["generation"]
                 response.update(status="ok")
@@ -269,10 +277,11 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
                 if delta not in (0,90,180,270):
                     raise ValueError("Invalid page rotation")
                 if req.get("geometry") is not None:
-                    from ..core.page_geometry import transformed
-                    with transformed(registry,[(page_no,delta)],[req.get("fine",0)],req["geometry"]) as adjusted:
-                        image=(render_region(adjusted,0,tuple(req["clip"]),float(req["scale"]))
-                               if op=="render" else render_thumbnail(adjusted,0))
+                    # Thumbnails would push the page on screen out of the memory.
+                    image=edited.draw(registry,(page_no,delta),req.get("fine",0),req["geometry"],
+                        lambda page: render_region(page,0,tuple(req["clip"]),float(req["scale"]))
+                                     if op=="render" else render_thumbnail(page,0),
+                        keep=op=="render")
                     response.update(status="ok",page=page_no,image=image)
                     try: results.put(response,timeout=1.0)
                     except (queue.Full,ValueError,OSError): pass

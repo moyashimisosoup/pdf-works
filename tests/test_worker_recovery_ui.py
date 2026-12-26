@@ -43,6 +43,12 @@ def make(path, pages=3, picture=False, **save):
     return path
 
 
+@pytest.fixture(scope="module")
+def big(tmp_path_factory):
+    """Pictures that do not compress, so that saving takes a while."""
+    return make(tmp_path_factory.mktemp("big") / "big.pdf", 12, picture=True)
+
+
 @pytest.fixture
 def messages(monkeypatch):
     shown = []
@@ -111,8 +117,8 @@ def test_edits_survive_a_crash_while_idle(app, window, messages, tmp_path, monke
     assert not window._dirty()
 
 
-def test_crash_while_saving_reports_and_cleans_up(app, window, messages, tmp_path, monkeypatch):
-    window.open_pdf(str(make(tmp_path / "big.pdf", 12, picture=True)))
+def test_crash_while_saving_reports_and_cleans_up(app, window, big, messages, tmp_path, monkeypatch):
+    window.open_pdf(str(big))
     wait(app, lambda: len(window._sizes) == 12)
     window._session.rotate(0, 90)
     folder = tmp_path / "saved"
@@ -327,3 +333,100 @@ def test_tilted_page_is_extracted_and_split_without_saving_first(app, window, tm
             line = doc[0].get_text("dict")["blocks"][0]["lines"][0]
             assert abs(line["dir"][1]) == pytest.approx(0.0872, abs=0.002)  # sin 5 degrees
     assert source.read_bytes() == original
+
+
+def begin_big_save(app, window, big, tmp_path, monkeypatch):
+    """Start a save that takes a while; return its folder and target."""
+    window.open_pdf(str(big))
+    wait(app, lambda: len(window._sizes) == 12)
+    window._session.rotate(0, 90)
+    folder = tmp_path / "saved"
+    folder.mkdir()
+    out = folder / "out.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(out), ""))
+    window._save_as()
+    wait(app, lambda: window._bridge._active.value == window._save_request)
+    return folder, out
+
+
+def freeze(window):
+    """The process still exists but never answers, like a hung library."""
+    import ctypes
+    handle = ctypes.c_void_p(int(window._bridge._process._popen._handle))
+    assert ctypes.windll.ntdll.NtSuspendProcess(handle) == 0
+
+
+windows_only = pytest.mark.skipif(os.name != "nt", reason="suspends a Windows process")
+
+
+@windows_only
+def test_hung_save_can_be_cancelled(app, window, big, messages, tmp_path, monkeypatch):
+    from pdf_works.workers import bridge
+    monkeypatch.setattr(bridge, "STALL_SECONDS", .5)
+    folder, out = begin_big_save(app, window, big, tmp_path, monkeypatch)
+    freeze(window)
+    window._bridge._next_notice = .5
+    before = window._session.snapshot()
+    wait(app, lambda: window.cancel_button.isVisible())
+    wait(app, lambda: "右下の「中止」" in window.statusBar().currentMessage())
+    assert window._stall_box is None  # the button is enough; no dialog
+    messages.clear()
+    window.cancel_button.click()
+    assert not window._saving and window.cancel_button.isHidden()
+    wait(app, lambda: window._bridge.state == "running")
+    assert not list(folder.iterdir()) and not messages
+    assert "中止しました" in window.statusBar().currentMessage()
+    assert window._session.snapshot() == before and window._dirty()
+    save(app, window, monkeypatch, out)
+    with fitz.open(out) as doc:
+        assert len(doc) == 12 and doc[0].rotation == 90
+
+
+@windows_only
+def test_partial_files_of_any_job_are_removed(app, window, messages, tmp_path):
+    """Files are known by name, not guessed from the folder."""
+    from pdf_works.workers.renderer import PARTIALS
+    ours, theirs = tmp_path / ".pdfworks-import-1.pdf", tmp_path / ".pdfworks-import-2.pdf"
+    for path in (ours, theirs):
+        path.write_bytes(b"x")
+    folder = Path(window._bridge._temp_dir)
+    (folder / PARTIALS).write_text(f"{ours}\n{tmp_path / 'published.pdf'}\n", encoding="utf-8")
+    recover(app, window)
+    assert not ours.exists() and theirs.exists() and not folder.exists()
+
+
+@windows_only
+def test_hung_page_offers_to_stop_and_is_not_requested_again(app, window, messages, monkeypatch):
+    freeze(window)
+    window.viewer.set_zoom(2.0)
+    window.viewer._schedule()
+    wait(app, lambda: any(r["op"] == "render" for r in window._bridge._sent.values()))
+    request = next(i for i, r in window._bridge._sent.items() if r["op"] == "render")
+    window._bridge._active.value = request  # taken from the queue, then stuck
+    window._bridge._poll()
+    window._bridge._next_notice = .1
+    wait(app, lambda: window._stall_box is not None)
+    assert not window.cancel_button.isVisible()
+    box = window._stall_box[1]
+    assert box.isVisible()
+    next(b for b in box.buttons() if b.text() == "中止する").click()
+    wait(app, lambda: window._bridge.state == "running")
+    assert window._stall_box is None and window._broken_pages == {0}
+    assert window._bridge._failures == 0
+
+
+@windows_only
+def test_closing_during_a_job_asks_and_stops_it(app, window, big, messages, tmp_path, monkeypatch):
+    folder, _ = begin_big_save(app, window, big, tmp_path, monkeypatch)
+    freeze(window)
+    messages.clear()
+    answers = [QMessageBox.StandardButton.No]
+    monkeypatch.setattr(QMessageBox, "question",
+                        lambda parent, title, text, *a: messages.append((title, text)) or answers.pop(0))
+    window.close()
+    assert window.isVisible() and window._saving and len(messages) == 1
+    answers += [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Yes]
+    window.close()
+    assert not window.isVisible() and window._bridge.state == "closed"
+    assert ["処理中", "処理中", "未保存の編集"] == [title for title, _ in messages]
+    assert not list(folder.iterdir())

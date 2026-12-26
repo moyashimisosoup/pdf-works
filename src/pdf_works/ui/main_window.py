@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
         self._bridge.worker_failed.connect(self._on_worker_failed)
         self._bridge.worker_interrupted.connect(self._on_worker_interrupted)
         self._bridge.worker_restored.connect(self._on_worker_restored)
+        self._bridge.worker_stalled.connect(self._on_worker_stalled)
         self._build_ui()
         self._apply_font_preset(self._font_preset, save=False)
         QTimer.singleShot(0,self._start_worker)
@@ -295,6 +296,9 @@ class MainWindow(QMainWindow):
         self._latest_image_req=None
         self.statusBar().showMessage("PDF処理を再開しています…")
         self._update_controls()
+
+    def _on_worker_stalled(self,info):
+        self.statusBar().showMessage(f"PDF処理に時間がかかっています（{info['seconds']}秒）。")
 
     def _on_worker_restored(self):
         self.statusBar().showMessage("PDF処理を再開しました。")

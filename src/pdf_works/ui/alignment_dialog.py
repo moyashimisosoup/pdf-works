@@ -819,10 +819,13 @@ class AlignmentDialog(QDialog):
 
     def closeEvent(self, event):
         if self._exporting:
-            QMessageBox.information(
-                self, "処理中", "PDFの書き出しが終わってから閉じてください。"
-            )
-            event.ignore()
-            return
+            if QMessageBox.question(
+                self, "処理中", "まだ書き出しが終わっていません。中止して閉じますか？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self._exporting = False
         self._shutdown_bridge()
         super().closeEvent(event)

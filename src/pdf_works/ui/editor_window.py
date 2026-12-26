@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from pathlib import Path
 from uuid import uuid4
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut, QTransform
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLayout,
     QLabel, QMessageBox, QPushButton, QListWidgetItem, QDoubleSpinBox, QMenu, QInputDialog, QSizePolicy)
@@ -27,6 +27,8 @@ LOSS_NAMES = (
     ("annotations", "注釈（{}件）"), ("form", "入力欄（{}件）"),
     ("protection", "印刷や編集の制限"), ("signature", "電子署名の効力"),
 )
+FILES_LEFT = ("書き出しの途中で止まりました。保存先のフォルダに、"
+              "途中までのファイルが残っていることがあります。")
 
 
 class EditWindow(MainWindow):
@@ -35,6 +37,8 @@ class EditWindow(MainWindow):
         self._broken_pages = set()
         self._form_sources = set()
         self._interrupted_text = ""
+        self._cancelled = self._files_left = False
+        self._stall_box = None
         self._session: EditSession | None = None
         self._source_sizes: list[tuple[float, float]] = []
         self._edit_epoch = 0
@@ -90,6 +94,17 @@ class EditWindow(MainWindow):
         self.retry_button.clicked.connect(self._retry_worker)
         self.statusBar().addPermanentWidget(self.retry_button)
         self.retry_button.hide()
+        self.cancel_button = QPushButton("中止")
+        self.cancel_button.setToolTip("今の処理をやめます。編集内容は残ります")
+        self.cancel_button.clicked.connect(self._cancel_job)
+        self.statusBar().addPermanentWidget(self.cancel_button)
+        self.cancel_button.hide()
+        # Most jobs end at once; do not flash a button for those.
+        self._cancel_timer = QTimer(self)
+        self._cancel_timer.setSingleShot(True)
+        self._cancel_timer.setInterval(700)
+        self._cancel_timer.timeout.connect(
+            lambda: self.cancel_button.setVisible(self._cancellable()))
 
     def _build_ui(self):
         super()._build_ui()
@@ -503,21 +518,67 @@ class EditWindow(MainWindow):
         if (request.get("op") in ("render", "thumb")
                 and request.get("generation") == self._generation):
             self._broken_pages.add(request["page"])
-        self._interrupted_text = self._release_requests()
+        self._close_stall_box()
+        self._cancelled = bool(info.get("cancelled"))
+        self._interrupted_text = self._release_requests(info.get("partials", ()))
         for dialog in (self._process_dialog, self._print_dialog, self._geometry_dialog):
             if dialog is not None:
-                dialog.failed("PDF処理が途中で止まりました。もう一度操作してください。")
+                dialog.failed("処理を中止しました。" if self._cancelled else
+                              "PDF処理が途中で止まりました。もう一度操作してください。")
         super()._on_worker_interrupted(info)
 
-    def _release_requests(self):
+    def _cancellable(self):
+        """A job of this window, not of an open dialog."""
+        return (self._pending_open is not None or self._add_request is not None or self._saving
+                or self._page_exporting or self._optimizing or self._roi_exporting
+                or self._sheet_exporting)
+
+    def _cancel_job(self):
+        self._bridge._poll()  # It may have finished in the meantime.
+        if self._cancellable():
+            self.cancel_button.hide()
+            self._bridge.cancel()
+
+    def _on_worker_stalled(self, info):
+        super()._on_worker_stalled(info)
+        if self._cancellable():
+            self.statusBar().showMessage(
+                f"時間がかかっています（{info['seconds']}秒）。右下の「中止」でやめられます。")
+            return
+        self._close_stall_box()
+        box = QMessageBox(QMessageBox.Icon.Information, "処理に時間がかかっています",
+                          "PDFの処理が終わりません。このまま待つか、中止するかを選べます。\n"
+                          "中止しても、編集内容は残ります。", parent=self)
+        box.addButton("待つ", QMessageBox.ButtonRole.RejectRole)
+        stop = box.addButton("中止する", QMessageBox.ButtonRole.DestructiveRole)
+        box.setWindowModality(Qt.WindowModality.ApplicationModal)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        def chosen(button):
+            self._stall_box = None
+            if button is stop:
+                self._bridge.cancel(stalled=True)
+        box.buttonClicked.connect(chosen)
+        self._stall_box = (info["id"], box)
+        box.show()
+
+    def _close_stall_box(self):
+        if self._stall_box is not None:
+            (_, box), self._stall_box = self._stall_box, None
+            box.close()
+
+    def _release_requests(self, partials=()):
         text = ""
+        self._files_left = False
         if self._pending_open is not None:
             text = f"{Path(self._pending_open['path']).name} は開けませんでした。"
         elif self._add_request is not None:
             text = "PDFや白紙の追加は行われませんでした。"
         elif self._saving or self._page_exporting:
-            text = self._interrupted_output()
-        elif self._optimizing or self._roi_exporting or self._sheet_exporting:
+            text = self._interrupted_output(partials)
+        elif self._roi_exporting:
+            text = FILES_LEFT
+            self._files_left = True
+        elif self._optimizing or self._sheet_exporting:
             text = "書き出しは完了していません。もう一度実行してください。"
         self._pending_open = self._add_request = self._output_job = None
         self._save_request = self._page_export_request = self._page_export_operation = None
@@ -527,20 +588,18 @@ class EditWindow(MainWindow):
         self._page_exporting = self._optimizing = self._single_page_export = False
         return text
 
-    def _interrupted_output(self):
+    def _interrupted_output(self, partials):
         options = self._output_job[1] if self._output_job else {}
         if "destination" not in options:
-            return ("書き出しの途中で止まりました。保存先のフォルダに、"
-                    "途中までのファイルが残っていることがあります。")
+            self._files_left = True
+            return FILES_LEFT
         target = Path(options["destination"])
-        if options.get("token"):
-            # Only the partial file of this very save.
-            for partial in target.parent.glob(f".pdf-works-{options['token']}-*.pdf"):
-                try:
-                    partial.unlink()
-                except OSError:
-                    pass
-        if target.exists():
+        self._files_left = target.exists()
+        if self._files_left and partials:
+            # A drive without renaming was being filled by copying.
+            return (f"保存は完了していません。{target.name} は途中までの内容です。"
+                    "削除してから、もう一度保存してください。")
+        if self._files_left:
             return (f"保存の終わりで処理が止まりました。{target.name} はできています。"
                     "開いて内容を確かめてください。")
         return "保存は完了していません。編集内容は残っています。もう一度保存してください。"
@@ -548,7 +607,13 @@ class EditWindow(MainWindow):
     def _on_worker_restored(self):
         super()._on_worker_restored()
         text, self._interrupted_text = self._interrupted_text, ""
-        if text:
+        cancelled, self._cancelled = self._cancelled, False
+        if cancelled:
+            self.statusBar().showMessage("処理を中止しました。"
+                                         + ("編集内容は残っています。" if self._session else ""))
+            if self._files_left:
+                QMessageBox.information(self, "処理を中止しました", text)
+        elif text:
             QMessageBox.warning(self, "PDF処理を再開しました", text)
         elif self._session is not None:
             self.statusBar().showMessage("PDF処理を再開しました。編集内容は残っています。")
@@ -1197,6 +1262,8 @@ class EditWindow(MainWindow):
         self.roi_toggle.setChecked(False)
 
     def _on_worker_reply(self, response):
+        if self._stall_box is not None and self._stall_box[0] == response.get("id"):
+            self._close_stall_box()
         if response.get("op") == "open" and not self._finish_open(response):
             return
         if response.get("generation") != self._generation:
@@ -1695,6 +1762,12 @@ class EditWindow(MainWindow):
                 button.setAccessibleDescription(reason)
         if hasattr(self, "retry_button"):
             self.retry_button.setVisible(getattr(self._bridge, "state", "running") == "stopped")
+        if hasattr(self, "cancel_button"):
+            if not self._cancellable():
+                self._cancel_timer.stop()
+                self.cancel_button.hide()
+            elif self.cancel_button.isHidden() and not self._cancel_timer.isActive():
+                self._cancel_timer.start()
         if hasattr(self, "_workspace"):
             self._workspace.sync()
 
@@ -1740,9 +1813,18 @@ class EditWindow(MainWindow):
 
     def closeEvent(self, event):
         if self._job_running():
-            QMessageBox.information(self, "処理中", "書き出し終了後に閉じてください。")
-            event.ignore()
-            return
+            if not self._cancellable():
+                QMessageBox.information(self, "処理中", "書き出し終了後に閉じてください。")
+                event.ignore()
+                return
+            if QMessageBox.question(
+                self, "処理中", "まだ処理が終わっていません。中止して閉じますか？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self._bridge.cancel()
         if self._dirty() and QMessageBox.question(
             self, "未保存の編集", "編集した内容が保存されていません。終了しますか？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,

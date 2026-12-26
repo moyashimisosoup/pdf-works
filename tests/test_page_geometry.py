@@ -175,3 +175,40 @@ def test_worker_session_geometry_render_save_split(tmp_path):
         requests.close()
         results.close()
     assert worker.exitcode==0
+
+
+def test_shown_pages_are_built_once_until_something_changes(tmp_path,monkeypatch):
+    from pdf_works.core import page_geometry as g
+    path=tmp_path/"a.pdf"
+    with fitz.open() as doc:
+        for i in range(4):
+            doc.new_page(width=400,height=600).insert_text((100,200),f"PAGE{i}")
+        doc.save(path)
+    registry=SourceRegistry()
+    with fitz.open(path) as doc:
+        registry.register_initial(path,doc)
+    built=[]
+    original=g.single_page
+    monkeypatch.setattr(g,"single_page",lambda *a: built.append(a[1:]) or original(*a))
+    shown=g.EditedPages(limit=2)
+    def text(page,fine=0,keep=True,**kw):
+        return shown.draw(registry,page,fine,config(**kw),lambda d:(len(d),d[0].get_text().strip()),keep=keep)
+    assert text((0,0))==text((0,0))==(1,"PAGE0") and len(built)==1
+    # Every setting that changes the picture builds it again.
+    text((0,90)); text((0,0),fine=5); text((0,0),margin=5)
+    assert len(built)==4 and len(shown._pages)==2
+    text((0,0),margin=5)
+    assert len(built)==4
+    # A thumbnail neither stays nor pushes the shown page out.
+    assert text((1,0),keep=False)==(1,"PAGE1") and len(built)==5
+    text((0,0),margin=5)
+    assert len(built)==5
+    documents=list(shown._pages.values())
+    shown.clear()
+    assert all(d.is_closed for d in documents) and not shown._pages
+    text((0,0))
+    with fitz.open() as doc:
+        doc.new_page().insert_text((100,200),"CHANGED")
+        doc.save(path)
+    with pytest.raises(ValueError,match="変更されました"):
+        text((0,0))
