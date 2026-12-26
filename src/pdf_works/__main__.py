@@ -6,6 +6,23 @@ import sys
 from pathlib import Path
 
 
+def _stay_here(newer) -> bool:
+    """Ask before leaving a version that keeps failing to start."""
+    from PySide6.QtWidgets import QMessageBox
+    from . import updater
+    tag = updater.MANAGED.fullmatch(newer.name)[1]
+    box = QMessageBox(QMessageBox.Icon.Warning, "新しい版を起動できません",
+                      f"新しい版（{tag}）は、続けて起動に失敗しました。\n"
+                      f"いま起動した版（{updater.CURRENT}）で起動できます。"
+                      "設定とPDFは変わりません。")
+    here = box.addButton("この版で起動", QMessageBox.ButtonRole.AcceptRole)
+    again = box.addButton("新しい版をもう一度試す", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(here)
+    box.setEscapeButton(here)
+    box.exec()
+    return box.clickedButton() is not again
+
+
 def main() -> int:
     multiprocessing.freeze_support()
     from . import updater
@@ -123,11 +140,12 @@ def main() -> int:
                 activated = True
             else:
                 managed, newer = updater.startup_versions(base, here, updater.CURRENT)
-                if newer is not None:
-                    updater.launch(newer, checked=True)
+                if newer is not None and updater.hand_over(base, newer, _stay_here):
                     return 0
             instance = updater.acquire_instance()
             if not instance:
+                if managed is not None:
+                    updater.clear_start(base)
                 QMessageBox.information(None, "PDF Works", "既にPDF Worksが起動しています。")
                 return 0
         except Exception as exc:
@@ -143,6 +161,9 @@ def main() -> int:
     window = EditWindow()
     window.setWindowIcon(icon)
     window.show()
+    if managed is not None:
+        # A window that has answered events for a while counts as started.
+        QTimer.singleShot(5000, lambda: updater.clear_start(updater.root()))
     if activated:
         def commit():
             try:
@@ -151,6 +172,8 @@ def main() -> int:
                 QMessageBox.warning(window, "更新切替エラー", str(exc))
         QTimer.singleShot(0, commit)
     result = app.exec()
+    if result == 0 and managed is not None:
+        updater.clear_start(updater.root())
     target = window.update_target
     if target is not None:
         try:

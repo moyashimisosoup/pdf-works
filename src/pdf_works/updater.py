@@ -36,6 +36,8 @@ MAX_ZIP = 250_000_000
 MAX_EXPANDED = 800_000_000
 MANIFEST = ".pdf-works-package.json"
 SPACE_MARGIN = 50_000_000
+STARTING = "starting.txt"
+MAX_FAILED_STARTS = 2
 
 
 @dataclass(frozen=True)
@@ -317,6 +319,50 @@ def write_pointer(base, name, target):
         os.replace(tmp, base / name)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def failed_starts(base, target):
+    """How often target was started without ever showing a usable window."""
+    try:
+        p = base / STARTING
+        if not _safe_ancestors(base) or _linked(p) or p.stat().st_size > 128:
+            return 0
+        name, count = p.read_text(encoding="ascii").split()
+        return max(0, int(count)) if name == target.name else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def note_start(base, target):
+    """Count a start; the started version clears it. Never blocks the start."""
+    tmp = base / (".pointer-" + uuid.uuid4().hex)
+    try:
+        count = failed_starts(base, target) + 1
+        tmp.write_text(f"{target.name} {count}", encoding="ascii")
+        os.replace(tmp, base / STARTING)
+    except OSError:
+        pass
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def clear_start(base):
+    try:
+        (base / STARTING).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def hand_over(base, newer, stay):
+    """Start the newer version, unless it keeps failing and the user stays here."""
+    if failed_starts(base, newer) >= MAX_FAILED_STARTS and stay(newer):
+        return False
+    note_start(base, newer)
+    launch(newer, checked=True)
+    return True
 
 
 def clean_old(base, active, keep=1, *, protected=()):

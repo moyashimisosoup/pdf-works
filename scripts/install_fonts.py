@@ -12,6 +12,7 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import time
 from urllib.request import Request, urlopen
 
 UPSTREAM_COMMIT = "553c872b216d1290e2902a466edcdc9682f0df6a"
@@ -27,6 +28,7 @@ FONT_SHA = {
 LICENSE_SHA = "7dc44f8017161dc4e1346b24cfd6e195c402633a"
 FONT_DIR = Path(__file__).resolve().parents[1] / "src" / "pdf_works" / "resources" / "fonts"
 MAX_DOWNLOAD = 5_000_000
+RETRY_DELAYS = (3, 15)  # seconds; the server sometimes refuses for a moment
 
 
 def git_blob_sha(content: bytes) -> str:
@@ -64,12 +66,23 @@ def install_one(name: str, expected_sha: str, directory: Path = FONT_DIR,
     return "installed"
 
 
+def install_patiently(name: str, expected_sha: str, install=install_one, sleep=time.sleep) -> str:
+    """Try again after network errors only; a wrong checksum is final."""
+    for delay in RETRY_DELAYS:
+        try:
+            return install(name, expected_sha)
+        except OSError as exc:
+            print(f"{name}: {exc}; retrying in {delay} s")
+            sleep(delay)
+    return install(name, expected_sha)
+
+
 def main() -> int:
     items = {"OFL.txt": LICENSE_SHA, **FONT_SHA}
     try:
         # The license must accompany the font, including later EXE bundles.
         for name, sha in items.items():
-            result = install_one(name, sha)
+            result = install_patiently(name, sha)
             print(f"{name}: {result}")
     except (OSError, ValueError) as exc:
         print(f"[ERROR] Font setup failed: {exc}")

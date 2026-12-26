@@ -268,3 +268,41 @@ def test_extract_checks_exact_space_before_writing(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="空き容量が足りません"):
         u.extract(fake_package(), tmp_path / "app")
     assert not list((tmp_path / "app").iterdir())
+
+
+def test_version_that_keeps_failing_can_be_left(tmp_path, monkeypatch):
+    newer = managed(tmp_path, "v5.0.3-preview", "b")
+    other = managed(tmp_path, "v5.0.4-preview", "c")
+    started, asked = [], []
+    monkeypatch.setattr(u, "launch", lambda target, checked: started.append(target))
+    stay = lambda target: asked.append(target) or True
+    assert u.hand_over(tmp_path, newer, stay) and u.hand_over(tmp_path, newer, stay)
+    assert started == [newer, newer] and not asked
+    # Neither start reached a usable window, so ask before the third one.
+    assert not u.hand_over(tmp_path, newer, stay)
+    assert started == [newer, newer] and asked == [newer]
+    assert u.hand_over(tmp_path, newer, lambda target: False)  # try once more
+    assert u.failed_starts(tmp_path, newer) == 3
+    assert u.failed_starts(tmp_path, other) == 0  # a later update starts afresh
+    u.clear_start(tmp_path)
+    assert u.failed_starts(tmp_path, newer) == 0 and u.hand_over(tmp_path, newer, stay)
+    assert asked == [newer] and not list(tmp_path.glob(".pointer-*"))
+
+
+@pytest.mark.parametrize("text", ["", "x", "name -5", "name many", "a b c", "x" * 200])
+def test_damaged_start_record_never_blocks_the_start(tmp_path, monkeypatch, text):
+    newer = managed(tmp_path, "v5.0.3-preview", "b")
+    (tmp_path / u.STARTING).write_text(text.replace("name", newer.name), encoding="ascii")
+    started = []
+    monkeypatch.setattr(u, "launch", lambda target, checked: started.append(target))
+    assert u.hand_over(tmp_path, newer, lambda target: True) and started == [newer]
+
+
+def test_unwritable_start_record_never_blocks_the_start(tmp_path, monkeypatch):
+    newer = managed(tmp_path, "v5.0.3-preview", "b")
+    (tmp_path / u.STARTING).mkdir()
+    started = []
+    monkeypatch.setattr(u, "launch", lambda target, checked: started.append(target))
+    assert u.hand_over(tmp_path, newer, lambda target: True) and started == [newer]
+    u.clear_start(tmp_path)
+    assert not list(tmp_path.glob(".pointer-*"))

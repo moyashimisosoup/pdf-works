@@ -52,6 +52,36 @@ namespace PdfWorksSetup {
             Check(seen!=null && error!=null && !error.Contains("ユーザー名"));
             Console.WriteLine("Windows proxy used without credentials; login request explained.");
         }
+        static string OldCopy(string parent,string kind) {
+            string dir=Path.Combine(parent,".pdfworks-"+kind+"-"+Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir,"_internal","deep"));
+            foreach(string n in new[]{"PDFWorks.exe","PDFWorks.ico",".pdfworks-setup-owner.txt",@"_internal\a.dll",@"_internal\deep\b.dll"})
+                File.WriteAllText(Path.Combine(dir,n),"x");
+            return dir;
+        }
+        static void CheckOldCopies(string parent) {
+            parent=Path.Combine(parent,"programs");
+            string current=Path.Combine(parent,"PDF Works");Directory.CreateDirectory(current);
+            File.WriteAllText(Path.Combine(current,"PDFWorks.exe"),"current");
+            string plain=OldCopy(parent,"backup"),removed=OldCopy(parent,"uninstalled"),locked=OldCopy(parent,"backup");
+            string answers=OldCopy(parent,"backup");File.WriteAllText(Path.Combine(answers,"_internal","answers.pdf"),"user");
+            string notes=OldCopy(parent,"backup");File.WriteAllText(Path.Combine(notes,"memo.txt"),"user");
+            string noExe=OldCopy(parent,"backup");File.Delete(Path.Combine(noExe,"PDFWorks.exe"));
+            string stage=OldCopy(parent,"stage"),named=Path.Combine(parent,".pdfworks-backup-mine");
+            Directory.CreateDirectory(named);
+            int kept;
+            Check(Installer.OldCopies(parent,out kept).Count==3 && kept==3);
+            string message;
+            using(new FileStream(Path.Combine(locked,"PDFWorks.exe"),FileMode.Open,FileAccess.Read,FileShare.Read))
+                message=Installer.RemoveOldCopies(parent);
+            Check(message.Contains("2個削除") && message.Contains("削除できなかったものが1個") && message.Contains("残したものが3個"));
+            Check(!Directory.Exists(plain) && !Directory.Exists(removed) && Directory.Exists(locked));
+            Check(File.ReadAllText(Path.Combine(current,"PDFWorks.exe"))=="current");
+            Check(File.Exists(Path.Combine(answers,"_internal","answers.pdf")) && File.Exists(Path.Combine(answers,"PDFWorks.exe")));
+            Check(File.Exists(Path.Combine(notes,"memo.txt")) && Directory.Exists(noExe) && Directory.Exists(stage) && Directory.Exists(named));
+            Check(Installer.RemoveOldCopies(parent).Contains("1個削除") && !Directory.Exists(locked));
+            Console.WriteLine("Old program copies removed; folders with other files preserved.");
+        }
         static int Main(string[] args){
             if(args.Length==2 && args[0]=="--verify-runtime-payload" && Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true") {
                 Check(File.Exists(Path.Combine(args[1],"_internal","legal","system-runtime-required.txt")));
@@ -72,6 +102,7 @@ namespace PdfWorksSetup {
             string parent=Path.Combine(Path.GetTempPath(),"pdfworks-test-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(parent);
             try {
+                CheckOldCopies(parent);
                 string archive=Path.Combine(parent,"sample.zip");
                 using(var z=ZipFile.Open(archive,ZipArchiveMode.Create)) {
                     z.CreateEntry("PDFWorks.exe");
