@@ -303,3 +303,27 @@ def test_worker_ends_when_the_window_process_is_killed():
     while _alive(pid) and time.monotonic() < end:
         time.sleep(.1)
     assert not _alive(pid)
+
+
+def test_tilted_page_is_extracted_and_split_without_saving_first(app, window, tmp_path, monkeypatch):
+    source = Path(window._pdf_path)
+    original = source.read_bytes()
+    window._session.set_fine_many([1], 50)
+    window._select_page(1)
+    target = tmp_path / "one.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
+    window.extract_button.click()
+    wait(app, lambda: not window._page_exporting)
+    folder = tmp_path / "split"
+    folder.mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(folder))
+    window.split_button.click()
+    wait(app, lambda: not window._page_exporting)
+    parts = list(folder.glob("*.pdf"))
+    assert len(parts) == 1
+    for path in (target, parts[0]):
+        with fitz.open(path) as doc:
+            assert len(doc) == 1 and doc[0].get_text().split() == ["P1"]
+            line = doc[0].get_text("dict")["blocks"][0]["lines"][0]
+            assert abs(line["dir"][1]) == pytest.approx(0.0872, abs=0.002)  # sin 5 degrees
+    assert source.read_bytes() == original
