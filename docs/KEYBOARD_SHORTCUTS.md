@@ -1,5 +1,5 @@
-# PDF Works: Windowsページ操作・ショートカット仕様（設計案）
-**2026-10-20 beta実装**：Qtの標準モデル選択動作を用い、Ctrl/ShiftとCtrl+A、一括回転・削除、Undo、Ctrl+O、Ctrl+Shift+Sを接続。[Windows Qt CI #39397018840](https://github.com/moyashimisosoup/pdf-works/actions/runs/39397018840)成功。利用者PCでの実機操作は未確認、Redo等は未実装。
+# PDF Works: Windowsページ操作・ショートカット仕様
+**2026-10-20 beta実装**：Qtの標準モデル選択動作を用い、Ctrl/ShiftとCtrl+A、一括回転・削除、Undo、Ctrl+O、Ctrl+Shift+Sを接続。[Windows Qt CI #39397018840](https://github.com/moyashimisosoup/pdf-works/actions/runs/39397018840)成功。利用者PCでの実機操作は未確認。Redoと下の表の表示操作は、その後に実装した。
 
 | 操作 | 期待動作 |
 |---|---|
@@ -13,9 +13,16 @@
 | Space | フォーカスしているページの選択を切替 |
 | Delete | 選択ページを確認して削除。全ページ削除は禁止 |
 | Ctrl+Z | 編集操作のUndo（選択変更と編集コマンドは区別） |
-| Ctrl+Y / Ctrl+Shift+Z | 将来のRedo。未対応時は案内 |
+| Ctrl+Y / Ctrl+Shift+Z | やり直す |
+| Ctrl+D、Ctrl+C / X / V | ページの複製、コピー、切り取り、貼り付け（ページ一覧にフォーカスがあるとき） |
 | Ctrl+O | ファイルを開く |
-| Ctrl+Shift+S | 名前を付けて保存 |
+| Ctrl+S / Ctrl+Shift+S | 名前を付けて保存。元のPDFは上書きしない |
+| Ctrl+P / Ctrl+Shift+E | 印刷 / 書き出し・印刷 |
+| Ctrl+G | ページ番号へ移動 |
+| Ctrl+0 / Ctrl+1 | ページ全体を表示 / 100%で表示 |
+| Ctrl++ / Ctrl+- | 拡大 / 縮小 |
+| PageUp / PageDown / Home / End | ページを移動（紙面を操作しているときも可） |
+| F11 | 全画面 |
 | Esc | メニュー/ダイアログの取消、適切な文脈では選択解除 |
 
 選択集合、アンカー、現在ページ、キーボードフォーカス、原本ページID、並べ替え後の順序を**別々に保持**。複数削除はインデックスずれを防ぎ、1操作としてUndo。抽出/分割は編集順序を保持し、元PDFに書き戻さない。
@@ -26,7 +33,7 @@
 ## 選択操作の状態と注意点
 - Qt `QAbstractItemView.ExtendedSelection` を採用。Qt/WindowsでのCtrlクリック後のShiftクリックは、既存の飛び飛び選択を残しながら範囲が追加されるケースがある。OS標準挙動の実テストを優先し、意図しない選択の強制解除を避ける。
 - プログラムから前/次ページへ移動するときは単一選択へ戻すが、一覧上のCtrl/Shift操作では現在表示中のページと選択集合を別扱いにする。
-- 回転・削除の一括操作は編集コア`rotate_many/delete_many`に渡し、Undoは一回で戻す。移動は単独選択のみ。全ページ削除は禁止。
+- 回転・削除の一括操作は編集コア`rotate_many/delete_many`に渡し、Undoは一回で戻す。移動は離れたページもまとめて行える。全ページ削除は禁止。
 - アプリ内PDF表示と異なる入力欄にDeleteのショートカットを横取りしない。
 - ギャラリー一覧の上下移動・除外は**PDF本体のページ編集とは別操作**。元画像は不変で、A4一覧PDFの順序/対象だけを変更する。
 

@@ -423,7 +423,8 @@ class MainWindow(QMainWindow):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         if self.width()<850 and self.splitter.sizes()[0]>145:
-            self.splitter.setSizes([140,max(400,self.width()-200)])
+            sizes=self.splitter.sizes()
+            self.splitter.setSizes([140,max(400,self.width()-200),*sizes[2:]])
         self._schedule_thumbnails()
 
     def closeEvent(self,event):
