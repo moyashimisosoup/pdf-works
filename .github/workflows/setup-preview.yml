@@ -1,0 +1,83 @@
+name: PDF Works offline Setup preview
+on:
+  pull_request:
+    paths:
+      - "installer/**"
+      - "scripts/build_setup_preview.py"
+      - "scripts/verify_setup_preview.ps1"
+      - ".github/workflows/setup-preview.yml"
+  push:
+    branches: [main]
+    paths:
+      - "release/approved-setup-v5.0.10-preview.txt"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pdf-works-setup-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Install pinned NSIS compiler
+        shell: pwsh
+        run: |
+          choco install nsis.install --version=3.11.0 --allow-downgrade --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS install failed" }
+      - name: Build verified offline installer
+        shell: pwsh
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          python scripts/build_setup_preview.py --compiler $compiler --output output/setup-preview
+          if ($LASTEXITCODE -ne 0) { throw "Setup build failed" }
+      - name: Verify actual installer on Windows (no physical print)
+        shell: pwsh
+        run: ./scripts/verify_setup_preview.ps1 -Output output/setup-preview
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-setup-verified
+          path: |
+            output/setup-preview/PDFWorks-Setup.exe
+            output/setup-preview/SETUP-SHA256.txt
+            output/setup-preview/SETUP-SOURCES.txt
+            output/setup-preview/payload/NSIS-LICENSE.txt
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: setup
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: offline-setup-verified
+          path: artifact
+      - name: Publish independent Setup release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=setup-v5.0.10-preview
+          test "$(cat release/approved-setup-v5.0.10-preview.txt)" = "$tag"
+          cd artifact
+          cp payload/NSIS-LICENSE.txt .
+          sha256sum -c SETUP-SHA256.txt
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Setup release already exists; do not overwrite."
+            exit 1
+          fi
+          printf '%s\n' "Offline Japanese per-user Setup for the already published PDF Works v5.0.10-preview. No login or Python required. Unsigned evaluation; fixed user-local install directory, fresh installation only. Existing application update ZIP and user data are unchanged. Real user PC acceptance is pending." > notes.txt
+          cat SETUP-SOURCES.txt >> notes.txt
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works v5.0.10 Setup preview" --prerelease --draft --notes-file notes.txt PDFWorks-Setup.exe SETUP-SHA256.txt SETUP-SOURCES.txt NSIS-LICENSE.txt
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')" = 4
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
