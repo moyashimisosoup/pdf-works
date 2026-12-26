@@ -36,7 +36,7 @@ def make(path, pages=3, picture=False, **save):
             page = doc.new_page(width=300, height=400)
             page.insert_text((30, 50), f"P{i}")
             if picture:
-                pix = fitz.Pixmap(fitz.csRGB, 2000, 2600, os.urandom(2000 * 2600 * 3), False)
+                pix = fitz.Pixmap(fitz.csRGB, 1000, 1300, os.urandom(1000 * 1300 * 3), False)
                 page.insert_image(page.rect, pixmap=pix)
         doc.set_toc([[1, "first", 1]])
         doc.save(path, **save)
