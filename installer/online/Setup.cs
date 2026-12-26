@@ -91,6 +91,29 @@ namespace PdfWorksSetup {
                 !Hosts.Contains(uri.IdnHost,StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("許可されていない通信先です。");
         }
+        // Follow the Windows proxy setting (manual, PAC or automatic detection).
+        // Never send Windows credentials to a proxy; TLS and the published hash
+        // checks stay the same. Tests replace the source.
+        internal static Func<IWebProxy> SystemProxy=WebRequest.GetSystemWebProxy;
+        internal static HttpWebRequest Prepare(Uri uri) {
+            var req=(HttpWebRequest)WebRequest.Create(uri);
+            req.AllowAutoRedirect=false;req.Timeout=15000;req.ReadWriteTimeout=20000;
+            req.UserAgent="PDFWorks-Setup/1.0";req.UseDefaultCredentials=false;
+            req.Credentials=null;req.Proxy=SystemProxy();req.AutomaticDecompression=DecompressionMethods.None;
+            return req;
+        }
+        static HttpWebResponse Send(HttpWebRequest req) {
+            try {return (HttpWebResponse)req.GetResponse();}
+            catch(WebException ex) {
+                var answer=ex.Response as HttpWebResponse;
+                bool login=answer!=null && answer.StatusCode==HttpStatusCode.ProxyAuthenticationRequired;
+                if(ex.Response!=null)ex.Response.Close();
+                if(login)throw new IOException("プロキシがユーザー名とパスワードを求めています。Setupは認証の必要なプロキシに対応していません。ZIP版をブラウザで取得するか、別のネットワークで実行してください。",ex);
+                if(ex.Status==WebExceptionStatus.ProxyNameResolutionFailure)
+                    throw new IOException("プロキシに接続できません。Windowsのプロキシ設定を確認してください。",ex);
+                throw;
+            }
+        }
         // No credentials, cookies or redirects to unapproved hosts. Bounded response,
         // bounded redirects, socket deadlines, user cancellation and total deadline.
         internal static void Receive(string url,Stream output,long max,CancellationToken cancel,Action<long> progress) {
@@ -98,12 +121,9 @@ namespace PdfWorksSetup {
             var uri=new Uri(url);
             for (int redirects=0;redirects<=5;redirects++) {
                 cancel.ThrowIfCancellationRequested();ValidateUrl(uri);
-                var req=(HttpWebRequest)WebRequest.Create(uri);
-                req.AllowAutoRedirect=false;req.Timeout=15000;req.ReadWriteTimeout=20000;
-                req.UserAgent="PDFWorks-Setup/1.0";req.UseDefaultCredentials=false;
-                req.Credentials=null;req.Proxy=null;req.AutomaticDecompression=DecompressionMethods.None;
+                var req=Prepare(uri);
                 using(cancel.Register(()=>req.Abort()))
-                using(var response=(HttpWebResponse)req.GetResponse()) {
+                using(var response=Send(req)) {
                     int status=(int)response.StatusCode;
                     if (status>=300 && status<400) {
                         string location=response.Headers["Location"];
@@ -371,6 +391,43 @@ namespace PdfWorksSetup {
                 if(File.Exists(temp)){Guard.CheckExisting(temp);File.Delete(temp);}
             }
         }
+        // Repair and uninstall keep the previous program folder under a new name.
+        // Only folders holding nothing but distributed program files qualify.
+        internal static List<string> OldCopies(string parent,out int kept) {
+            var result=new List<string>();kept=0;
+            if(!Directory.Exists(parent))return result;
+            foreach(string dir in Directory.EnumerateDirectories(parent)) {
+                if(!Regex.IsMatch(Path.GetFileName(dir),@"\A\.pdfworks-(backup|uninstalled)-[0-9a-f]{32}\z"))continue;
+                try {
+                    var names=SafeFiles(dir).Select(f=>f.Substring(dir.Length+1).Replace('\\','/')).ToArray();
+                    if(names.Contains(Package.Exe) && names.All(n=>n==Receipt||n=="PDFWorks.ico"||Package.Allowed(n)))result.Add(dir);
+                    else kept++;
+                } catch(IOException){kept++;}catch(UnauthorizedAccessException){kept++;}
+            }
+            return result;
+        }
+        internal static long SizeOf(string dir) {return SafeFiles(dir).Sum(f=>new FileInfo(f).Length);}
+        internal static string RemoveOldCopies(string parent) {
+            bool created;
+            using(var gate=new Mutex(false,@"Local\PDFWorks-APP005",out created)) {
+                if(!created)throw new InvalidOperationException("PDF Worksを終了してから実行してください。");
+                int kept,removed=0,failed=0;
+                foreach(string dir in OldCopies(parent,out kept)) {
+                    try {
+                        // The program file goes last, so an interrupted removal is
+                        // still recognised and can be finished next time.
+                        string exe=Path.Combine(dir,Package.Exe);
+                        foreach(string f in SafeFiles(dir))if(f!=exe){Guard.CheckExisting(f);File.Delete(f);}
+                        foreach(string d in Directory.GetDirectories(dir,"*",SearchOption.AllDirectories).OrderByDescending(x=>x.Length)){Guard.CheckExisting(d);Directory.Delete(d,false);}
+                        Guard.CheckExisting(exe);File.Delete(exe);Directory.Delete(dir,false);
+                        removed++;
+                    } catch(IOException){failed++;}catch(UnauthorizedAccessException){failed++;}
+                }
+                return "古い本体を"+removed+"個削除しました。"
+                    +(failed>0?" 使用中などで削除できなかったものが"+failed+"個あります。":"")
+                    +(kept>0?" ほかのファイルが入っているため残したものが"+kept+"個あります。":"");
+            }
+        }
         internal static string Uninstall() {
             bool created;
             using(var gate=new Mutex(false,@"Local\PDFWorks-APP005",out created)) {
@@ -508,6 +565,7 @@ namespace PdfWorksSetup {
         readonly Button go=new Button {Text="インストール",Width=125,Height=34};
         readonly Button close=new Button {Text="閉じる",Width=90,Height=34};
         readonly Button remove=new Button {Text="削除",Width=90,Height=34};
+        readonly Button clean=new Button {Text="古い本体を片付ける",Width=165,Height=34};
         CancellationTokenSource cancel;
         bool busy,done;
         internal SetupForm() {
@@ -522,14 +580,31 @@ namespace PdfWorksSetup {
             root.Controls.Add(status,0,1);path.Text="インストール先：\r\n"+Installer.Target;root.Controls.Add(path,0,2);
             root.Controls.Add(desktop,0,3);root.Controls.Add(bar,0,4);
             var buttons=new FlowLayoutPanel {Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft};
-            buttons.Controls.Add(go);buttons.Controls.Add(close);buttons.Controls.Add(remove);root.Controls.Add(buttons,0,5);Controls.Add(root);
+            buttons.Controls.Add(go);buttons.Controls.Add(close);buttons.Controls.Add(remove);buttons.Controls.Add(clean);root.Controls.Add(buttons,0,5);Controls.Add(root);
             bool existing=Installer.Existing;
             go.Text=existing?"更新・修復":"インストール";
             if(existing)status.Text="既存の導入を検出しました。設定・PDFを保持して最新版で修復できます。";
             remove.Visible=existing && Installer.Registered();
             remove.Click+=(s,e)=>Remove();
+            clean.Click+=(s,e)=>Clean();ShowClean();
             go.Click+=Run;close.Click+=(s,e)=>{if(busy){cancel.Cancel();status.Text="中止しています…";}else Close();};
             FormClosing+=(s,e)=>{if(busy){e.Cancel=true;cancel.Cancel();status.Text="中止しています…";}};
+        }
+        static string Folder {get {return Path.GetDirectoryName(Installer.Target);}}
+        void ShowClean() {
+            int kept;
+            try {clean.Visible=Installer.OldCopies(Folder,out kept).Count>0;}
+            catch(IOException){clean.Visible=false;}catch(UnauthorizedAccessException){clean.Visible=false;}
+        }
+        void Clean() {
+            if(busy)return;
+            try {
+                int kept;var old=Installer.OldCopies(Folder,out kept);
+                long size=old.Sum(d=>Installer.SizeOf(d));
+                if(MessageBox.Show(this,"更新や削除のときに残した古い本体 "+old.Count+"個（約 "+Math.Ceiling(size/1000000.0)+" MB）を完全に削除します。元に戻せません。\r\n現在の本体、設定、PDFは変わりません。続行しますか？","PDF Works",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
+                status.Text=Installer.RemoveOldCopies(Folder);
+            } catch(Exception ex){MessageBox.Show(this,ex.Message,"PDF Works",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+            ShowClean();
         }
         void Remove() {
             if(busy)return;
@@ -540,7 +615,7 @@ namespace PdfWorksSetup {
         async void Run(object sender,EventArgs e) {
             if(done){Process.Start(new ProcessStartInfo(Path.Combine(Installer.Target,Package.Exe)){UseShellExecute=true});Close();return;}
             if(busy)return;
-            busy=true;go.Enabled=false;desktop.Enabled=false;close.Text="中止";bar.Value=0;
+            busy=true;go.Enabled=false;desktop.Enabled=false;clean.Enabled=false;close.Text="中止";bar.Value=0;
             cancel=new CancellationTokenSource();var token=cancel.Token;bool shortcut=desktop.Checked;bool repair=Installer.Existing;remove.Enabled=false;
             var progress=new Progress<Tuple<string,int>>(x=>{status.Text=x.Item1;bar.Value=Math.Max(0,Math.Min(100,x.Item2));});
             Action<string,int> report=(s,n)=>((IProgress<Tuple<string,int>>)progress).Report(Tuple.Create(s,n));
@@ -555,7 +630,7 @@ namespace PdfWorksSetup {
             } catch(Exception ex) {
                 status.Text=token.IsCancellationRequested?"中止しました。既存の版は変更していません。":"インストールできませんでした。";
                 if(!token.IsCancellationRequested)MessageBox.Show(this,ex.Message,"PDF Works",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-            } finally {busy=false;go.Enabled=true;desktop.Enabled=!done;remove.Enabled=!done;close.Text="閉じる";cancel.Dispose();}
+            } finally {busy=false;go.Enabled=true;desktop.Enabled=!done;remove.Enabled=!done;clean.Enabled=true;ShowClean();close.Text="閉じる";cancel.Dispose();}
         }
     }
 
