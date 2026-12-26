@@ -91,6 +91,29 @@ namespace PdfWorksSetup {
                 !Hosts.Contains(uri.IdnHost,StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("許可されていない通信先です。");
         }
+        // Follow the Windows proxy setting (manual, PAC or automatic detection).
+        // Never send Windows credentials to a proxy; TLS and the published hash
+        // checks stay the same. Tests replace the source.
+        internal static Func<IWebProxy> SystemProxy=WebRequest.GetSystemWebProxy;
+        internal static HttpWebRequest Prepare(Uri uri) {
+            var req=(HttpWebRequest)WebRequest.Create(uri);
+            req.AllowAutoRedirect=false;req.Timeout=15000;req.ReadWriteTimeout=20000;
+            req.UserAgent="PDFWorks-Setup/1.0";req.UseDefaultCredentials=false;
+            req.Credentials=null;req.Proxy=SystemProxy();req.AutomaticDecompression=DecompressionMethods.None;
+            return req;
+        }
+        static HttpWebResponse Send(HttpWebRequest req) {
+            try {return (HttpWebResponse)req.GetResponse();}
+            catch(WebException ex) {
+                var answer=ex.Response as HttpWebResponse;
+                bool login=answer!=null && answer.StatusCode==HttpStatusCode.ProxyAuthenticationRequired;
+                if(ex.Response!=null)ex.Response.Close();
+                if(login)throw new IOException("プロキシがユーザー名とパスワードを求めています。Setupは認証の必要なプロキシに対応していません。ZIP版をブラウザで取得するか、別のネットワークで実行してください。",ex);
+                if(ex.Status==WebExceptionStatus.ProxyNameResolutionFailure)
+                    throw new IOException("プロキシに接続できません。Windowsのプロキシ設定を確認してください。",ex);
+                throw;
+            }
+        }
         // No credentials, cookies or redirects to unapproved hosts. Bounded response,
         // bounded redirects, socket deadlines, user cancellation and total deadline.
         internal static void Receive(string url,Stream output,long max,CancellationToken cancel,Action<long> progress) {
@@ -98,12 +121,9 @@ namespace PdfWorksSetup {
             var uri=new Uri(url);
             for (int redirects=0;redirects<=5;redirects++) {
                 cancel.ThrowIfCancellationRequested();ValidateUrl(uri);
-                var req=(HttpWebRequest)WebRequest.Create(uri);
-                req.AllowAutoRedirect=false;req.Timeout=15000;req.ReadWriteTimeout=20000;
-                req.UserAgent="PDFWorks-Setup/1.0";req.UseDefaultCredentials=false;
-                req.Credentials=null;req.Proxy=null;req.AutomaticDecompression=DecompressionMethods.None;
+                var req=Prepare(uri);
                 using(cancel.Register(()=>req.Abort()))
-                using(var response=(HttpWebResponse)req.GetResponse()) {
+                using(var response=Send(req)) {
                     int status=(int)response.StatusCode;
                     if (status>=300 && status<400) {
                         string location=response.Headers["Location"];

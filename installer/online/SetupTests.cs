@@ -10,6 +10,48 @@ namespace PdfWorksSetup {
         static string Release(string tag,bool draft,bool good){
             return "{\"tag_name\":\""+tag+"\",\"draft\":"+draft.ToString().ToLowerInvariant()+",\"prerelease\":true,\"assets\":[{\"name\":\""+Package.Asset+"\",\"size\":100,\"digest\":\"sha256:"+new string(good?'a':'z',64)+"\",\"browser_download_url\":\""+Package.Download+tag+"/"+Package.Asset+"\"},{\"name\":\"SHA256SUMS.txt\"}]}";
         }
+        // A local stand-in proxy. It never forwards, so the test needs no network.
+        static string AskThroughProxy(string answer,out string error) {
+            var listener=new System.Net.Sockets.TcpListener(IPAddress.Loopback,0);
+            listener.Start();
+            string seen=null;
+            var saved=Package.SystemProxy;
+            var server=new Thread(()=>{
+                try {
+                    using(var client=listener.AcceptTcpClient()) {
+                        client.ReceiveTimeout=10000;
+                        var stream=client.GetStream();var text="";var buffer=new byte[4096];int n;
+                        while(!text.Contains("\r\n\r\n") && (n=stream.Read(buffer,0,buffer.Length))>0)
+                            text+=System.Text.Encoding.ASCII.GetString(buffer,0,n);
+                        seen=text;
+                        var reply=System.Text.Encoding.ASCII.GetBytes(answer);
+                        stream.Write(reply,0,reply.Length);
+                    }
+                } catch(Exception) {}
+            });
+            server.IsBackground=true;server.Start();
+            error=null;
+            try {
+                int port=((IPEndPoint)listener.LocalEndpoint).Port;
+                Package.SystemProxy=()=>new WebProxy("127.0.0.1",port);
+                try {Package.GetText(Package.Api,1000,CancellationToken.None);}
+                catch(Exception ex){error=ex.Message;}
+                server.Join(10000);
+            } finally {Package.SystemProxy=saved;listener.Stop();}
+            return seen;
+        }
+        static void CheckProxy() {
+            var req=Package.Prepare(new Uri(Package.Api));
+            Check(req.Proxy!=null && req.Proxy.Credentials==null && req.Credentials==null && !req.UseDefaultCredentials);
+            string error;
+            string seen=AskThroughProxy("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",out error);
+            Check(seen!=null && seen.StartsWith("CONNECT api.github.com:443 "));
+            Check(seen.IndexOf("Proxy-Authorization",StringComparison.OrdinalIgnoreCase)<0);
+            Check(error!=null && error.Contains("プロキシがユーザー名とパスワードを求めています"));
+            seen=AskThroughProxy("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",out error);
+            Check(seen!=null && error!=null && !error.Contains("ユーザー名"));
+            Console.WriteLine("Windows proxy used without credentials; login request explained.");
+        }
         static int Main(string[] args){
             if(args.Length==2 && args[0]=="--verify-runtime-payload" && Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true") {
                 Check(File.Exists(Path.Combine(args[1],"_internal","legal","system-runtime-required.txt")));
@@ -25,6 +67,8 @@ namespace PdfWorksSetup {
             Reject(()=>Package.ValidateUrl(new Uri("https://user@github.com/")));
             foreach(string n in new[]{"../a","_internal/../x","_internal/CON.txt","_internal/a.pdf","_internal/abc:stream","_internal/COM¹.txt","_internal/a. ","_internal/","_internal/a\\b"})Check(!Package.Allowed(n));
             Check(Package.Allowed("PDFWorks.exe")&&Package.Allowed("_internal/a.dll"));
+            ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+            CheckProxy();
             string parent=Path.Combine(Path.GetTempPath(),"pdfworks-test-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(parent);
             try {

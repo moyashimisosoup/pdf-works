@@ -208,3 +208,63 @@ def test_windows_shortcut_creation_without_overwriting_existing(tmp_path):
     assert created.is_file() and other.read_bytes() == original
     assert call(target) == "exists"
     assert len(list(desktop.glob("*.lnk"))) == 2
+
+
+def test_startup_hashes_each_version_once(tmp_path, monkeypatch):
+    current = managed(tmp_path, "v5.0.2-preview", "a")
+    newer = managed(tmp_path, "v5.0.3-preview", "b")
+    u.write_pointer(tmp_path, "active.txt", current)
+    hashed = []
+    files = u._files
+    monkeypatch.setattr(u, "_files", lambda path, *rest: hashed.append(path) or files(path, *rest))
+    assert u.startup_versions(tmp_path, current, "v5.0.2-preview") == (current, None)
+    assert hashed == [current]
+
+    hashed.clear()
+    u.write_pointer(tmp_path, "active.txt", newer)
+    hashed.clear()
+    assert u.startup_versions(tmp_path, current, "v5.0.2-preview") == (current, newer)
+    assert hashed == [current, newer]
+    monkeypatch.setattr(u, "available", lambda: True)
+    monkeypatch.setattr(u, "root", lambda: tmp_path)
+    started = []
+    monkeypatch.setattr(u.subprocess, "Popen", lambda args, **kwargs: started.append(args))
+    u.launch(newer, checked=True)
+    assert hashed == [current, newer] and started == [[str(newer / u.EXE)]]
+
+
+def test_startup_still_rejects_changed_versions(tmp_path, monkeypatch):
+    current = managed(tmp_path, "v5.0.2-preview", "a")
+    newer = managed(tmp_path, "v5.0.3-preview", "b")
+    u.write_pointer(tmp_path, "active.txt", newer)
+    (newer / "_internal" / "runtime.dll").write_bytes(b"tampered")
+    assert u.startup_versions(tmp_path, current, "v5.0.2-preview") == (current, None)
+    monkeypatch.setattr(u, "available", lambda: True)
+    monkeypatch.setattr(u, "root", lambda: tmp_path)
+    with pytest.raises(ValueError):
+        u.launch(newer)
+    u.write_pointer(tmp_path, "active.txt", current)
+    (current / "_internal" / "runtime.dll").write_bytes(b"tampered")
+    assert u.startup_versions(tmp_path, current, "v5.0.2-preview") == (None, None)
+
+
+def test_update_checks_free_space_before_download(tmp_path, monkeypatch):
+    digest = "a" * 64
+    monkeypatch.setattr(u, "root", lambda: tmp_path)
+    monkeypatch.setattr(u, "_get", lambda *args: (digest + "  " + u.ASSET).encode())
+    downloads = []
+    monkeypatch.setattr(u, "_download", lambda *args: downloads.append(args))
+    size = 100_000_000
+    usage = type("Usage", (), {"free": size * 4 + u.SPACE_MARGIN - 1})
+    monkeypatch.setattr(u.shutil, "disk_usage", lambda path: usage)
+    with pytest.raises(ValueError, match="空き容量が足りません.*約450MB必要.*約449MB"):
+        u.stage(u.Offer("v5.0.2-preview", size, digest), "v5.0.1-preview")
+    assert not downloads and not list(tmp_path.iterdir())
+
+
+def test_extract_checks_exact_space_before_writing(tmp_path, monkeypatch):
+    usage = type("Usage", (), {"free": u.SPACE_MARGIN})
+    monkeypatch.setattr(u.shutil, "disk_usage", lambda path: usage)
+    with pytest.raises(ValueError, match="空き容量が足りません"):
+        u.extract(fake_package(), tmp_path / "app")
+    assert not list((tmp_path / "app").iterdir())
