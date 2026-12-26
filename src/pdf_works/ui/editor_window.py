@@ -43,6 +43,7 @@ class EditWindow(MainWindow):
         self._source_sizes: list[tuple[float, float]] = []
         self._edit_epoch = 0
         self._add_request = None
+        self._check_request = None
         self._add_at = 0
         self._add_replace = False
         self._source_labels = []
@@ -529,7 +530,8 @@ class EditWindow(MainWindow):
 
     def _cancellable(self):
         """A job of this window, not of an open dialog."""
-        return (self._pending_open is not None or self._add_request is not None or self._saving
+        return (self._pending_open is not None or self._add_request is not None
+                or self._check_request is not None or self._saving
                 or self._page_exporting or self._optimizing or self._roi_exporting
                 or self._sheet_exporting)
 
@@ -573,6 +575,8 @@ class EditWindow(MainWindow):
             text = f"{Path(self._pending_open['path']).name} は開けませんでした。"
         elif self._add_request is not None:
             text = "PDFや白紙の追加は行われませんでした。"
+        elif self._check_request is not None:
+            text = "ページを調べ終わりませんでした。もう一度実行してください。"
         elif self._saving or self._page_exporting:
             text = self._interrupted_output(partials)
         elif self._roi_exporting:
@@ -580,7 +584,7 @@ class EditWindow(MainWindow):
             self._files_left = True
         elif self._optimizing or self._sheet_exporting:
             text = "書き出しは完了していません。もう一度実行してください。"
-        self._pending_open = self._add_request = self._output_job = None
+        self._pending_open = self._add_request = self._check_request = self._output_job = None
         self._save_request = self._page_export_request = self._page_export_operation = None
         self._optimize_request = self._sheet_request = self._roi_request = None
         self._roi_sources_pending = []
@@ -627,7 +631,7 @@ class EditWindow(MainWindow):
         super()._on_worker_failed(f"{message}\n{text}" if text else message)
 
     def _job_running(self):
-        return (self._smart_align_dialog is not None or self._process_dialog is not None or self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._saving or self._roi_exporting
+        return (self._smart_align_dialog is not None or self._process_dialog is not None or self._print_dialog is not None or self._geometry_dialog is not None or self._add_request is not None or self._check_request is not None or self._saving or self._roi_exporting
                 or self._sheet_exporting or self._page_exporting
                 or self._optimizing)
 
@@ -700,6 +704,47 @@ class EditWindow(MainWindow):
             return
         self._add_request = rid
         self._update_controls()
+
+    def _find_pages(self):
+        """Look for blank, turned and repeated pages; the person decides."""
+        if self._session is None or self._page_output_busy():
+            return
+        rid = self._bridge.send("page_check", generation=self._generation,
+                                pages=self._session.snapshot(),
+                                turnable=[p.geometry_json is None for p in self._session.pages])
+        if rid is None:
+            QMessageBox.warning(self, "処理中", "PDFワーカーが混雑しています。")
+            return
+        self._check_request = rid
+        self._update_controls()
+        self.statusBar().showMessage("整理するページを探しています…")
+
+    def _show_page_check(self, response):
+        if response.get("status") != "ok":
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, "ページを調べられませんでした", response.get("message", "原因不明"))
+            return
+        found = response["found"]
+        if not found:
+            self.statusBar().showMessage("整理の候補は見つかりませんでした。")
+            return
+        from .page_check_dialog import PageCheckDialog
+        self.statusBar().showMessage(f"整理の候補が{len(found)}ページあります。")
+        dialog = PageCheckDialog(found, len(self._session.pages), self)
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted or dialog.applied is None:
+                self.statusBar().showMessage("ページは変えていません。")
+                return
+            turns, deleted = dialog.applied
+            current = self._session.pages[self._current_page].instance_id
+            self._session.tidy(turns, deleted)
+            row = next((i for i, p in enumerate(self._session.pages)
+                        if p.instance_id == current), self._current_page)
+            self._refresh_pages(row)
+            self.statusBar().showMessage(
+                f"削除{len(deleted)}ページ、回転{len(turns)}ページ。「元に戻す」で戻せます。")
+        finally:
+            dialog.deleteLater()
 
     def _has_geometry(self):
         return bool(self._session and any(p.geometry_json is not None for p in self._session.pages))
@@ -1297,6 +1342,12 @@ class EditWindow(MainWindow):
             else:
                 QMessageBox.warning(self, "PDFを追加できません", response.get("message", "原因不明"))
             self._update_controls()
+            return
+        if op == "page_check":
+            if response.get("id") == self._check_request:
+                self._check_request = None
+                self._update_controls()
+                self._show_page_check(response)
             return
         if op == "optimize_lossless":
             if response.get("id") != self._optimize_request:

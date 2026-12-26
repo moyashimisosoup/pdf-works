@@ -165,6 +165,25 @@ class EditSession:
         for index in reversed(selected):
             del self._pages[index]
 
+    def tidy(self, turns: dict[int, int], deleted):
+        """Turn some pages and delete others as one undo step."""
+        deleted = self._indices(deleted) if deleted else []
+        turned = self._indices(list(turns)) if turns else []
+        if not deleted and not turned:
+            return
+        if len(deleted) >= len(self._pages):
+            raise ValueError("The last remaining page cannot be removed")
+        if set(deleted) & set(turned) or any(d not in (90, 180, 270) for d in turns.values()):
+            raise ValueError("Invalid page changes")
+        if any(self._pages[i].geometry_json is not None for i in turned):
+            raise ValueError("加工設定を解除してから回転してください")
+        self._record()
+        for i in turned:
+            page = self._pages[i]
+            self._pages[i] = replace(page, rotation_delta=(page.rotation_delta + turns[i]) % 360)
+        for i in reversed(deleted):
+            del self._pages[i]
+
     def move(self, from_index: int, to_index: int):
         self._indices([from_index])
         if not 0 <= to_index < len(self._pages):

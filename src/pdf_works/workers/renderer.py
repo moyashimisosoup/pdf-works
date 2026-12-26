@@ -209,6 +209,11 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
                 files=split_edited(registry,req["pages"],req["fine_angles"],req["geometries"],
                                    req["destination_dir"],req["prefix"])
                 response.update(status="ok",count=len(files),files=[str(p) for p in files])
+            elif op=="page_check":
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.page_check import find_pages
+                response.update(status="ok",found=find_pages(registry,req["pages"],req["turnable"]))
             elif op=="export_images":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
