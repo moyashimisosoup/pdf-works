@@ -3,9 +3,21 @@
 **Lightweight PDF workbench for Windows**  
 軽量・高速・シンプルなPDF編集と、全ページ共通領域の切り出し・一覧化を目指すWindowsデスクトップアプリ。
 
-> **状態（2026-12-07）**：Windows用Qt PDF編集beta。ページ編集、傾き微調整、A/B縮尺合わせ、範囲切り出し、抽出・分割、容量最適化、アプリ内更新に対応。初回Windows EXEプレビューの配布状況は[Releases](https://github.com/moyashimisosoup/pdf-works/releases)を参照。利用者PCでの全機能受入・実配布版間の更新確認は未完了。
+> **状態（2026-12-26）**：Windows用のプレビュー版です。公開中の版は[Releases](https://github.com/moyashimisosoup/pdf-works/releases)で確認できます。このブランチには、まだ公開していない変更も入っています。公開版との違いは[変更履歴](docs/CHANGELOG.md)の「未公開」の項目にあります。
 
-**v5.0.11-preview（起動アイコン統合候補）**：印刷・共通書き出し、画質補正、ページ番号・文字透かし。公開状況はReleasesを参照。実プリンター・利用者PCでの受入は別工程です。画質補正は対象ページを画像化します。
+## できること
+
+- ページの編集：回転、傾きの調整、削除、複製、並べ替え（ドラッグも可）、白紙の追加、PDFの結合、元に戻す、やり直す。
+- 書き出しと印刷：別名保存、ページの抽出と分割、PNG・JPEGへの変換、画像からのPDF作成、印刷。
+- 答案の整列：番号順の並べ替えと、位置とサイズの補正。番号の読み取りは候補を示すだけで、確認は利用者が行います。
+- 加工：トリミングと用紙サイズの変更、スキャンの画質補正、ページ番号と透かし、縮尺合わせ、容量の最適化。画質補正をしたページは画像になります。
+- 共通範囲の切り出し：1ページで指定した範囲を全ページから切り出し、一覧で比べられます。
+
+元のPDFは上書きしません。
+
+できないこと：PDFの文字起こし（OCR）、手書きの漢数字の読み取り、画質を下げて容量を減らす圧縮。
+
+確認していないこと：利用者のPCでの全機能の動作、実際の手書き答案とスキャン答案での読み取りの精度、実際のプリンターでの大量の印刷。
 
 ## 開発の原則
 
@@ -14,26 +26,15 @@
 3. **共通領域切り出しを基本機能に**：1ページ上の範囲指定を全ページの同じ相対位置へ適用し、タイル一覧・拡大・出力が可能。
 4. **元PDFを保護**：編集操作は非破壊で管理し、初期動作は「名前を付けて保存」。無断上書きはしない。
 5. **UIはSoft Outline**：単一オフホワイト背景、ふっくらした角丸の輪郭、単色線画アイコン、丸ゴシック系日本語フォント。
-6. **OCRは遅延導入**：まず閲覧・ページ編集・共通領域切り出しを安定化してから追加。
+6. **自動判定は候補まで**：番号の読み取りやページの分類は候補として示し、利用者が確かめてから反映する。
 
-## v5で実現する機能
-
-| 順序 | 機能 | 位置付け |
-| --- | --- | --- |
-| v5.0-alpha | 独立Qtウィンドウ、PDF表示、50〜300%拡大、スクロール | 安定性基盤 |
-| v5.0-beta | 回転・削除・並べ替え・取り消し・別名保存 | ページ編集 |
-| v5.0 | 共通領域指定、全ページ切り出し、別ウィンドウ一覧、拡大照合、PDF/PNG出力 | 中核 |
-| v5.1 | 文字濃度・明るさ・コントラスト補正 | 後続 |
-| v5.2 | 手書き番号OCR・訂正・番号順整列 | 後続 |
-| v5.3 | 確認済み訂正サンプルの蓄積・モデル評価 | 後続 |
-
-## 技術構成（採用済みと今後の計画）
+## 技術構成
 
 - UI：**PySide6 / Qt Widgets**（pywebview・ブラウザ内蔵を使わない）
 - PDF：**PyMuPDF**（AGPL-3.0、配布版はPyMuPDF Lite）
 - 描画処理：GUIとは分離したワーカープロセス。PDF文書オブジェクトはプロセス間で共有しない。
 - 画像表示：表示中のページと画面内のタイルだけ描画し、キャッシュ容量を制限。
-- OCR：標準アプリから切り離したオプション機能（未実装）。
+- 番号の読み取り：ONNX RuntimeとMNIST-12モデルを使い、PCの中だけで処理する。答案の画像は送信しない。
 - 配布：Pythonの事前インストール不要なWindows x64 EXE（onedir形式）。
 
 ## ドキュメント
@@ -45,6 +46,7 @@
 - [開発計画](docs/ROADMAP.md)
 - [ワークスペース再設計](docs/WORKSPACE_REDESIGN.md)
 - [試験計画](docs/TEST_PLAN.md)
+- [ショートカットキー](docs/KEYBOARD_SHORTCUTS.md)
 - [設計決定と未決事項](docs/DECISIONS.md)
 - [旧v4系との関係](docs/MIGRATION_V4.md)
 - [ライセンス・配布方針](docs/LICENSING.md)
@@ -93,9 +95,9 @@ git pull --ff-only origin main
 
 [Windowsでの人工40ページ受入手順](docs/BETA_RUN.md) / [変更履歴](docs/CHANGELOG.md)
 
-**実装**：傾き微調整（選択ページごとに−10.0°～+10.0°、0.1°刻みの直接入力・左右ボタン、Undo、別名保存）。本文・画像をベクターのまま保持します。微調整ページに注釈・リンク・フォームがある場合は情報欠落を防ぐため保存を拒否し、編集状態のまま抽出・分割・ROI出力・最適化する場合はいったん別名保存して開き直す必要があります。
+**実装**：傾き微調整（選択ページごとに−10.0°～+10.0°、0.1°刻みの直接入力・左右ボタン、Undo、別名保存）。本文・画像をベクターのまま保持します。微調整ページに注釈・リンク・フォームがある場合は情報欠落を防ぐため保存を拒否します。傾きを調整したPDFで「条件で分割」、共通範囲の切り出し、容量の最適化を使うときは、いったん別名保存して開き直す必要があります。
 
-**未実装**：OCR、ドラッグ操作でのページ並べ替え、画像劣化を伴う強い圧縮。電子署名・フォーム・暗号化・添付付きPDFの品質維持最適化は安全のため対象外です。既存ファイルや原本への無断上書きを禁止しています。
+電子署名、フォーム、暗号化、添付のあるPDFは、容量の最適化の対象外です。
 
 ## フォントと文字の太さ（beta）
 
@@ -111,10 +113,4 @@ Windows上で `scripts/build_windows_preview.ps1` を実行すると、個人利
 
 ## ライセンス
 
-PDF Worksのアプリ本体と本リポジトリで制作したアイコンは [GNU Affero General Public License version 3（AGPL-3.0-only）](LICENSE) で提供します。第三者ライブラリ・フォント等には各々のライセンスが適用されます。[配布方針と依存ライセンス](docs/LICENSING.md)を参照してください。
-
-### 次期候補 v5.0.14
-公開版 v5.0.13 は維持し、答案自動整列（Smart Align）を統合した候補を検証中。認識モデル非同梱。追加ネイティブ依存の再配布条件・本体更新・Setup互換性・正式署名を別々に確認し、未承認成果物は公開しない。
-
-### Smart Align v5.0.18 evaluation candidate
-The new integrated answer-sorting UI includes a hash-pinned built-in MNIST-12 model in evaluation builds. No runtime download or answer-image upload. All recognition suggestions require explicit review. Model and native runtime redistribution review are pending; the current public application is unchanged. See docs/SMART_ALIGN_NUMERAL_RESEARCH.md and third_party/smart_align/mnist-12/PROVENANCE.md.
+PDF Worksのアプリ本体と本リポジトリで制作したアイコンは [GNU Affero General Public License version 3（AGPL-3.0-only）](LICENSE) で提供します。第三者ライブラリ・フォント等には各々のライセンスが適用されます。[配布方針と依存ライセンス](docs/LICENSING.md)を参照してください。番号の読み取りに使うMNIST-12モデルの出所と、配布条件の確認状況は[モデルの記録](third_party/smart_align/mnist-12/PROVENANCE.md)にあります。

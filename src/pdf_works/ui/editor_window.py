@@ -826,8 +826,17 @@ class EditWindow(MainWindow):
         self._update_controls()
         self.statusBar().showMessage("書き出し中…")
 
+    def _tilted_output(self):
+        """Selected pages for the exporter that applies tilt, or None if level."""
+        rows = self._selected_rows()
+        fine = self._session.fine_snapshot()
+        if not any(fine[i] for i in rows):
+            return None
+        return dict(pages=self._selected_specs(), fine_angles=[fine[i] for i in rows],
+                    geometries=self._selected_geometries())
+
     def _extract_selected(self):
-        if self._session is None or not self._pdf_path or self._page_output_busy() or any(self._session.fine_snapshot()):
+        if self._session is None or not self._pdf_path or self._page_output_busy():
             return
         pages = self._selected_specs()
         if not pages:
@@ -848,6 +857,11 @@ class EditWindow(MainWindow):
                 "元PDFや既存ファイルには上書きできません。",
             )
             return
+        tilted = self._tilted_output()
+        if tilted:
+            self._start_image_io("output_pdf", destination=str(target), token=uuid4().hex,
+                                 purpose="extract", **tilted)
+            return
         rid = self._bridge.send(
             "extract_selected", generation=self._generation,
             destination=str(target), pages=pages, geometries=self._selected_geometries(),
@@ -862,7 +876,7 @@ class EditWindow(MainWindow):
         self.statusBar().showMessage(f"{len(pages)}ページを抽出中…")
 
     def _split_selected(self):
-        if self._session is None or not self._pdf_path or self._page_output_busy() or any(self._session.fine_snapshot()):
+        if self._session is None or not self._pdf_path or self._page_output_busy():
             return
         pages = self._selected_specs()
         if not pages:
@@ -881,6 +895,10 @@ class EditWindow(MainWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         prefix = Path(self._pdf_path).stem[:48].strip(" .") + "_page"
+        tilted = self._tilted_output()
+        if tilted:
+            self._start_image_io("output_split", destination_dir=folder, prefix=prefix, **tilted)
+            return
         rid = self._bridge.send(
             "split_selected", generation=self._generation,
             destination_dir=folder, pages=pages, prefix=prefix,
@@ -1633,20 +1651,23 @@ class EditWindow(MainWindow):
             item.setAccessibleDescription(reason)
         self._sync_fine_controls()
         has_tilt = bool(self._session and any(self._session.fine_snapshot()))
-        self.extract_button.setToolTip(
-            "傾き微調整を別名保存して開き直すと、抽出・分割できます"
-            if has_tilt else "選択したページを新しいPDFに抽出"
-        )
-        self.extract_button.setEnabled(ready and bool(rows) and not has_tilt)
-        self.split_button.setEnabled(ready and bool(rows) and not has_tilt)
-        self.groups_button.setEnabled(ready and total > 1 and not has_tilt)
-        self.optimize_button.setEnabled(
-            ready and bool(self._pdf_path) and not self._dirty() and not has_tilt and not self._complex_pages()
-        )
-        self.optimize_button.setToolTip(
-            "傾き微調整したPDFは別名保存し、そのファイルを開き直してから最適化してください"
-            if has_tilt else "元PDFを品質維持で最適化"
-        )
+        waiting = (self._busy_text() if self._page_output_busy() else
+                   "" if self._session else "PDFを開いてください")
+        no_pages = "" if rows else "対象ページを選択してください"
+        for button, title, reason in (
+            (self.extract_button, "選択したページを新しいPDFに抽出", no_pages),
+            (self.split_button, "選択したページを1ページずつ別のPDFに保存", no_pages),
+            (self.groups_button, "条件を決めて複数のPDFに分割",
+             "2ページ以上のPDFで使えます" if total < 2 else
+             "傾きを変えたPDFは、別名保存して開き直すと分割できます" if has_tilt else ""),
+            (self.optimize_button, "元PDFを品質維持で最適化",
+             "" if self._pdf_path and not self._dirty() and not has_tilt and not self._complex_pages() else
+             "編集したPDFは、別名保存して開き直すと最適化できます"),
+        ):
+            reason = waiting or reason
+            button.setEnabled(not reason)
+            button.setToolTip(reason or title)
+            button.setAccessibleDescription(reason or title)
         self.open_button.setEnabled(not self._page_output_busy())
         if hasattr(self, "roi_toggle"):
             self.roi_toggle.setEnabled(ready and not has_tilt and not self._complex_pages())

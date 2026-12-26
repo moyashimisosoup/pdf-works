@@ -32,8 +32,11 @@ def editor(app, monkeypatch):
     window._saved_snapshot = window._session.snapshot()
     window._refresh_pages(0)
     window.show()
+    window.resize(1150, 790)  # showing fits the window to the small test screen
     app.processEvents()
     yield window
+    # A failed test may leave edits; the question on closing would wait forever.
+    monkeypatch.setattr(EditWindow, "_dirty", lambda self: False)
     window.close()
     app.processEvents()
 
@@ -345,3 +348,98 @@ def test_answer_sort_menu_and_toolbar(editor, monkeypatch):
     shell.actions["smart_align_position"].trigger()
     shell.actions["sort_answers"].trigger()
     assert calls == [{}, {"position_only": True}, {"wizard": True}]
+
+
+def test_narrow_window_keeps_every_command_and_the_paper(editor):
+    shell = editor._workspace
+    bar = shell.toolbar
+
+    def resize(width):
+        editor.resize(width, 600)
+        for _ in range(4):
+            QApplication.processEvents()
+
+    def unseen():
+        return [a.text() for a in bar.actions()
+                if not a.isSeparator() and not bar.widgetForAction(a).isVisible()]
+
+    # Also just above and below the point where the layout changes.
+    limit = shell._words_width
+    for width in (limit + 200, limit, limit - 1, 850, 849, 700, 560):
+        resize(width)
+        assert not unseen(), width
+    assert not shell.inspector.isVisible() and not shell.actions["inspector"].isChecked()
+    assert editor.viewer.width() >= 360
+    for button in shell._labelled:
+        assert not button.icon().isNull() and button.toolTip() and button.accessibleName()
+
+    shell.actions["inspector"].trigger()  # opened by hand
+    assert shell.inspector.isVisible()
+    resize(600)
+    assert shell.inspector.isVisible()
+    shell.actions["inspector"].trigger()
+    resize(1150)
+    assert not shell.inspector.isVisible()  # closed by hand stays closed
+    shell.actions["inspector"].trigger()
+    resize(560)
+    assert not shell.inspector.isVisible()
+    shell.actions["overview"].trigger()
+    shell.actions["overview"].trigger()
+    assert not shell.inspector.isVisible()
+    resize(1150)
+    assert shell.inspector.isVisible() and shell.actions["inspector"].isChecked()
+
+
+def test_answer_menu_shows_its_name(editor):
+    action = next(a for a in editor.menuBar().actions() if a.text() == "答案整列")
+    assert action.icon().isNull()  # Windows draws only the picture otherwise
+
+
+def test_unavailable_outputs_say_why(editor):
+    editor._pdf_path = "synthetic.pdf"
+    editor._update_controls()
+    shell = editor._workspace
+    names = {"extract": editor.extract_button, "split": editor.split_button,
+             "groups": editor.groups_button, "compress": editor.optimize_button}
+    assert all(button.isEnabled() for button in names.values())
+    editor.page_list.clearSelection()
+    assert "選択" in shell.actions["extract"].toolTip() and not editor.extract_button.isEnabled()
+    editor._select_page(1)
+    shell.actions["duplicate"].trigger()
+    assert editor.extract_button.isEnabled() and editor.groups_button.isEnabled()
+    assert not shell.actions["compress"].isEnabled()
+    assert "別名保存して開き直す" in shell.actions["compress"].toolTip()
+    editor._page_exporting = True
+    editor._update_controls()
+    assert {b.toolTip() for b in names.values()} == {editor._busy_text()}
+    editor._page_exporting = False
+    editor._update_controls()
+    assert all(a.menu().toolTipsVisible() for a in editor.menuBar().actions())
+    editor._edit(("undo",))  # unsaved edits would ask on close
+
+
+def test_tilted_pages_use_the_exporter_that_applies_tilt(editor, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+    editor._pdf_path = str(tmp_path / "source.pdf")
+    sent = []
+    monkeypatch.setattr(editor._bridge, "send", lambda op, **options: sent.append((op, options)) or 7)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(tmp_path / "out.pdf"), ""))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *a: str(tmp_path))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+
+    def click(button):
+        button.click()
+        editor._page_exporting = False
+        editor._update_controls()
+        return sent.pop()
+
+    editor._session.set_fine_many([2], 15)
+    editor._select_page(2)
+    op, options = click(editor.extract_button)
+    assert op == "output_pdf" and options["purpose"] == "extract" and options["fine_angles"] == [15]
+    op, options = click(editor.split_button)
+    assert op == "output_split" and options["fine_angles"] == [15] and len(options["pages"]) == 1
+    editor._select_page(4)  # another page is tilted, not this one
+    assert click(editor.extract_button)[0] == "extract_selected"
+    assert click(editor.split_button)[0] == "split_selected"
+    editor._session.set_fine_many([2], 0)
