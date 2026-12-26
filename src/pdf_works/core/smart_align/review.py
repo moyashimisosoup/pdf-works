@@ -2,7 +2,7 @@
 
 No GUI, network, file writes, persistent image cache or auto-approval.
 """
-import fitz
+import pymupdf as fitz
 import numpy as np
 
 from .export import fingerprint, place_page

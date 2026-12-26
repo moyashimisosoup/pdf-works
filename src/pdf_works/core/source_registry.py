@@ -4,10 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-
-def fingerprint(path):
-    st = Path(path).stat()
-    return st.st_size, st.st_mtime_ns, st.st_dev, st.st_ino
+from .file_access import UNPLUGGED, fingerprint, real_path, why_unreadable
 
 
 def validate_plain(doc):
@@ -37,7 +34,13 @@ class Source:
     stamp: tuple
 
     def verify(self):
-        if self.path is not None and fingerprint(self.path) != self.stamp:
+        if self.path is None:
+            return
+        try:
+            stamp = fingerprint(self.path)
+        except OSError as exc:
+            raise ValueError(f"元PDFを読み取れません。{UNPLUGGED}: {Path(self.path).name}") from exc
+        if stamp != self.stamp:
             raise ValueError("元PDFが変更されました。開き直してください: " + Path(self.path).name)
 
 
@@ -60,7 +63,7 @@ class SourceRegistry:
         self.slots.extend((source, i) for i in range(len(source.sizes)))
 
     def register_initial(self, path, doc):
-        path = Path(path).resolve(strict=True)
+        path = real_path(path)
         self._append(self._read(path, doc, 0, fingerprint(path)))
 
     def locate(self, index):
@@ -69,17 +72,23 @@ class SourceRegistry:
         return self.slots[index]
 
     def add(self, paths, remaining):
-        import fitz
-        if not paths or len(self.sources) + len(paths) > 32:
+        import pymupdf as fitz
+        # Blank pages are sources too, but only files count towards the limit.
+        files = sum(source.path is not None for source in self.sources)
+        if not paths or files + len(paths) > 32:
             raise ValueError("PDF原本は32件までです")
         pending = []
         count = 0
         for name in paths:
-            path = Path(name).resolve(strict=True)
+            path = real_path(name)
             if not path.is_file() or path.suffix.lower() != ".pdf":
                 raise ValueError("PDFを指定してください")
             stamp = fingerprint(path)
-            with fitz.open(path) as doc:
+            try:
+                opened = fitz.open(path)
+            except Exception as exc:
+                raise ValueError(f"{why_unreadable(path)}: {path.name}") from exc
+            with opened as doc:
                 validate_plain(doc)
                 src = self._read(path, doc, len(self.sources) + len(pending), stamp)
             count += len(src.sizes)
@@ -99,9 +108,10 @@ class SourceRegistry:
 
     def add_blank(self, width, height, remaining):
         import math
-        if (len(self.sources) >= 32 or len(self.slots) >= 10000 or remaining < 1
-                or not all(type(x) in (int, float) and math.isfinite(x) and 1 <= x <= 14400 for x in (width, height))):
-            raise ValueError("白紙の寸法またはページ数が上限外です")
+        if len(self.slots) >= 10000 or remaining < 1:
+            raise ValueError("ページ数の上限（10000）を超えます")
+        if not all(type(x) in (int, float) and math.isfinite(x) and 1 <= x <= 14400 for x in (width, height)):
+            raise ValueError("白紙の寸法が範囲外です")
         src = Source(len(self.sources), None, ((float(width), float(height)),), (0,), ())
         self._append(src)
         return list(src.sizes), [(src.number, 0, "白紙")]
@@ -114,7 +124,7 @@ class SourceRegistry:
     @contextmanager
     def export_source(self, pages):
         """Use legacy export unchanged for unique primary pages, stage other sets."""
-        import fitz
+        import pymupdf as fitz
         from .export import drop_unused_images
         if not pages:
             raise ValueError("少なくとも1ページ必要です")
@@ -128,32 +138,33 @@ class SourceRegistry:
         with TemporaryDirectory(prefix="pdfworks-assemble-") as folder:
             path = Path(folder) / "assembled.pdf"
             with fitz.open() as output:
-                current = None
-                opened = None
-                validated = set()
+                opened = {}
                 try:
-                    for (source, local), delta in entries:
+                    slot = 0
+                    while slot < len(entries):
+                        source, local = entries[slot][0]
+                        slot += 1
                         if source.path is None:
                             width, height = source.sizes[local]
                             output.new_page(width=width, height=height)
                             continue
-                        if source != current:
-                            if opened is not None:
-                                opened.close()
-                            opened = None
+                        if source not in opened:
                             source.verify()
-                            opened = fitz.open(source.path)
-                            current = source
-                            if source not in validated:
-                                validate_assembly(opened, [i for (src, i), _ in entries if src is source])
-                                validated.add(source)
-                        output.insert_pdf(opened, from_page=local, to_page=local,
-                                          links=True, annots=True)
+                            opened[source] = fitz.open(source.path)
+                            validate_assembly(opened[source], [i for (src, i), _ in entries if src is source])
+                        last = local
+                        while slot < len(entries) and entries[slot][0] == (source, last + 1):
+                            last += 1
+                            slot += 1
+                        # final=0 keeps the record of copied fonts and images, so
+                        # pages inserted later refer to them instead of copying again.
+                        output.insert_pdf(opened[source], from_page=local, to_page=last,
+                                          links=True, annots=True, final=0)
                     drop_unused_images(output)
                     output.save(str(path), garbage=1)
                 finally:
-                    if opened is not None:
-                        opened.close()
+                    for doc in opened.values():
+                        doc.close()
             for src in used:
                 src.verify()
             yield str(path), [(i, delta) for i, (_, delta) in enumerate(entries)]

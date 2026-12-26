@@ -14,11 +14,11 @@ on:
       - "scripts/verify_release_package.py"
       - "scripts/smart_align_constraints.txt"
       - ".github/workflows/windows-release.yml"
-      - "release/approved-v5.0.18-preview.txt"
+      - "release/approved-v5.0.19-preview.txt"
   push:
     branches: [main]
     paths:
-      - "release/approved-v5.0.18-preview.txt"
+      - "release/approved-v5.0.19-preview.txt"
   workflow_dispatch:
     inputs:
       publish:
@@ -154,8 +154,8 @@ jobs:
           test "$commit" = "$GITHUB_SHA"
           python -c "import json; r=json.load(open('corresponding-source.json')); assert r['system_runtime_required']=='vc14-x64:14.52.37029.0'"
           # Explicit approval required for every publication route.
-          test "$tag" = "v5.0.18-preview"
-          test "$(cat ../release/approved-v5.0.18-preview.txt)" = "$tag"
+          test "$tag" = "v5.0.19-preview"
+          test "$(cat ../release/approved-v5.0.19-preview.txt)" = "$tag"
           # Model redistribution review is separate from build acceptance.
           test "$(cat ../release/approved-mnist-12-redistribution.txt)" = "5c688690f8bacf667d4c2074af5ad0646ca328d7ab03eccf944a65b320171bdd"
           # Never overwrite an existing release; a new version requires a new tag.
@@ -163,7 +163,8 @@ jobs:
             echo "Release already exists; increment version before publishing."
             exit 1
           fi
-          printf '%s\n' '【更新内容】' '答案自動整列（Smart Align）を追加しました。' 'ページの向き・位置と番号候補を確認して別名保存できます。' '内蔵モデルで数字認識をすぐ使えます。漢数字は確認欄で入力できます。' '' '更新後もPDF・設定を保持します。未署名の評価版です。' '元PDFは上書きしません。' 'Microsoft Visual C++ v14 x64 ランタイム（14.52.37029.0以上）が必要です。未導入の場合はMicrosoft公式配布物を導入し、Setupで更新・修復してください。' 'https://learn.microsoft.com/ja-jp/cpp/windows/latest-supported-vc-redist' '' 'ライセンス・対応ソース：同じReleaseのSOURCE-AND-LICENSES.txtとcorresponding-source.jsonを参照してください。' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" > release-notes.md
+          cp ../release/notes-v5.0.19-preview.md release-notes.md
+          printf '%s\n' "本体ソース: https://github.com/$GITHUB_REPOSITORY/archive/$GITHUB_SHA.zip" >> release-notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PDF Works $tag" --prerelease --draft --notes-file release-notes.md pdf-works-windows-x64-preview.zip SHA256SUMS.txt corresponding-source.json SOURCE-AND-LICENSES.txt
           expected=$(printf '%s\n' SHA256SUMS.txt SOURCE-AND-LICENSES.txt corresponding-source.json pdf-works-windows-x64-preview.zip | sort)
           uploaded=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | sort)

@@ -13,7 +13,8 @@ import tempfile
 
 from .export import (check_destination, drop_unused_images, save_edited_pdf,
                      temporary_prefix)
-from .file_commit import publish_new_file
+from .file_access import partial_file
+from .file_commit import explain_full_drive, publish_new_file
 
 # Losing accessibility tags is reported afterwards; everything else is asked first.
 NOTICE_ONLY = frozenset({"tags"})
@@ -68,7 +69,7 @@ def _expected(doc, primary):
 
 
 def _lost(source, expected, output_path):
-    import fitz
+    import pymupdf as fitz
     with fitz.open(output_path) as out:
         actual = _document_data(out)
         for page in out:
@@ -166,7 +167,7 @@ def _edit_in_memory(doc, slots, rotations):
 
 
 def _check_saved(path, sizes, rotations):
-    import fitz
+    import pymupdf as fitz
     with fitz.open(path) as check:
         if len(check) != len(sizes):
             raise RuntimeError("保存したPDFのページ数が一致しません")
@@ -183,7 +184,7 @@ def _check_saved(path, sizes, rotations):
 
 
 def _save_direct(registry, pages, path):
-    import fitz
+    import pymupdf as fitz
     primary = registry.sources[0]
     slots, sizes, rotations = [], [], []
     for index, delta in pages:
@@ -200,7 +201,7 @@ def _save_direct(registry, pages, path):
 
 def _carry_over(registry, pages, stage, path):
     """Restore the bookmarks and title of the opened document after a rebuild."""
-    import fitz
+    import pymupdf as fitz
     primary = registry.sources[0]
     first = {}
     for slot, (index, _) in enumerate(pages):
@@ -240,7 +241,7 @@ def save_document(registry, pages, fine, configs, destination, approved=None, to
 
     Returns {"status": "ok", "count", "notice"} or {"status": "confirm", "lost"}.
     """
-    import fitz
+    import pymupdf as fitz
     fine = [0] * len(pages) if fine is None else list(fine)
     configs = [None] * len(pages) if configs is None else list(configs)
     if not pages or len(fine) != len(pages) or len(configs) != len(pages):
@@ -263,8 +264,8 @@ def save_document(registry, pages, fine, configs, destination, approved=None, to
               and all(source is primary or source.path is None for source in used))
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(prefix=temporary_prefix(token), suffix=".pdf",
-                                         dir=target.parent, delete=False) as file:
+        with partial_file(prefix=temporary_prefix(token), suffix=".pdf",
+                                         dir=target.parent) as file:
             temporary = Path(file.name)
         if direct:
             try:
@@ -285,6 +286,9 @@ def save_document(registry, pages, fine, configs, destination, approved=None, to
             return {"status": "confirm", "lost": lost}
         publish_new_file(temporary, target)
         return {"status": "ok", "count": len(pages), "notice": notice}
+    except Exception as exc:
+        explain_full_drive(target.parent, exc)
+        raise
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)

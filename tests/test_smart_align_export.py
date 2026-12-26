@@ -1,7 +1,7 @@
 import pytest
 
 np=pytest.importorskip("numpy")
-fitz=pytest.importorskip("fitz")
+fitz=pytest.importorskip("pymupdf")
 cv2=pytest.importorskip("cv2")
 
 from pdf_works.core.smart_align.export import export_reviewed, fingerprint, placement

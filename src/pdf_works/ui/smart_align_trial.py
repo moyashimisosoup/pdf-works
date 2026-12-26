@@ -16,7 +16,8 @@ from pdf_works.ui.button_theme import BUTTON_STYLE
 from pdf_works.core.smart_align.task import child
 from pdf_works.core.smart_align.model_assets import bundled_model
 from pdf_works.core.smart_align.number_text import parse_answer_number
-from pdf_works.core.smart_align.manual import centered_matrix, parameters
+from pdf_works.core.smart_align.manual import (CORRECTIONS, centered_matrix, corrected_matrix,
+                                              moved_box, parameters)
 from pdf_works.core.smart_align.ordering import AnswerGroup, plan_order
 from pdf_works.core.smart_align.templates import load_template, save_template
 
@@ -41,7 +42,7 @@ class Job(QThread):
             started=True
             sender.close()
             while True:
-                if self.cancelled.is_set() and self.action!="export":
+                if self.cancelled.is_set() and self.action not in ("export","sort_export"):
                     return
                 if receiver.poll(.10):
                     kind,value=receiver.recv()
@@ -67,6 +68,24 @@ class Job(QThread):
                     process.terminate()
                     process.join(2)
                 process.close()
+
+
+_unfinished=set()
+
+
+def release(job):
+    """Let go of an ended job before its window can disappear.
+
+    Qt crashes when a window is destroyed while one of its children still waits
+    for deleteLater, so the job leaves the window first.
+    """
+    job.setParent(None)
+    if job.wait(5000):
+        job.deleteLater()
+        return
+    # A thread that still runs must outlive the window.
+    _unfinished.add(job)
+    job.finished.connect(lambda:(_unfinished.discard(job),job.deleteLater()))
 
 
 def to_image(data):
@@ -228,8 +247,16 @@ class Trial(QWidget):
         self.list=QListWidget()
         m.addWidget(self.list,1)
         self.sort_mode=SoftComboBox()
-        self.sort_mode.addItems(["番号順（1枚＝1人）","位置補正のみ（元順）"])
+        self.sort_mode.addItems(["番号順（1枚＝1人）","元の順番のまま"])
         m.addWidget(self.sort_mode)
+        self.correction=SoftComboBox()
+        self.correction.addItems(["位置とサイズをそろえる","位置だけそろえる","サイズだけそろえる"])
+        for row,tip in enumerate((
+                "傾きと位置を直し、見本と同じ大きさにします。",
+                "傾きと位置だけを直します。印刷や筆跡の大きさは変わりません。",
+                "見本と同じ大きさにします。紙の向き（90度単位）は見本に合わせ、傾きと位置は変えません。")):
+            self.correction.setItemData(row,tip,Qt.ItemDataRole.ToolTipRole)
+        m.addWidget(self.correction)
         range_row=QHBoxLayout()
         range_row.addWidget(QLabel("番号範囲 1〜"))
         self.maximum=QSpinBox()
@@ -290,6 +317,7 @@ class Trial(QWidget):
         self.clipping.clicked.connect(self.invalidate_current_review)
         self.save_button.clicked.connect(self.save)
         self.sort_mode.currentIndexChanged.connect(self.clear_reviews)
+        self.correction.currentIndexChanged.connect(self.change_correction)
         self.maximum.valueChanged.connect(self.clear_reviews)
         self.update_controls()
 
@@ -330,7 +358,7 @@ class Trial(QWidget):
             self.status.setText("処理を中止しました。")
         elif self.pending_result is not None:
             callback(self.pending_result)
-        job.deleteLater()
+        release(job)
         self.update_controls()
 
     def cancel(self):
@@ -341,7 +369,7 @@ class Trial(QWidget):
         idle=self.job is None
         for widget in (self.ref_button,self.scan_button,self.model_button,self.mode,
                        self.reference_canvas,self.clear_anchors,self.list,self.sort_mode,
-                       self.maximum,self.view_mode):
+                       self.correction,self.maximum,self.view_mode):
             widget.setEnabled(idle)
         self.analyze_button.setEnabled(idle and bool(self.reference and self.reference_sha and self.scans)
                                       and len(self.anchors) in (0,4,5,6,7,8,9,10,11,12)
@@ -461,8 +489,32 @@ class Trial(QWidget):
                     reference_sha256=self.reference_sha,anchors=self.anchors or None,
                     number_roi=self.roi,model=self.model),self.analysis_loaded)
 
+    def apply_correction(self,page):
+        """Derive the placement from the full match; no new analysis is needed."""
+        matched=page.get("matched_matrix")
+        if matched is None:
+            return
+        h,w=self.report["reference_shape"]
+        size=self.report["reference_size_points"]
+        boxes=self.report["anchors_pixels"]
+        focus=(sum(b[0]+b[2] for b in boxes)/len(boxes)/2/w*size[0],
+               sum(b[1]+b[3] for b in boxes)/len(boxes)/2/h*size[1])
+        page["display_points_matrix"]=corrected_matrix(
+            matched,CORRECTIONS[self.correction.currentIndex()],page["source_size_points"],size,focus)
+
+    def change_correction(self,*_):
+        self.clear_reviews()
+        if self.report is None:
+            return
+        for page in self.report["pages"]:
+            self.apply_correction(page)
+        self.load_page(self.list.currentRow())
+
     def analysis_loaded(self,report):
         self.report=report
+        for page in report["pages"]:
+            page["matched_matrix"]=page["display_points_matrix"]
+            self.apply_correction(page)
         h,w=report["reference_shape"]
         self.reference_canvas.anchors=[(x/w,y/h,xx/w,yy/h) for x,y,xx,yy in report["anchors_pixels"]]
         self.reference_canvas.update()
@@ -545,11 +597,19 @@ class Trial(QWidget):
             self.number.setFocus()
             self.number.selectAll()
 
+    def shown_roi(self):
+        """The number box on the corrected page, wherever the correction left it."""
+        page=self.report["pages"][self.preview_index] if self.report else {}
+        if self.roi is None or page.get("matched_matrix") is None:
+            return self.roi
+        return moved_box(self.roi,page["matched_matrix"],page["display_points_matrix"],
+                         self.report["reference_size_points"])
+
     def number_crop(self):
         if not self.preview or self.roi is None or self.preview["corrected"] is None:
             return QImage()
         image=to_image(self.preview["corrected"])
-        x,y,xx,yy=self.roi
+        x,y,xx,yy=self.shown_roi()
         w,h=image.width(),image.height()
         return image.copy(int(x*w),int(y*h),max(1,round((xx-x)*w)),
                           max(1,round((yy-y)*h)))
@@ -566,7 +626,7 @@ class Trial(QWidget):
             return
         self.review_canvas.set_image(self.preview["before"] if mode==1 or self.preview["corrected"] is None else self.preview["corrected"],
              self.preview["reference"] if mode==2 else None)
-        self.review_canvas.roi=self.roi if mode!=1 and self.preview["corrected"] is not None else None
+        self.review_canvas.roi=self.shown_roi() if mode!=1 and self.preview["corrected"] is not None else None
         self.review_canvas.update()
 
     def manual(self):
@@ -589,12 +649,25 @@ class Trial(QWidget):
             spin.setValue(value)
             controls.append(spin)
             form.addRow(label,spin)
+        # Only the part chosen in the list can be changed here.
+        correction=CORRECTIONS[self.correction.currentIndex()]
+        if correction=="position":
+            controls[1].setValue(100)
+            controls[1].setEnabled(False)
+        elif correction=="size":
+            controls[0].setDecimals(0)
+            controls[0].setSingleStep(90)
+            form.labelForField(controls[0]).setText("時計回り角度（90度単位）")
+            for spin in controls[2:]:
+                spin.setValue(0)
+                spin.setEnabled(False)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
         form.addRow(buttons)
         if dialog.exec()==QDialog.DialogCode.Accepted:
-            p["display_points_matrix"]=centered_matrix(size,ref,*(s.value() for s in controls))
+            p["matched_matrix"]=centered_matrix(size,ref,*(s.value() for s in controls))
+            self.apply_correction(p)
             p["registration"]["reason"]="manual_proposal"
             p["number"]=None
             self.reviews.pop(index,None)
@@ -646,7 +719,7 @@ class Trial(QWidget):
             if Path(dest).resolve()==Path(self.reference).resolve():
                 self.status.setText("見本PDFには上書きできません。")
                 return
-            if QMessageBox.question(self,"保存確認",f"{len(reviews)}ページを別名保存します。原本は変更しません。",
+            if QMessageBox.question(self,"保存確認",f"{self.correction.currentText()}：{len(reviews)}ページを別名保存します。原本は変更しません。",
                                     QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
                                     QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
                 return

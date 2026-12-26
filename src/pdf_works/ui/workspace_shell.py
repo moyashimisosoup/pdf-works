@@ -17,6 +17,9 @@ from .update_dialog import check_update
 from .about_dialog import AboutDialog, LicenseDialog
 
 
+NARROW = 850  # below this, pages, paper and panel do not fit side by side
+
+
 class WorkspaceShell(QObject):
     def __init__(self, window):
         super().__init__(window)
@@ -25,6 +28,10 @@ class WorkspaceShell(QObject):
         self._bindings = {}
         self.overview = False
         self.inspector_wanted = True
+        self._inspector_folded = False
+        self._narrow = False
+        self._pictures_only = False
+        self._words_width = 0
         self.pages_wanted = True
         self.grid_size = "medium"
         self._split_sizes = None
@@ -33,6 +40,9 @@ class WorkspaceShell(QObject):
         self._build_toolbar()
         self._build_inspector()
         self._build_welcome()
+        for owner in (self.window.menuBar(), self.toolbar):
+            for popup in owner.findChildren(QMenu):
+                popup.setToolTipsVisible(True)  # says why an entry is unavailable
         self._page_viewport = self.window.page_list.viewport()
         self._page_viewport.installEventFilter(self)
         self.window.installEventFilter(self)
@@ -70,13 +80,13 @@ class WorkspaceShell(QObject):
         file = menu.addMenu("ファイル")
         file.addAction(self._bind("open", "開く…", w.open_button, "open", "Ctrl+O"))
         file.addAction(self._bind("save", "別名保存…", w.save_button, "save", "Ctrl+Shift+S"))
-        file.addAction(self._action("add", "PDFを追加（結合）…", lambda *_: w._add_pdfs()))
+        file.addAction(self._action("add", "PDFを追加（結合）…", lambda *_: w._add_pdfs(), glyph="add"))
         file.addAction(self._action("image_import","画像からPDFを作成…",lambda *_: w._images_to_pdf()))
         file.addAction(self._action("print", "印刷・プレビュー…", lambda *_: w._open_print(), shortcut="Ctrl+P"))
         self.actions["save"].setShortcuts([QKeySequence("Ctrl+S"), QKeySequence("Ctrl+Shift+S")])
         edit = menu.addMenu("編集")
         edit.addAction(self._bind("undo", "元に戻す", w._edit_buttons["undo"], "undo", "Ctrl+Z"))
-        edit.addAction(self._action("redo", "やり直す", lambda *_: w._edit(("redo",)), shortcut="Ctrl+Y"))
+        edit.addAction(self._action("redo", "やり直す", lambda *_: w._edit(("redo",)), glyph="redo", shortcut="Ctrl+Y"))
         self.actions["redo"].setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         for key, label, shortcut in (("duplicate", "選択ページを複製", "Ctrl+D"), ("copy", "ページをコピー", "Ctrl+C"), ("cut", "ページを切り取る", "Ctrl+X"), ("paste", "ページを貼り付ける", "Ctrl+V")):
             action = self._action(key, label, lambda checked=False, k=key: w._edit((k,)))
@@ -99,11 +109,24 @@ class WorkspaceShell(QObject):
             self._size_group.addAction(action)
             sizes.addAction(action)
             action.setChecked(key == "medium")
+        view.addSeparator()
+        for key, label, slot, shortcuts in (
+            ("zoom_in", "拡大", lambda *_: w.viewer.zoom_by(1.25), ("Ctrl++", "Ctrl+=", "Ctrl+Shift+;")),
+            ("zoom_out", "縮小", lambda *_: w.viewer.zoom_by(0.8), ("Ctrl+-",)),
+            ("zoom_fit", "ページ全体を表示", lambda *_: w.viewer.fit_page(), ("Ctrl+0",)),
+            ("zoom_actual", "100%で表示", lambda *_: w.viewer.set_zoom(1.0), ("Ctrl+1",)),
+        ):
+            action = self._action(key, label, slot, shortcut=shortcuts[0])
+            action.setShortcuts([QKeySequence(s) for s in shortcuts])
+            view.addAction(action)
+        view.addSeparator()
         view.addAction(self._action("pages", "ページ欄", self.set_pages_visible, checkable=True))
-        view.addAction(self._action("inspector", "調整パネル", self.set_inspector, checkable=True))
+        view.addAction(self._action("inspector", "調整パネル", self.set_inspector, glyph="panel", checkable=True))
         view.addAction(self._action("fullscreen", "全画面", lambda *_: self.toggle_fullscreen(),
                                     shortcut="F11", checkable=True))
         page = menu.addMenu("ページ")
+        page.addAction(self._action("go_to", "ページ番号へ移動…", lambda *_: w._go_to_page(), shortcut="Ctrl+G"))
+        page.addSeparator()
         for key, label in (("left", "左へ90°回転"), ("right", "右へ90°回転"),
                            ("up", "上へ移動"), ("down", "下へ移動"), ("delete", "選択ページを削除")):
             page.addAction(self._bind(key, label, w._edit_buttons[key], key))
@@ -111,6 +134,8 @@ class WorkspaceShell(QObject):
         page.addAction(self._action("replace", "現在のページをPDFで差し替え…", lambda *_: w._add_pdfs(replace_current=True)))
         page.addAction(self._action("blank", "同じ用紙サイズの白紙を追加", lambda *_: w._add_blank()))
         page.addAction(self._action("reverse", "全ページを逆順にする", lambda *_: w._edit(("reverse",))))
+        page.addSeparator()
+        page.addAction(self._action("page_check", "整理するページを探す…", lambda *_: w._find_pages()))
         process = menu.addMenu("加工")
         process.addAction(self._action("quality","スキャン画質補正…",lambda *_: w._open_processing("quality")))
         process.addAction(self._action("stamp","ページ番号・透かし…",lambda *_: w._open_processing("stamp")))
@@ -120,7 +145,7 @@ class WorkspaceShell(QObject):
         process.addAction(self._bind("crop", "共通範囲を指定", w.roi_toggle, "crop"))
         process.addAction(self._bind("crop_clear", "範囲を解除", w.roi_clear, "crop_clear"))
         answers = menu.addMenu("答案整列")
-        answers.setIcon(icon("number_sort"))
+        answers.addAction(self._action("sort_answers", "番号順に並べ替え…", lambda *_: w._open_smart_align(wizard=True), glyph="number_sort"))
         answers.addAction(self._action("smart_align", "番号認識・並び替え…", lambda *_: w._open_smart_align(), glyph="number_sort"))
         answers.addAction(self._action("smart_align_position", "答案の自動位置合わせ…", lambda *_: w._open_smart_align(position_only=True), glyph="align"))
         answers.addSeparator()
@@ -189,7 +214,7 @@ class WorkspaceShell(QObject):
         answers.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         answers.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         answer_popup = QMenu(answers)
-        for key in ("smart_align", "smart_align_position", "align"):
+        for key in ("sort_answers", "smart_align", "smart_align_position", "align"):
             answer_popup.addAction(self.actions[key])
         answers.setMenu(answer_popup)
         bar.addWidget(answers)
@@ -204,6 +229,13 @@ class WorkspaceShell(QObject):
         output.setMenu(popup)
         bar.addWidget(output)
         bar.addAction(self.actions["inspector"])
+        # Kept for narrow windows, where only the pictures fit.
+        self._labelled = [answers, output] + [
+            bar.widgetForAction(self.actions[key]) for key in ("open", "add", "save", "redo", "inspector")]
+        for button in (answers, output):
+            button.setToolTip(button.text())
+        for button in self._labelled:
+            button.setAccessibleName(button.text())
         for key in ("undo", "left", "right", "overview"):
             button = bar.widgetForAction(self.actions[key])
             if isinstance(button, QToolButton):
@@ -463,7 +495,7 @@ class WorkspaceShell(QObject):
             elif any(w._session.pages[i].geometry_json is not None for i in w._selected_rows()):
                 hint = "用紙加工済み：回転・傾きは加工を解除すると変更できます。"
             elif selected > 1:
-                hint = f"{selected}ページ選択中。順序の移動は1ページずつ。"
+                hint = f"{selected}ページ選択中。順序はまとめて移動します。"
             else:
                 hint = "選択した1ページを調整できます。"
             self.inspector_hint.setText(hint)
@@ -478,6 +510,7 @@ class WorkspaceShell(QObject):
         self.actions["replace"].setEnabled(ready)
         self.actions["blank"].setEnabled(ready and len(w._session.pages) < 10000)
         self.actions["reverse"].setEnabled(ready and len(w._session.pages) > 1)
+        self.actions["page_check"].setEnabled(ready and len(w._session.pages) <= 500)
         self.actions["redo"].setEnabled(ready and w._session.can_redo)
         self.actions["duplicate"].setEnabled(bool(selected))
         self.actions["copy"].setEnabled(bool(selected))
@@ -495,6 +528,7 @@ class WorkspaceShell(QObject):
         self.actions["pages"].setEnabled(not self.overview)
         for key in ("small", "medium", "large"):
             self.actions["size_" + key].setEnabled(self.overview)
+        self.actions["sort_answers"].setEnabled(not w._page_output_busy())
         self.actions["smart_align"].setEnabled(not w._page_output_busy())
         self.actions["smart_align_position"].setEnabled(not w._page_output_busy())
         self.actions["update"].setEnabled(not w._page_output_busy())
@@ -509,8 +543,35 @@ class WorkspaceShell(QObject):
 
     def set_inspector(self, visible):
         self.inspector_wanted = bool(visible)
-        self.inspector.setVisible(self.inspector_wanted and not self.overview)
-        self.actions["inspector"].setChecked(self.inspector_wanted)
+        self._inspector_folded = False
+        self._show_inspector()
+
+    def _show_inspector(self):
+        shown = self.inspector_wanted and not self._inspector_folded
+        self.inspector.setVisible(shown and not self.overview)
+        self.actions["inspector"].setChecked(shown)
+
+    def fit_width(self):
+        """In a narrow window, fold the panel and show pictures without words.
+
+        The panel can still be opened by hand; it comes back by itself when the
+        window is widened, unless the user closed it.
+        """
+        width = self.window.width()
+        if not self._pictures_only:  # the words need more room in some fonts
+            self._words_width = self.toolbar.sizeHint().width()
+        pictures_only = width < self._words_width
+        if pictures_only != self._pictures_only:
+            self._pictures_only = pictures_only
+            style = (Qt.ToolButtonStyle.ToolButtonIconOnly if pictures_only
+                     else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            for button in self._labelled:
+                button.setToolButtonStyle(style)
+        narrow = width < NARROW
+        if narrow != self._narrow:
+            self._narrow = narrow
+            self._inspector_folded = narrow
+            self._show_inspector()
 
     def set_overview(self, visible):
         w = self.window
@@ -544,9 +605,10 @@ class WorkspaceShell(QObject):
                 pages.item(i).setSizeHint(QSize(120, 119))
             w.viewer.parentWidget().show()
             w.page_list.parentWidget().setVisible(self.pages_wanted)
-            self.inspector.setVisible(self.inspector_wanted)
+            self._show_inspector()
             if self._split_sizes:
                 w.splitter.setSizes(self._split_sizes)
+        pages.enable_page_drag()
         self.actions["overview"].setChecked(visible)
         self.actions["inspector"].setEnabled(not visible)
         if pages.currentItem() is not None:
@@ -583,6 +645,8 @@ class WorkspaceShell(QObject):
         self.actions["fullscreen"].setChecked(w.isFullScreen())
 
     def eventFilter(self, obj, event):
+        if obj is self.window and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self.fit_width()
         if obj is self.window and event.type() == QEvent.Type.Show:
             from .window_chrome import apply_native_chrome
             apply_native_chrome(self.window)

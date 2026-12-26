@@ -3,8 +3,8 @@ import json
 import math
 import re
 from pathlib import Path
-import tempfile
 
+from ..file_access import partial_file
 from ..file_commit import publish_new_file
 
 
@@ -48,8 +48,8 @@ def save_template(path,reference_sha,roi,anchors):
         raise ValueError("choose a new JSON file")
     temp=None
     try:
-        with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",prefix=".smart-align-template-",
-                                         suffix=".tmp",dir=target.parent,delete=False) as stream:
+        with partial_file(mode="w",encoding="utf-8",prefix=".smart-align-template-",
+                                         suffix=".tmp",dir=target.parent) as stream:
             temp=Path(stream.name)
             json.dump(data,stream,ensure_ascii=False,indent=2,allow_nan=False)
         publish_new_file(temp,target)

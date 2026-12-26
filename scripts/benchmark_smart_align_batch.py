@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 
 import cv2
-import fitz
+import pymupdf as fitz
 import numpy as np
 
 from benchmark_smart_align_mnist import checked, IMAGE_SHA, LABEL_SHA, MODEL_SHA

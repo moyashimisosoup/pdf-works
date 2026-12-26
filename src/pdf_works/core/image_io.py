@@ -1,23 +1,22 @@
 """Local image conversion; only called in the spawned PDF worker."""
 from pathlib import Path
-from tempfile import TemporaryDirectory, NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from math import ceil
 import struct
-from .file_commit import publish_new_file
+from .file_access import fingerprint, partial_file, real_path
+from .file_commit import FLUSH_BYTES, publish_new_file, require_free_space, write_batch
 from .page_partition import safe_output_prefix
 from .page_geometry import session_source, PAPERS
-from .source_registry import fingerprint
 from .export import save_edited_pdf
 
 MAX_PIXELS = 30_000_000
-MAX_TOTAL_PIXELS = 500_000_000
 MAX_PAGES = 500
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
 MAX_INPUT_BYTES = 256 * 1024 * 1024
 
 
 def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, dpi, quality=90):
-    import fitz
+    import pymupdf as fitz
     if (not pages or len(pages)>MAX_PAGES or len(rows)!=len(pages)
             or any(type(i) is not int or i<1 or i>10000 for i in rows)
             or rows!=sorted(set(rows))):
@@ -26,7 +25,7 @@ def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, 
         raise ValueError("画像形式または解像度が不正です")
     if type(quality) is not int or not 50<=quality<=100:
         raise ValueError("JPEG品質が不正です")
-    folder=Path(directory).resolve(strict=True)
+    folder=real_path(directory)
     if not folder.is_dir() or prefix!=safe_output_prefix(prefix):
         raise ValueError("保存先またはファイル名が不正です")
     targets=[folder/f"{prefix}_{i:04d}.{fmt}" for i in rows]
@@ -41,13 +40,14 @@ def export_images(registry, pages, fine, configs, rows, directory, prefix, fmt, 
             with fitz.open(stage) as doc:
                 scale=dpi/72
                 counts=[ceil(p.rect.width*scale)*ceil(p.rect.height*scale) for p in doc]
-                if max(counts)>MAX_PIXELS or sum(counts)>MAX_TOTAL_PIXELS:
-                    raise ValueError("画像の画素数上限を超えます。解像度または対象ページ数を減らしてください")
-                for page,target in zip(doc,targets):
+                if max(counts)>MAX_PIXELS:
+                    raise ValueError("1ページの画素数上限を超えます。解像度を下げてください")
+                for page,target,count in zip(doc,targets,counts):
+                    require_free_space(folder,count*3)
                     pix=page.get_pixmap(dpi=dpi,colorspace=fitz.csRGB,alpha=False)
                     temporary=None
                     try:
-                        with NamedTemporaryFile(dir=folder,prefix=".pdfworks-image-",suffix="."+fmt,delete=False) as out:
+                        with partial_file(dir=folder,prefix=".pdfworks-image-",suffix="."+fmt) as out:
                             temporary=Path(out.name)
                         if fmt=="png":
                             pix.save(str(temporary),output="png")
@@ -107,29 +107,30 @@ def image_dimensions(path):
 
 
 def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=300):
-    import fitz
+    import pymupdf as fitz
     if not paths or len(paths)>MAX_PAGES:
         raise ValueError("画像は1〜500枚です")
     if paper not in (*PAPERS,"image") or orientation not in ("auto","portrait","landscape"):
         raise ValueError("用紙指定が不正です")
     if type(margin) not in (int,float) or not 0<=margin<=50 or dpi not in (96,150,200,300,400,600):
         raise ValueError("余白または解像度が不正です")
-    originals=[Path(p).resolve(strict=True) for p in paths]
+    originals=[real_path(p) for p in paths]
     if any(not p.is_file() or p.suffix.lower() not in (".png",".jpg",".jpeg") for p in originals):
         raise ValueError("PNGまたはJPEG画像を指定してください")
     stamps=[fingerprint(p) for p in originals]
     if any(s[0]>MAX_IMAGE_BYTES for s in stamps) or sum(s[0] for s in stamps)>MAX_INPUT_BYTES:
         raise ValueError("画像容量上限（1枚32MiB、合計256MiB）を超えます")
     dimensions=[image_dimensions(p) for p in originals]
-    if sum(w*h for w,h in dimensions)>MAX_TOTAL_PIXELS:
-        raise ValueError("画像の合計画素数上限を超えます")
     target=Path(destination).absolute()
     if target.suffix.lower()!=".pdf" or target.exists() or target.is_symlink() or not target.parent.is_dir():
         raise ValueError("既存ファイルと異なるPDF保存先を指定してください")
     temporary=None
     try:
-        with fitz.open() as doc:
-            total=0
+        with partial_file(dir=target.parent,prefix=".pdfworks-import-",suffix=".pdf") as out:
+            temporary=Path(out.name)
+        doc=fitz.open()
+        try:
+            gathered=0
             for path,stamp,expected in zip(originals,stamps,dimensions):
                 if fingerprint(path)!=stamp:
                     raise ValueError("処理中に画像が変更されました")
@@ -137,9 +138,10 @@ def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=
                 iw,ih=pix.width,pix.height
                 if (iw,ih)!=expected:
                     raise ValueError("画像ヘッダーとデコード後の寸法が一致しません")
-                total+=iw*ih
-                if iw*ih>MAX_PIXELS or total>MAX_TOTAL_PIXELS:
+                if iw*ih>MAX_PIXELS:
                     raise ValueError("画像の画素数上限を超えます")
+                gathered+=pix.stride*ih
+                require_free_space(target.parent,gathered)
                 m=margin*72/25.4
                 if paper=="image":
                     w,h=iw*72/dpi+2*m,ih*72/dpi+2*m
@@ -154,10 +156,15 @@ def images_to_pdf(paths,destination,paper="A4",orientation="auto",margin=10,dpi=
                 page.insert_image(fitz.Rect(m,m,w-m,h-m),filename=str(path),keep_proportion=True)
                 if fingerprint(path)!=stamp:
                     raise ValueError("処理中に画像が変更されました")
-                del pix
-            with NamedTemporaryFile(dir=target.parent,prefix=".pdfworks-import-",suffix=".pdf",delete=False) as out:
-                temporary=Path(out.name)
-            doc.save(str(temporary),garbage=3,deflate=True)
+                del pix,page
+                if gathered>=FLUSH_BYTES:
+                    doc=write_batch(doc,temporary)
+                    gathered=0
+            if gathered:
+                doc=write_batch(doc,temporary)
+        finally:
+            if not doc.is_closed:
+                doc.close()
         with fitz.open(temporary) as check:
             if len(check)!=len(originals) or any(not p.get_images() for p in check):
                 raise RuntimeError("画像PDFの検証に失敗しました")

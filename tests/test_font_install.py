@@ -50,3 +50,28 @@ def test_manifest_contains_all_pinned_weights():
         "ZenMaruGothic-Bold.ttf",
     }
     assert all(len(v) == 40 for v in FONT_SHA.values())
+
+
+def test_network_errors_are_retried_but_wrong_content_is_not():
+    from install_fonts import RETRY_DELAYS, install_patiently
+    waits, calls = [], []
+    def busy_once(name, sha):
+        calls.append(name)
+        if len(calls) == 1:
+            raise OSError("HTTP Error 503")
+        return "installed"
+    assert install_patiently("OFL.txt", "x", busy_once, waits.append) == "installed"
+    assert len(calls) == 2 and waits == [RETRY_DELAYS[0]]
+    def always(error):
+        def install(name, sha):
+            calls.append(name)
+            raise error
+        return install
+    calls.clear()
+    with pytest.raises(OSError):
+        install_patiently("OFL.txt", "x", always(OSError("503")), waits.append)
+    assert len(calls) == len(RETRY_DELAYS) + 1
+    calls.clear()
+    with pytest.raises(ValueError):
+        install_patiently("OFL.txt", "x", always(ValueError("checksum")), waits.append)
+    assert len(calls) == 1

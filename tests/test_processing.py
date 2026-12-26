@@ -14,7 +14,7 @@ def stamp(**kw):
 
 @pytest.fixture
 def source(tmp_path):
-    import fitz
+    import pymupdf as fitz
     from pdf_works.core.source_registry import SourceRegistry
     path=tmp_path/"source.pdf"
     with fitz.open() as doc:
@@ -38,7 +38,7 @@ def test_tone_table():
 
 
 def test_quality_preview_and_output(source,tmp_path):
-    import fitz
+    import pymupdf as fitz
     registry,path=source
     original=path.read_bytes()
     config=quality()
@@ -58,7 +58,7 @@ def test_quality_preview_and_output(source,tmp_path):
 
 @pytest.mark.parametrize("text",["COPY","確認用"])
 def test_vector_stamp_preserves_text(source,tmp_path,text):
-    import fitz
+    import pymupdf as fitz
     registry,path=source
     original=path.read_bytes()
     target=tmp_path/"stamp.pdf"
@@ -78,7 +78,7 @@ def test_vector_stamp_preserves_text(source,tmp_path,text):
 
 @pytest.mark.parametrize("settings",[quality(),stamp()])
 def test_partial_processing_keeps_other_pages(source,tmp_path,settings):
-    import fitz
+    import pymupdf as fitz
     registry,path=source
     target=tmp_path/"partial.pdf"
     assert export_processed(registry,[(0,0),(1,0)],[0,0],[None,None],settings,target,[1])==2

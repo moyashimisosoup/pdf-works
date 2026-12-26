@@ -7,12 +7,13 @@ from typing import Any
 
 MAX_PIXELS = 6_000_000
 MAX_SCALE = 3.0
+PARTIALS = "partials.txt"
 
 def page_metadata(document: Any) -> list[tuple[float,float]]:
     return [(float(p.rect.width),float(p.rect.height)) for p in document]
 
 def render_region(document: Any, page_no: int, clip: tuple[float,float,float,float], scale: float) -> dict:
-    import fitz
+    import pymupdf as fitz
     if not 0 <= page_no < len(document):
         raise ValueError("Page index out of range")
     if not math.isfinite(scale) or not 0 < scale <= MAX_SCALE:
@@ -60,12 +61,13 @@ def exit_with_parent(temp_dir: str|None, grace: float=2.0) -> None:
 
 def open_document(path: str) -> tuple[Any, Any]:
     """Open and register a PDF completely before the caller switches to it."""
-    import fitz
+    import pymupdf as fitz
+    from ..core.file_access import why_unreadable
     from ..core.source_registry import SourceRegistry
     try:
         document=fitz.open(path)
     except Exception as exc:
-        raise ValueError("PDFとして読み取れませんでした。ファイルが壊れている可能性があります") from exc
+        raise ValueError(why_unreadable(path)) from exc
     try:
         if document.needs_pass:
             raise ValueError("パスワード保護されたPDFには対応していません")
@@ -102,15 +104,20 @@ def restore_documents(journal: list[dict]) -> tuple[Any, Any]:
 
 def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None=None) -> None:
     """Communicate via dictionaries and bounded image bytes; no Qt objects."""
-    import fitz
+    import pymupdf as fitz
     if temp_dir:
         import tempfile
+        from pathlib import Path
+        from ..core import file_access
         tempfile.tempdir=temp_dir
+        file_access.partial_log=Path(temp_dir)/PARTIALS
     exit_with_parent(temp_dir)
     document=None
     generation=-1
     from ..core.source_registry import SourceRegistry
+    from ..core.page_geometry import EditedPages
     registry = SourceRegistry()
+    edited = EditedPages()
     deferred=deque()
     while True:
         if active is not None:
@@ -202,6 +209,11 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
                 files=split_edited(registry,req["pages"],req["fine_angles"],req["geometries"],
                                    req["destination_dir"],req["prefix"])
                 response.update(status="ok",count=len(files),files=[str(p) for p in files])
+            elif op=="page_check":
+                if document is None or req.get("generation")!=generation:
+                    raise RuntimeError("PDF document is not open")
+                from ..core.page_check import find_pages
+                response.update(status="ok",found=find_pages(registry,req["pages"],req["turnable"]))
             elif op=="export_images":
                 if document is None or req.get("generation")!=generation:
                     raise RuntimeError("PDF document is not open")
@@ -255,8 +267,10 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
                     raise
                 if document is not None:
                     document.close()
+                edited.clear()
                 document,registry,generation=opened,opened_registry,req["generation"]
             elif op=="restore":
+                edited.clear()
                 document,registry=restore_documents(req["journal"])
                 generation=req["journal"][0]["generation"]
                 response.update(status="ok")
@@ -268,10 +282,11 @@ def run_worker(requests: Any, results: Any, active: Any=None, temp_dir: str|None
                 if delta not in (0,90,180,270):
                     raise ValueError("Invalid page rotation")
                 if req.get("geometry") is not None:
-                    from ..core.page_geometry import transformed
-                    with transformed(registry,[(page_no,delta)],[req.get("fine",0)],req["geometry"]) as adjusted:
-                        image=(render_region(adjusted,0,tuple(req["clip"]),float(req["scale"]))
-                               if op=="render" else render_thumbnail(adjusted,0))
+                    # Thumbnails would push the page on screen out of the memory.
+                    image=edited.draw(registry,(page_no,delta),req.get("fine",0),req["geometry"],
+                        lambda page: render_region(page,0,tuple(req["clip"]),float(req["scale"]))
+                                     if op=="render" else render_thumbnail(page,0),
+                        keep=op=="render")
                     response.update(status="ok",page=page_no,image=image)
                     try: results.put(response,timeout=1.0)
                     except (queue.Full,ValueError,OSError): pass

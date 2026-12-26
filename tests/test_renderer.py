@@ -1,7 +1,7 @@
 """Render tests use synthetic pages, not private PDF files."""
 from pathlib import Path
 import sys
-import fitz
+import pymupdf as fitz
 import pytest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"src"))
 from pdf_works.workers.renderer import page_metadata,render_region,render_thumbnail

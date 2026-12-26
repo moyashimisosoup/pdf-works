@@ -14,7 +14,7 @@ import re
 import sys
 import uuid
 
-import fitz
+import pymupdf as fitz
 
 from generate_test_pdf import build_pdf
 

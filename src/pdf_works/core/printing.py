@@ -9,7 +9,6 @@ from .export import save_edited_pdf
 
 MAX_PAGES = 500
 MAX_PIXELS = 30_000_000
-MAX_TOTAL_PIXELS = 500_000_000
 PRINT_DPI = 300
 PREVIEW_DPI = 96
 
@@ -42,7 +41,7 @@ def pixel_budget(rect, dpi):
 
 @contextmanager
 def edited_document(registry, pages, fine, configs):
-    import fitz
+    import pymupdf as fitz
     if not 1 <= len(pages) <= MAX_PAGES or len(fine)!=len(pages) or len(configs)!=len(pages):
         raise ValueError("印刷対象は1〜500ページです")
     with TemporaryDirectory(prefix="pdfworks-print-") as folder:
@@ -76,8 +75,8 @@ def inspect_print_choices(registry,pages,fine,configs,areas,mode):
     with edited_document(registry,pages,fine,configs) as doc:
         result=[choose_placement((p.rect.width,p.rect.height),areas,mode) for p in doc]
         plans=[rect for rect,_ in result]
-        if sum(pixel_budget(rect,PRINT_DPI) for rect in plans)>MAX_TOTAL_PIXELS:
-            raise ValueError("印刷の合計画素数上限を超えます。対象ページを減らしてください")
+        for rect in plans:  # Pages are rendered one at a time; only a single page is bounded.
+            pixel_budget(rect,PRINT_DPI)
         return plans,[i for _,i in result]
 
 
@@ -85,14 +84,14 @@ def inspect_print(registry,pages,fine,configs,area,mode):
     """Validate every edited page before offering the print confirmation."""
     with edited_document(registry,pages,fine,configs) as doc:
         plans = [placement((p.rect.width,p.rect.height),area,mode) for p in doc]
-        if sum(pixel_budget(rect,PRINT_DPI) for rect in plans)>MAX_TOTAL_PIXELS:
-            raise ValueError("印刷の合計画素数上限を超えます。対象ページを減らしてください")
+        for rect in plans:
+            pixel_budget(rect,PRINT_DPI)
         return plans
 
 
 def render_print(registry,pages,fine,configs,area,mode,dpi):
     """Render one edited page at target physical size, never the whole job."""
-    import fitz
+    import pymupdf as fitz
     if len(pages)!=1:
         raise ValueError("印刷描画は1ページずつ行います")
     with edited_document(registry,pages,fine,configs) as doc:

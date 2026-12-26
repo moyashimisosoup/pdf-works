@@ -7,7 +7,7 @@ def smoke_model(model_path, image_path, label_path, *, require_builtin=False):
     from pathlib import Path
     from tempfile import TemporaryDirectory
     import cv2
-    import fitz
+    import pymupdf as fitz
     import numpy as np
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication
