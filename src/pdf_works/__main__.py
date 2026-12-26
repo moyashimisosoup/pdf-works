@@ -112,8 +112,8 @@ def main() -> int:
         try:
             base = updater.root()
             here = Path(sys.executable).absolute().parent
-            managed = updater.managed_location(base, here, updater.CURRENT)
             if args:
+                managed = updater.managed_location(base, here, updater.CURRENT)
                 if len(args) != 2 or args[0] != "--update-activate" or managed is None:
                     raise ValueError("更新起動条件が不正です")
                 updater.wait_for_exit(int(args[1]))
@@ -122,9 +122,9 @@ def main() -> int:
                     raise ValueError("同じ版または新版が既に有効です")
                 activated = True
             else:
-                active = updater.read_pointer(base, "active.txt")
-                if active and updater.version(updater.MANAGED.fullmatch(active.name)[1]) > updater.version(updater.CURRENT):
-                    updater.launch(active)
+                managed, newer = updater.startup_versions(base, here, updater.CURRENT)
+                if newer is not None:
+                    updater.launch(newer, checked=True)
                     return 0
             instance = updater.acquire_instance()
             if not instance:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -34,6 +35,7 @@ HEX = re.compile(r"[a-fA-F0-9]{64}")
 MAX_ZIP = 250_000_000
 MAX_EXPANDED = 800_000_000
 MANIFEST = ".pdf-works-package.json"
+SPACE_MARGIN = 50_000_000
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,17 @@ def _allowed(name):
         ".pdf", ".docx", ".xlsx", ".xls", ".csv", ".db", ".sqlite", ".sqlite3"
     )
 
+def _require_space(folder, needed):
+    """Stop before writing; a full drive would otherwise fail halfway."""
+    needed += SPACE_MARGIN
+    free = shutil.disk_usage(folder).free
+    if free < needed:
+        raise ValueError(
+            f"{Path(folder).anchor} の空き容量が足りません。"
+            f"約{math.ceil(needed / 1_000_000)}MB必要ですが、空きは約{free // 1_000_000}MBです。"
+            "空きを増やしてから、もう一度更新してください。")
+
+
 def extract(data, target, progress=None):
     import io
     target.mkdir(exist_ok=False)
@@ -170,6 +183,7 @@ def extract(data, target, progress=None):
         if len(entries) > 8000 or sum(e.file_size for e in entries) > MAX_EXPANDED:
             raise ValueError("展開サイズが上限を超えています")
         expanded = sum(e.file_size for e in entries)
+        _require_space(target, expanded)
         written = 0
         if progress:
             progress("extract", 0, expanded)
@@ -251,6 +265,9 @@ def stage(offer, current, progress=None):
         raise ValueError("GitHub配布ハッシュとチェックサムが一致しません")
     if type(offer.size) is not int or not 0 < offer.size <= MAX_ZIP or not HEX.fullmatch(offer.sha256):
         raise ValueError("配布データが不正です")
+    # The ZIP and its contents exist together. The contents are about 2.5 times
+    # the ZIP; extract() checks the exact size again before writing them.
+    _require_space(base, offer.size * 4)
     with tempfile.TemporaryDirectory(prefix="download-", dir=base) as work:
         archive = Path(work) / "package.zip"
         report("download", 0, offer.size)
@@ -278,13 +295,15 @@ def stage(offer, current, progress=None):
     return final
 
 
-def read_pointer(base, name):
+def read_pointer(base, name, *, known=None):
+    """known: a version this process has just verified, not hashed again."""
     try:
         p = base / name
         if not _safe_ancestors(base) or _linked(p) or p.stat().st_size > 128:
             return None
         value = p.read_text(encoding="ascii").strip()
-        return base / value if MANAGED.fullmatch(value) and verified(base / value) else None
+        target = base / value
+        return target if MANAGED.fullmatch(value) and (target == known or verified(target)) else None
     except (OSError, ValueError):
         return None
 
@@ -346,8 +365,21 @@ def managed_location(base, executable_dir, tag):
         return None
 
 
-def launch(target, *, activate=False):
-    if not available() or target.parent != root() or not verified(target):
+def startup_versions(base, here, current):
+    """Return (this managed version or None, newer active version or None).
+
+    Hashing one version reads about 290 MB, so check each version only once.
+    """
+    managed = managed_location(base, here, current)
+    active = read_pointer(base, "active.txt", known=managed)
+    if active is None or version(MANAGED.fullmatch(active.name)[1]) <= version(current):
+        return managed, None
+    return managed, active
+
+
+def launch(target, *, activate=False, checked=False):
+    """checked: the caller has just verified target in this process."""
+    if not available() or target.parent != root() or not (checked or verified(target)):
         raise ValueError("更新先が不正です")
     args = [str(target / EXE)]
     if activate:
