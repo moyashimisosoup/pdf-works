@@ -12,10 +12,12 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 import urllib.request
 from dataclasses import dataclass
@@ -76,10 +78,56 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _expired(der):
+    """Return whether a certificate is past its end date; None if unreadable."""
+    probe = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        probe.load_verify_locations(cadata=der)
+    except ssl.SSLError:
+        return None
+    now = time.time()
+    return any(ssl.cert_time_to_seconds(cert["notAfter"]) < now
+               for cert in probe.get_ca_certs())
+
+
+def _tls_context():
+    """Default verification, without the expired certificates Windows may keep.
+
+    OpenSSL can build a chain through an expired certificate left in the Windows
+    store and reject a server whose chain is valid. Only the trusted set shrinks:
+    chain, host name and date checks stay on.
+    """
+    trusted = bytearray()
+    enumerate_store = getattr(ssl, "enum_certificates", None)
+    if enumerate_store is not None:
+        for store in ("CA", "ROOT"):
+            try:
+                entries = enumerate_store(store)
+            except PermissionError:
+                continue
+            for der, encoding, trust in entries:
+                if encoding != "x509_asn":
+                    continue
+                if trust is not True and ssl.Purpose.SERVER_AUTH.oid not in trust:
+                    continue
+                if _expired(der) is False:
+                    trusted += der
+    if not trusted:
+        return ssl.create_default_context()
+    context = ssl.create_default_context(cadata=bytes(trusted))
+    context.set_default_verify_paths()
+    return context
+
+
+def _open(req, timeout):
+    https = urllib.request.HTTPSHandler(context=_tls_context())
+    return urllib.request.build_opener(_Redirect(), https).open(req, timeout=timeout)
+
+
 def _get(url, limit):
     _safe_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "PDF-Works-Update/1"})
-    with urllib.request.build_opener(_Redirect()).open(req, timeout=15) as response:
+    with _open(req, timeout=15) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("更新データが上限を超えています")
@@ -91,7 +139,7 @@ def _download(url, destination, size, digest, progress=None):
     req = urllib.request.Request(url, headers={"User-Agent": "PDF-Works-Update/1"})
     hasher = hashlib.sha256()
     total = 0
-    with urllib.request.build_opener(_Redirect()).open(req, timeout=20) as response:
+    with _open(req, timeout=20) as response:
         with destination.open("xb") as output:
             read = getattr(response, 'read1', response.read)
             while chunk := read(1024 * 1024):
